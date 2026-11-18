@@ -2,54 +2,78 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleRequest, sendFeedbackDigest, validateRoutineContract } from "./handler.mjs";
 
-const env = { MASO_CLIENT_TOKEN: "test-client", ANTHROPIC_API_KEY: "test-key" };
+const env = { MASO_CLIENT_TOKEN: "test-client", DASHSCOPE_API_KEY: "test-ds-key", MASSO_AI_PROVIDER: "qwen" };
 const body = {
   messages: [{ role: "system", content: "Strict JSON" }, { role: "user", content: "Create a workout" }],
   response_format: { type: "json_object" }, max_tokens: 8192,
 };
-function request(token = env.MASO_CLIENT_TOKEN) {
+function request(token = env.MASO_CLIENT_TOKEN, payload = body) {
   return new Request("https://example.test/v1/chat/completions", {
     method: "POST", headers: { "Content-Type": "application/json", "X-Maso-Client-Token": token },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
 }
-function completion(text, stop_reason = "end_turn", model = "claude-haiku-5-5") {
-  return Response.json({ model, id: "test", content: [{ type: "text", text }], stop_reason,
-    usage: { input_tokens: 100, output_tokens: 200 } });
+// DashScope compatible-mode 形状（OpenAI 风格）
+function completion(text, finish_reason = "stop", model = "qwen3.7-flash") {
+  return Response.json({ model, id: "test",
+    choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason }],
+    usage: { prompt_tokens: 100, completion_tokens: 200 } });
 }
 
-test("cheap model returns the existing iOS response shape without calling Sonnet", async t => {
+test("text requests go to the cheap Qwen text model and keep the iOS response shape", async t => {
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (_, options) => {
-    calls.push(JSON.parse(options.body)); return completion('{"routines":[]}');
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return completion('{"routines":[]}');
   });
   const res = await handleRequest(request(), env);
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.deepEqual(JSON.parse(data.choices[0].message.content), { routines: [] });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].model, "claude-haiku-5-5");
-  assert.equal(calls[0].max_tokens, 8192);
-  assert.equal(calls[0].thinking.type, "disabled");
+  assert.match(calls[0].url, /dashscope\.aliyuncs\.com/);
+  assert.equal(calls[0].body.model, "qwen3.7-flash");
+  assert.equal(calls[0].body.max_tokens, 8192);
+  assert.equal(calls[0].body.enable_thinking, false);
   assert.equal(data.usage.total_tokens, 300);
 });
 
+test("image requests switch to the Qwen vision model", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(JSON.parse(options.body));
+    return completion('{"ok":true}');
+  });
+  const withImage = {
+    ...body,
+    messages: [{ role: "user", content: [
+      { type: "text", text: "what is this" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+    ] }],
+  };
+  const res = await handleRequest(request(env.MASO_CLIENT_TOKEN, withImage), env);
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].model, "qwen3-vl-plus");
+  const blocks = calls[0].messages.at(-1).content;
+  assert.equal(blocks.some(b => b.type === "image_url"), true);
+});
+
 for (const failure of ["invalid-json", "truncated", "rate-limit", "network"]) {
-  test(`${failure} retries Sonnet and returns a complete JSON response`, async t => {
+  test(`${failure} retries the Qwen fallback model and returns a complete JSON response`, async t => {
     const calls = [];
     t.mock.method(globalThis, "fetch", async (_, options) => {
       calls.push(JSON.parse(options.body).model);
       if (calls.length === 1) {
         if (failure === "network") throw new Error("offline");
         if (failure === "rate-limit") return Response.json({ error: "rate limited" }, { status: 429 });
-        return completion(failure === "truncated" ? '{"routines":[' : "unusable", failure === "truncated" ? "max_tokens" : "end_turn");
+        return completion(failure === "truncated" ? '{"routines":[' : "unusable", failure === "truncated" ? "length" : "stop");
       }
-      return completion('{"routines":[]}', "end_turn", "claude-sonnet-5");
+      return completion('{"routines":[]}', "stop", "qwen3.5-plus");
     });
     const res = await handleRequest(request(), env);
     assert.equal(res.status, 200);
-    assert.equal((await res.json()).model, "claude-sonnet-5");
-    assert.deepEqual(calls, ["claude-haiku-5-5", "claude-sonnet-5"]);
+    assert.equal((await res.json()).model, "qwen3.5-plus");
+    assert.deepEqual(calls, ["qwen3.7-flash", "qwen3.5-plus"]);
   });
 }
 
@@ -111,7 +135,11 @@ test("body photo blocks reach vision unchanged and return structured analysis", 
   const result = { summary: "Photo is unclear", focusNote: "", canSuggestPlan: false };
   t.mock.method(globalThis, "fetch", async (_, options) => {
     const forwarded = JSON.parse(options.body);
-    assert.deepEqual(forwarded.messages[0].content[0], image);
+    // 图片块由 Anthropic 形状转换为 DashScope 兼容的 image_url；像素内容不得被改写。
+    assert.equal(forwarded.model, "qwen3-vl-plus");
+    // messages[0] 是 response_format 注入的 system 消息，图片在最后一条 user 消息里。
+    assert.deepEqual(forwarded.messages.at(-1).content[0],
+      { type: "image_url", image_url: { url: "data:image/jpeg;base64,dGVzdA==" } });
     return completion(JSON.stringify(result));
   });
   const req = new Request("https://example.test/v1/chat/completions", {
@@ -187,7 +215,7 @@ test("failed weekly delivery leaves reports queued", async t => {
   assert.equal(deleteCount, 0);
 });
 
-test("Qwen converts image blocks and falls back to Plus on invalid JSON", async t => {
+test("Qwen converts image blocks and falls back to the vision fallback model on invalid JSON", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const payload = JSON.parse(options.body); calls.push(payload);
@@ -201,9 +229,9 @@ test("Qwen converts image blocks and falls back to Plus on invalid JSON", async 
   const res = await handleRequest(req, { ...env, DASHSCOPE_API_KEY: "qwen-test" });
   const result = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(result.model, "qwen3.5-plus");
+  assert.equal(result.model, "qwen-vl-max");
   assert.equal(result.usage.total_tokens, 16);
-  assert.deepEqual(calls.map(c => c.model), ["qwen3.7-flash", "qwen3.5-plus"]);
+  assert.deepEqual(calls.map(c => c.model), ["qwen3-vl-plus", "qwen-vl-max"]);
 });
 
 test("Qwen forwards zero temperature but ignores invalid values", async t => {
@@ -323,32 +351,26 @@ test("license validation rejects impossible key shapes without an upstream call"
   assert.equal(mock.mock.callCount(), 0);
 });
 
-// ---- 2026-11-18 provider 显式化 + fail closed ----
+// ---- 2026-11-18 收敛为通义单上游 + fail closed ----
 
-test("MASSO_AI_PROVIDER=qwen 走 DashScope，绝不落到 Anthropic", async t => {
+test("声明非 qwen 的 provider 直接 fail closed，不调用任何上游", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "claude" });
+  assert.equal(res.status, 500);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+test("缺 DASHSCOPE_API_KEY 时 fail closed，不会换一家模型顶上", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(request(), { MASO_CLIENT_TOKEN: "test-client", MASSO_AI_PROVIDER: "qwen" });
+  assert.equal(res.status, 500);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+test("未声明 MASSO_AI_PROVIDER 时默认就是 qwen", async t => {
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, options) => {
-    calls.push({ url: String(url), model: JSON.parse(options.body).model });
-    return Response.json({ choices: [{ message: { content: '{"routines":[]}' }, finish_reason: "stop" }],
-      usage: { prompt_tokens: 10, completion_tokens: 20 } });
-  });
-  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "qwen", DASHSCOPE_API_KEY: "ds-key" });
+  t.mock.method(globalThis, "fetch", async (_, options) => { calls.push(JSON.parse(options.body).model); return completion('{"routines":[]}'); });
+  const res = await handleRequest(request(), { MASO_CLIENT_TOKEN: "test-client", DASHSCOPE_API_KEY: "k" });
   assert.equal(res.status, 200);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].url, /dashscope\.aliyuncs\.com/);
-  assert.match(calls[0].model, /^qwen/);
-});
-
-test("声明 qwen 但缺 DASHSCOPE_API_KEY 时 fail closed，不降级到 Claude", async t => {
-  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
-  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "qwen" });
-  assert.equal(res.status, 500);
-  assert.equal(mock.mock.callCount(), 0);
-});
-
-test("provider 取值非法时 fail closed", async t => {
-  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
-  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "openai" });
-  assert.equal(res.status, 500);
-  assert.equal(mock.mock.callCount(), 0);
+  assert.equal(calls[0], "qwen3.7-flash");
 });

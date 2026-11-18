@@ -15,7 +15,7 @@
 //   4. GET  /region               → 平台已附带的粗粒度国家码 (不回传、不存储 IP)
 //
 // 部署:
-//   wrangler secret put ANTHROPIC_API_KEY   ← Claude API key (AI 后端已从 DeepSeek 切到 Claude)
+//   wrangler secret put DASHSCOPE_API_KEY   ← 百炼 API key（唯一 AI 上游；不再使用任何其他 provider）
 //   wrangler secret put MASO_CLIENT_TOKEN
 //   wrangler secret put POLAR_TOKEN       ← Polar Organization Access Token
 //   wrangler secret put POLAR_ORG_ID      ← Polar organization UUID
@@ -29,21 +29,21 @@
 import { handleDemoRequest } from "../demo/service.mjs";
 
 const AI_PATH = "/v1/chat/completions";
-// AI 后端 = Anthropic Claude (2026-07 从 DeepSeek 切换).
+// AI 后端 = 阿里云百炼 通义千问 (DashScope compatible-mode). 2026-11-18 起为**唯一**上游.
 // ⚠️ 路由和出入参形状**故意保持 OpenAI/DeepSeek 风格不变** — iOS 端 (AIWorkoutService) 发
 // {model, messages, max_tokens, temperature, response_format} 收 {choices[0].message.content},
 // 翻译全在这个 Worker 里做. 好处: 已上架的 app 版本 (2.0.4 及更早) 不用更新就直接吃到 Claude.
-const UPSTREAM = "https://api.anthropic.com/v1/messages";
 /// 图片上限 —— 双重防线取代"整个 body 不超 50KB"那条 (它对图片天然不成立).
 /// 4 张 / 单张 base64 ≤2MB: 够一次多角度拍摄, 又远低于 Vercel function 的 4.5MB body 上限
 /// (Cloudflare Worker 更宽松, 但两边是 failover 对, 必须按更严的那边 clamp).
 const MAX_IMAGES = 4;
 const MAX_IMAGE_B64 = 2_000_000;
 
-const ANTHROPIC_VERSION = "2023-06-01";
-// Low-cost default; retain Sonnet for upstream failures or unusable JSON.
-const CLAUDE_MODEL = "claude-haiku-5-5";
-const CLAUDE_FALLBACK_MODEL = "claude-sonnet-5";
+// 文本/推理模型与视觉模型分开：图片请求必须走 VL 模型，否则上游 4xx。
+const QWEN_TEXT_MODEL = "qwen3.7-flash";
+const QWEN_TEXT_FALLBACK_MODEL = "qwen3.5-plus";
+const QWEN_VISION_MODEL = "qwen3-vl-plus";
+const QWEN_VISION_FALLBACK_MODEL = "qwen-vl-max";
 const CLIENT_TOKEN_HEADER = "X-Maso-Client-Token";
 const FEEDBACK_WORKER_URL = "https://maso-ai.wuyumo.workers.dev/feedback";
 
@@ -374,28 +374,22 @@ async function handleAI(request, env) {
     ? Math.min(Math.max(body.max_tokens, 1), 16000)
     : 2000;
 
-  // ⚠️ 显式 provider 开关（2026-11-18 加固）。
-  // 在此之前 provider 是隐式的：只要 DASHSCOPE_API_KEY 存在就走通义，否则静默走 Claude。
-  // 而 App Store Connect 中国大陆的 AIGC 声明写的是「Tongyi Qianwen」——一旦该 secret 被误删或
-  // 轮换未补，线上会无声回退到 Claude，等于申报与实际不一致（合规硬伤）。
-  // 现在的契约：MASSO_AI_PROVIDER 显式声明（qwen / claude）；provider 对应的 key 缺失时
-  // fail closed 返回 500 并打日志，**绝不静默降级到另一个 provider**。
-  const declaredProvider = String(env.MASSO_AI_PROVIDER || "").trim().toLowerCase();
-  const provider = declaredProvider || (env.DASHSCOPE_API_KEY ? "qwen" : "claude");
-  if (provider !== "qwen" && provider !== "claude") {
-    console.error(`[maso:ai] provider_invalid value=${provider}`);
+  // ── provider（2026-11-18 收敛为单一上游）──
+  // 唯一 AI 上游 = 阿里云百炼（通义千问）。ASC 中国大陆 AIGC 声明登记的是 Tongyi Qianwen
+  // (ZheJiang-TongYiQianWen-20230901)，因此服务端不保留任何其他 provider 的运行路径：
+  // 既没有静默回退，也没有"某个 key 存在就换模型"的隐式分支。MASSO_AI_PROVIDER 只作防误配断言，
+  // 写成别的值直接 500，而不是悄悄换一家。
+  const declaredProvider = String(env.MASSO_AI_PROVIDER || "qwen").trim().toLowerCase();
+  if (declaredProvider !== "qwen") {
+    console.error(`[maso:ai] unsupported_provider value=${declaredProvider}`);
     return json({ error: { message: "AI provider misconfigured" } }, 500);
   }
-  const providerKey = provider === "qwen" ? env.DASHSCOPE_API_KEY : env.ANTHROPIC_API_KEY;
-  if (!providerKey) {
-    console.error(`[maso:ai] provider_misconfigured provider=${provider} missing=${provider === "qwen" ? "DASHSCOPE_API_KEY" : "ANTHROPIC_API_KEY"}`);
+  if (!env.DASHSCOPE_API_KEY) {
+    console.error("[maso:ai] provider_misconfigured provider=qwen missing=DASHSCOPE_API_KEY");
     return json({ error: { message: "AI provider misconfigured" } }, 500);
   }
-  if (!declaredProvider) {
-    // 推断而非显式声明时留痕：便于发现"环境变量被清理"这类静默漂移。
-    console.warn(`[maso:ai] provider_inferred provider=${provider}`);
-  }
-  const useQwen = provider === "qwen";
+  // 图片必须走视觉模型：qwen3.7-flash 是纯文本，收到 image_url 会被上游 4xx 拒绝。
+  const hasImage = convo.some(m => Array.isArray(m.content) && m.content.some(block => block?.type === "image"));
   const qwenMessages = [
     ...(systemParts.length ? [{ role: "system", content: systemParts.join("\n\n") }] : []),
     ...convo.map(message => ({ ...message, content: Array.isArray(message.content)
@@ -403,42 +397,29 @@ async function handleAI(request, env) {
         ? { type: "image_url", image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` } }
         : block) : message.content })),
   ];
-  const upstreamPayload = {
-    model: env.CLAUDE_MODEL || CLAUDE_MODEL, // Server controls model selection.
-    max_tokens: maxTokens,        // Anthropic 必填
-    messages: convo,
-    thinking: { type: "disabled" },
-  };
-  if (systemParts.length) upstreamPayload.system = systemParts.join("\n\n");
-  // ⚠️ **不转发 temperature**. Claude 5 系列已弃用该参数 — 实测带上直接 400
-  // ("`temperature` is deprecated for this model"). iOS 仍会发 0.6/0.3, 这里静默丢掉:
-  // 生成的发散度改由 prompt 本身控制 (原意图: 0.6 出计划要点创造性 / 0.3 解读要忠于数据).
-
   let parsed;
   let text;
-  const models = [...new Set([
-    useQwen ? (env.MASSO_AI_MODEL || "qwen3.7-flash") : upstreamPayload.model,
-    useQwen ? (env.MASSO_AI_FALLBACK_MODEL || "qwen3.5-plus") : (env.CLAUDE_FALLBACK_MODEL || CLAUDE_FALLBACK_MODEL),
-  ])];
+  const models = [...new Set(hasImage
+    ? [env.MASSO_AI_VISION_MODEL || QWEN_VISION_MODEL, env.MASSO_AI_VISION_FALLBACK_MODEL || QWEN_VISION_FALLBACK_MODEL]
+    : [env.MASSO_AI_MODEL || QWEN_TEXT_MODEL, env.MASSO_AI_FALLBACK_MODEL || QWEN_TEXT_FALLBACK_MODEL])];
   // Stay within the iOS client's 120s deadline, including the fallback.
   const deadline = Date.now() + 100_000;
   for (let i = 0; i < models.length; i++) {
     try {
       const remaining = deadline - Date.now();
       if (remaining < 1000) throw new Error("AI request timed out");
-      const upstreamRes = await fetch(useQwen ? "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions" : UPSTREAM, {
+      const upstreamRes = await fetch("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(useQwen ? { Authorization: `Bearer ${env.DASHSCOPE_API_KEY}` }
-            : { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": ANTHROPIC_VERSION }),
+          Authorization: `Bearer ${env.DASHSCOPE_API_KEY}`,
         },
-        body: JSON.stringify(useQwen ? {
+        body: JSON.stringify({
           model: models[i], messages: qwenMessages, max_tokens: maxTokens, enable_thinking: false,
           ...(typeof body.temperature === "number" && Number.isFinite(body.temperature) && body.temperature >= 0 && body.temperature <= 2
             ? { temperature: body.temperature } : {}),
           ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {}),
-        } : { ...upstreamPayload, model: models[i] }),
+        }),
         signal: AbortSignal.timeout(Math.min(remaining, i === 0 && models.length > 1 ? 60_000 : remaining)),
       });
       const raw = await upstreamRes.text();
@@ -449,7 +430,7 @@ async function handleAI(request, env) {
         return json({ error: { message: "AI upstream unavailable" } }, upstreamRes.status);
       }
       parsed = JSON.parse(raw);
-      if (useQwen) {
+      {
         const choice = parsed.choices?.[0];
         parsed = { ...parsed, content: [{ type: "text", text: choice?.message?.content || "" }],
           stop_reason: choice?.finish_reason === "length" ? "max_tokens" : choice?.finish_reason,
@@ -463,7 +444,6 @@ async function handleAI(request, env) {
         if (!value || typeof value !== "object") throw new Error("AI response was not a JSON object");
         if (!validateRoutineContract(value, body.routine_contract)) {
           const repair = `The previous model returned a routine violating the supplied catalog contract. Use ONLY exact exercise_id values from AVAILABLE EXERCISES; never infer IDs from names. Exactly ${body.routine_contract.steps} distinct groups per routine${body.routine_contract.count == null ? "" : `; exactly ${body.routine_contract.count} routines`}. Validate all IDs/counts before responding.`;
-          upstreamPayload.system = [upstreamPayload.system, repair].filter(Boolean).join("\n");
           qwenMessages.push({role: "system", content: repair});
           // Never log the athlete payload. A semantically invalid plan must reach the
           // stronger fallback, rather than returning HTTP200 merely for valid JSON.
