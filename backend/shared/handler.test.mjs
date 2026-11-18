@@ -249,3 +249,106 @@ test('both invalid models fail closed without inventing a replacement',async t=>
  const req=new Request('https://example.test/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','X-Maso-Client-Token':env.MASO_CLIENT_TOKEN},body:JSON.stringify({...body,routine_contract:{version:1,count:1,steps:1,catalog:[{id:'row',group:'pull'}]}})});
  const res=await handleRequest(req,env);assert.equal(res.status,502);assert.equal(calls,2);assert.equal((await res.json()).choices,undefined);
 });
+
+// ── 安全回归 ─────────────────────────────────────────────────────────────
+// 以下用例锁住 2026-11 审计的修复点: 不接受空 token, 不给浏览器跨域授权,
+// 不把上游错误原文回显, 并对付费端点限流.
+
+test("an unconfigured server token never authorizes a request", async () => {
+  const bare = { ANTHROPIC_API_KEY: "test-key" };
+  const noHeader = new Request("https://example.test/v1/chat/completions", { method: "POST", body: "{}" });
+  assert.equal((await handleRequest(noHeader, bare)).status, 401);
+  const emptyHeader = new Request("https://example.test/v1/chat/completions", {
+    method: "POST", headers: { "X-Maso-Client-Token": "" }, body: "{}",
+  });
+  assert.equal((await handleRequest(emptyHeader, bare)).status, 401);
+});
+
+test("browser origins are not granted cross-origin access by default", async () => {
+  const preflight = new Request("https://example.test/v1/chat/completions", {
+    method: "OPTIONS", headers: { Origin: "https://evil.example" },
+  });
+  const res = await handleRequest(preflight, env);
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
+  assert.equal(res.headers.get("vary"), "Origin");
+
+  const allowed = await handleRequest(
+    new Request("https://example.test/v1/chat/completions", { method: "OPTIONS", headers: { Origin: "https://masso.app" } }),
+    { ...env, ALLOWED_ORIGINS: "https://masso.app" },
+  );
+  assert.equal(allowed.headers.get("access-control-allow-origin"), "https://masso.app");
+});
+
+test("ai responses never echo the upstream provider error body", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "invalid key for org_123" }, { status: 401 }));
+  const res = await handleRequest(request(), env);
+  assert.equal(res.status, 401);
+  assert.equal((await res.text()).includes("org_123"), false);
+});
+
+test("the paid proxy throttles a single source instead of trusting the client token", async t => {
+  t.mock.method(globalThis, "fetch", async () => completion('{"routines":[]}'));
+  const limited = { ...env, AI_REQUESTS_PER_MINUTE: "2" };
+  const from = () => new Request("https://example.test/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Maso-Client-Token": env.MASO_CLIENT_TOKEN, "cf-connecting-ip": "198.51.100.9" },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await handleRequest(from(), limited)).status, 200);
+  assert.equal((await handleRequest(from(), limited)).status, 200);
+  assert.equal((await handleRequest(from(), limited)).status, 429);
+});
+
+test("license return rejects a malformed checkout id before calling Polar", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(new Request("https://example.test/pro/return?checkout_id=../../etc/passwd"), {
+    MASO_CLIENT_TOKEN: env.MASO_CLIENT_TOKEN, POLAR_TOKEN: "polar", POLAR_ORG_ID: "org",
+  });
+  assert.equal(res.status, 200);
+  assert.equal(mock.mock.callCount(), 0);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+});
+
+test("license validation rejects impossible key shapes without an upstream call", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(new Request("https://example.test/pro/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Maso-Client-Token": env.MASO_CLIENT_TOKEN },
+    body: JSON.stringify({ key: "x".repeat(400) }),
+  }), { ...env, POLAR_TOKEN: "polar", POLAR_ORG_ID: "org" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).active, false);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+// ---- 2026-11-18 provider 显式化 + fail closed ----
+
+test("MASSO_AI_PROVIDER=qwen 走 DashScope，绝不落到 Anthropic", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), model: JSON.parse(options.body).model });
+    return Response.json({ choices: [{ message: { content: '{"routines":[]}' }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 10, completion_tokens: 20 } });
+  });
+  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "qwen", DASHSCOPE_API_KEY: "ds-key" });
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /dashscope\.aliyuncs\.com/);
+  assert.match(calls[0].model, /^qwen/);
+});
+
+test("声明 qwen 但缺 DASHSCOPE_API_KEY 时 fail closed，不降级到 Claude", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "qwen" });
+  assert.equal(res.status, 500);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+test("provider 取值非法时 fail closed", async t => {
+  const mock = t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+  const res = await handleRequest(request(), { ...env, MASSO_AI_PROVIDER: "openai" });
+  assert.equal(res.status, 500);
+  assert.equal(mock.mock.callCount(), 0);
+});

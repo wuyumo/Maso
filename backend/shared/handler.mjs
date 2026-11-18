@@ -53,17 +53,100 @@ const POLAR_LICENSE_KEYS = "https://api.polar.sh/v1/license-keys";
 // 结账成功后深链回 app 的 scheme (Info.plist CFBundleURLSchemes 里已有 maso).
 const APP_ACTIVATE_SCHEME = "maso://activate";
 
-const CORS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-Maso-Client-Token",
-  "Access-Control-Max-Age": "86400",
-};
+// ⚠️ 安全: 不要回 `Access-Control-Allow-Origin: *`.
+// 原生 iOS 请求不带 Origin, 本来就不需要 CORS 头; 而 client token 必然随 binary 分发
+// (可被逆向提取), 再叠一个 `*` 就等于允许任意网页借访问者的浏览器打我们的付费 AI 代理.
+// 只有显式列进 ALLOWED_ORIGINS 的来源才放行, 默认不放行任何浏览器来源.
+function allowedOrigins(env) {
+  return String(env?.ALLOWED_ORIGINS || "")
+    .split(",").map(value => value.trim()).filter(Boolean);
+}
+
+function corsHeaders(request, env) {
+  const headers = {
+    "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Maso-Client-Token",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+  const origin = request?.headers?.get?.("Origin");
+  if (origin && allowedOrigins(env).includes(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
+
+/// 定长耗时比较 — 逐字节 XOR 后再判 0, 不提前 return, 避免通过响应时间逐字节试探 token.
+/// 长度不同时仍然走完整轮循环, 只把长度差混进结果.
+function timingSafeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.length ^ right.length;
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  return diff === 0;
+}
+
+/// 唯一的 client-token 判定入口. 服务端未配置 token 时一律拒绝 (不能空对空放行).
+function authorized(request, env) {
+  const expected = env?.MASO_CLIENT_TOKEN;
+  if (typeof expected !== "string" || !expected) return false;
+  return timingSafeEqual(request.headers.get(CLIENT_TOKEN_HEADER) || "", expected);
+}
+
+// ── 限流 ──
+// 目的: client token 是公开的, 必须限制单个来源的调用量, 否则等于给全世界开了付费 AI 通道.
+// 有 D1 绑定时用 `rate_limits` 表做跨 isolate 计数; 没有 (如 Vercel) 退化为单实例内存计数,
+// 仍然能拦住单个实例上的批量脚本. 任何限流层故障都不应阻断正常请求 → 失败即放行到内存层.
+const LOCAL_LIMITS = new Map();
+
+function localLimit(key, max, windowMs) {
+  const bucket = Math.floor(Date.now() / windowMs);
+  const entry = LOCAL_LIMITS.get(key);
+  if (!entry || entry.bucket !== bucket) {
+    if (LOCAL_LIMITS.size > 4096) LOCAL_LIMITS.clear();
+    LOCAL_LIMITS.set(key, { bucket, count: 1 });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= max;
+}
+
+function clientAddress(request) {
+  return request.headers.get("cf-connecting-ip")
+    || request.headers.get("x-real-ip")
+    || (request.headers.get("x-forwarded-for") || "").split(",")[0].trim()
+    || "unknown";
+}
+
+async function allowRequest(env, request, scope, max, windowMs = 60_000) {
+  if (!Number.isFinite(max) || max <= 0) return true;
+  const key = `${scope}:${clientAddress(request)}`;
+  if (env?.FEEDBACK_DB?.prepare) {
+    try {
+      const bucket = Math.floor(Date.now() / windowMs);
+      const row = await env.FEEDBACK_DB.prepare(
+        "INSERT INTO rate_limits(key, bucket, count) VALUES(?, ?, 1) ON CONFLICT(key, bucket) DO UPDATE SET count = count + 1 RETURNING count"
+      ).bind(key, bucket).first();
+      if (row && Number(row.count) > max) return false;
+      return true;
+    } catch {
+      // 表未迁移或绑定异常: 退到内存计数, 不能因为限流层坏了就拒绝正常用户.
+    }
+  }
+  return localLimit(key, max, windowMs);
+}
+
+function limitFrom(env, name, fallback) {
+  const value = Number(env?.[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 
 export async function handleRequest(request, env) {
   {
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS });
+      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
     }
 
     const url = new URL(request.url);
@@ -78,7 +161,7 @@ export async function handleRequest(request, env) {
       return handleProValidate(request, env);
     }
     if (request.method === "GET" && path.endsWith("/pro/return")) {
-      return handleProReturn(url, env);
+      return handleProReturn(request, env);
     }
     if (request.method === "GET" && path.endsWith("/region")) {
       return handleRegion(request, env);
@@ -111,19 +194,17 @@ function normalizeCountry(value) {
 }
 
 function handleRegion(request, env) {
-  const clientToken = request.headers.get(CLIENT_TOKEN_HEADER);
-  if (!clientToken || clientToken !== env.MASO_CLIENT_TOKEN) {
+  if (!authorized(request, env)) {
     return new Response("Unauthorized", { status: 401 });
   }
   return new Response(JSON.stringify({ country: platformCountry(request) }), {
     status: 200,
-    headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+    headers: { ...corsHeaders(request, env), "Content-Type": "application/json", "Cache-Control": "private, no-store" },
   });
 }
 
 async function relayFeedback(request, env) {
-  const token = request.headers.get(CLIENT_TOKEN_HEADER);
-  if (!token || token !== env.MASO_CLIENT_TOKEN) return new Response("Unauthorized", { status: 401 });
+  if (!authorized(request, env)) return new Response("Unauthorized", { status: 401 });
   if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
   const raw = await request.arrayBuffer();
   if (raw.byteLength > 8192) return new Response("Request too large", { status: 413 });
@@ -140,8 +221,7 @@ async function relayFeedback(request, env) {
 }
 
 async function handleFeedback(request, env) {
-  const token = request.headers.get(CLIENT_TOKEN_HEADER);
-  if (!token || token !== env.MASO_CLIENT_TOKEN) return new Response("Unauthorized", { status: 401 });
+  if (!authorized(request, env)) return new Response("Unauthorized", { status: 401 });
   if (!env.FEEDBACK_DB) return json({ error: "feedback_store_unavailable" }, 503);
   const raw = await request.arrayBuffer();
   if (raw.byteLength > 8192) return new Response("Request too large", { status: 413 });
@@ -225,9 +305,14 @@ export function validateRoutineContract(value, contract) {
 }
 
 async function handleAI(request, env) {
-  const clientToken = request.headers.get(CLIENT_TOKEN_HEADER);
-  if (!clientToken || clientToken !== env.MASO_CLIENT_TOKEN) {
+  if (!authorized(request, env)) {
     return new Response("Unauthorized", { status: 401 });
+  }
+  // 付费上游: 先限流再解析 body, 让被滥用的请求尽早结束.
+  // 阈值给得宽 (600/min ≈ 10/s) 是刻意的: 移动网络大量走运营商级 NAT, 同一出口 IP 后面
+  // 可能坐着多个正常用户; 卡太死会误伤真实训练中的连续生成, 而脚本级滥用是上千/min 量级.
+  if (!await allowRequest(env, request, "ai", limitFrom(env, "AI_REQUESTS_PER_MINUTE", 600))) {
+    return json({ error: { message: "Too many requests" } }, 429);
   }
 
   let body;
@@ -289,7 +374,28 @@ async function handleAI(request, env) {
     ? Math.min(Math.max(body.max_tokens, 1), 16000)
     : 2000;
 
-  const useQwen = Boolean(env.DASHSCOPE_API_KEY);
+  // ⚠️ 显式 provider 开关（2026-11-18 加固）。
+  // 在此之前 provider 是隐式的：只要 DASHSCOPE_API_KEY 存在就走通义，否则静默走 Claude。
+  // 而 App Store Connect 中国大陆的 AIGC 声明写的是「Tongyi Qianwen」——一旦该 secret 被误删或
+  // 轮换未补，线上会无声回退到 Claude，等于申报与实际不一致（合规硬伤）。
+  // 现在的契约：MASSO_AI_PROVIDER 显式声明（qwen / claude）；provider 对应的 key 缺失时
+  // fail closed 返回 500 并打日志，**绝不静默降级到另一个 provider**。
+  const declaredProvider = String(env.MASSO_AI_PROVIDER || "").trim().toLowerCase();
+  const provider = declaredProvider || (env.DASHSCOPE_API_KEY ? "qwen" : "claude");
+  if (provider !== "qwen" && provider !== "claude") {
+    console.error(`[maso:ai] provider_invalid value=${provider}`);
+    return json({ error: { message: "AI provider misconfigured" } }, 500);
+  }
+  const providerKey = provider === "qwen" ? env.DASHSCOPE_API_KEY : env.ANTHROPIC_API_KEY;
+  if (!providerKey) {
+    console.error(`[maso:ai] provider_misconfigured provider=${provider} missing=${provider === "qwen" ? "DASHSCOPE_API_KEY" : "ANTHROPIC_API_KEY"}`);
+    return json({ error: { message: "AI provider misconfigured" } }, 500);
+  }
+  if (!declaredProvider) {
+    // 推断而非显式声明时留痕：便于发现"环境变量被清理"这类静默漂移。
+    console.warn(`[maso:ai] provider_inferred provider=${provider}`);
+  }
+  const useQwen = provider === "qwen";
   const qwenMessages = [
     ...(systemParts.length ? [{ role: "system", content: systemParts.join("\n\n") }] : []),
     ...convo.map(message => ({ ...message, content: Array.isArray(message.content)
@@ -338,10 +444,9 @@ async function handleAI(request, env) {
       const raw = await upstreamRes.text();
       if (!upstreamRes.ok) {
         if (i < models.length - 1 && (upstreamRes.status === 404 || upstreamRes.status === 429 || upstreamRes.status >= 500)) continue;
-        return new Response(raw, {
-          status: upstreamRes.status,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-        });
+        // 只把状态码传回去, 不回显上游原始 body (可能含 provider 名、内部错误码、账号信息).
+        // iOS 侧只看状态码 + 是否 2xx, 形状保持不变.
+        return json({ error: { message: "AI upstream unavailable" } }, upstreamRes.status);
       }
       parsed = JSON.parse(raw);
       if (useQwen) {
@@ -413,9 +518,12 @@ function cleanJSONText(s) {
 //    org token / org id 只在 Worker 里, 不进 app binary.
 // ─────────────────────────────────────────────────────────────
 async function handleProValidate(request, env) {
-  const clientToken = request.headers.get(CLIENT_TOKEN_HEADER);
-  if (!clientToken || clientToken !== env.MASO_CLIENT_TOKEN) {
+  if (!authorized(request, env)) {
     return json({ active: false, error: "unauthorized" }, 401);
+  }
+  // 未认证的外呼放大器: 每次调用都会带 org token 打 Polar, 必须限流.
+  if (!await allowRequest(env, request, "pro-validate", limitFrom(env, "PRO_VALIDATE_PER_MINUTE", 30))) {
+    return json({ active: false, error: "rate_limited" }, 429);
   }
   if (!env.POLAR_TOKEN || !env.POLAR_ORG_ID) {
     return json({ active: false, error: "server_not_configured" }, 500);
@@ -427,8 +535,12 @@ async function handleProValidate(request, env) {
   } catch (e) {
     return json({ active: false, error: "bad_request" }, 400);
   }
-  const key = (body.key || "").trim();
+  const key = typeof body?.key === "string" ? body.key.trim() : "";
   if (!key) return json({ active: false, error: "missing_key" }, 400);
+  // 形状先挡一层: Polar license key 是定长可见字符, 超长/异常字符没必要花一次外呼.
+  if (key.length < 8 || key.length > 128 || !/^[A-Za-z0-9_-]+$/.test(key)) {
+    return json({ active: false, status: "invalid" }, 200);
+  }
 
   const res = await fetch(POLAR_VALIDATE, {
     method: "POST",
@@ -460,9 +572,17 @@ async function handleProValidate(request, env) {
 //    这里: checkout → customer_id → 该 customer 的 license key → 302 深链回 app.
 //    任一步失败 → 渲染手动兜底页 (提示去邮箱拿激活码手动输入).
 // ─────────────────────────────────────────────────────────────
-async function handleProReturn(url, env) {
-  const checkoutId = url.searchParams.get("checkout_id");
+async function handleProReturn(request, env) {
+  const url = new URL(request.url);
+  const checkoutId = url.searchParams.get("checkout_id") || "";
   if (!checkoutId || !env.POLAR_TOKEN || !env.POLAR_ORG_ID) {
+    return manualFallbackPage();
+  }
+  // 这个端点未认证, 但会拿着 org token 去 Polar 换取 license key:
+  //   ① 校验形状, 不把任意字符串拼进外呼 URL;
+  //   ② 限流, 防止被当成拿 org token 打 Polar 的放大器.
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(checkoutId)) return manualFallbackPage();
+  if (!await allowRequest(env, request, "pro-return", limitFrom(env, "PRO_RETURN_PER_MINUTE", 20))) {
     return manualFallbackPage();
   }
 
@@ -494,8 +614,19 @@ async function handleProReturn(url, env) {
   }
 }
 
+function pageHeaders() {
+  // 页面里带着 license key 深链: 不能被中间层/浏览器缓存, 也不能通过 Referer 泄漏给第三方.
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
 function successPage(deepLink) {
   const html = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Masso Pro</title>
 <style>body{font-family:-apple-system,system-ui,sans-serif;background:#121212;color:#fff;
@@ -507,11 +638,12 @@ p{color:#b3b3b3;font-size:14px;line-height:1.5}</style>
 <body><div class="box"><h1>You're Pro 🎉</h1>
 <p>Thanks for supporting Masso. Tap below to unlock Pro in the app.</p>
 <a class="btn" href="${deepLink}">Open Masso</a></div></body></html>`;
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  return new Response(html, { headers: pageHeaders() });
 }
 
 function manualFallbackPage() {
   const html = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Masso Pro</title>
 <style>body{font-family:-apple-system,system-ui,sans-serif;background:#121212;color:#fff;
@@ -520,12 +652,12 @@ display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0
 </head><body><div class="box"><h1>Thank you 🎉</h1>
 <p>Your Masso Pro activation code was sent to your email. Open Masso, go to the Pro screen, tap "Enter code," and paste it in.</p>
 </div></body></html>`;
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  return new Response(html, { headers: pageHeaders() });
 }
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }

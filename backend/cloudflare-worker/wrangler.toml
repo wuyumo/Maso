@@ -29,6 +29,10 @@ crons = ["0 1 * * 1", "*/15 * * * *"] # Digest weekly; release expired demo rese
 
 # 非敏感常量 (org UUID 不是密钥, 可进 git). Masso org (slug masso).
 [vars]
+# ⚠️ AI provider 显式声明（2026-11-18）：qwen = 阿里云百炼通义千问（已备案），claude = Anthropic。
+# 必须是 qwen —— ASC 中国大陆 AIGC 声明登记的是 Tongyi Qianwen（ZheJiang-TongYiQianWen-20230901）。
+# 若对应的 DASHSCOPE_API_KEY 缺失，服务端会 fail closed（500 + 日志），不会静默回退到 Claude。
+MASSO_AI_PROVIDER = "qwen"
 POLAR_ORG_ID = "2d965d03-f2f8-4de6-9ea0-307f818ea9d3"
 DEMO_GENERATION_ENABLED = "false"
 DEMO_STYLE_APPROVED = "false"
