@@ -374,3 +374,23 @@ test("未声明 MASSO_AI_PROVIDER 时默认就是 qwen", async t => {
   assert.equal(res.status, 200);
   assert.equal(calls[0], "qwen3.7-flash");
 });
+
+test("Vercel relay path forwards to the worker with the real client token", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url: String(url), headers: options.headers });
+    return Response.json({ ok: true }, { status: 202 });
+  });
+  // Vercel 没有 D1 绑定 → 走 relayFeedback 转发到 Worker
+  const req = new Request("https://example.test/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Maso-Client-Token": env.MASO_CLIENT_TOKEN },
+    body: JSON.stringify({ id: "123e4567-e89b-12d3-a456-426614174000", body: "Button is stuck" }),
+  });
+  const res = await handleRequest(req, { MASO_CLIENT_TOKEN: env.MASO_CLIENT_TOKEN });
+  assert.equal(res.status, 202);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /workers\.dev\/feedback$/);
+  // 回归点：这里必须转发真实 token，曾经引用未定义变量导致每条反馈都 503
+  assert.equal(calls[0].headers["X-Maso-Client-Token"], env.MASO_CLIENT_TOKEN);
+});

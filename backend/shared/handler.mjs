@@ -211,7 +211,7 @@ async function relayFeedback(request, env) {
   try {
     return await fetch(FEEDBACK_WORKER_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json", [CLIENT_TOKEN_HEADER]: token },
+      headers: { "Content-Type": "application/json", [CLIENT_TOKEN_HEADER]: env.MASO_CLIENT_TOKEN },
       body: raw,
       signal: AbortSignal.timeout(8000),
     });
