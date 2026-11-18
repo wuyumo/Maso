@@ -1,0 +1,6 @@
+# Vercel 项目的 Root Directory 是 backend/，但从仓库根上传时 CLI 会把整个仓库打包，
+# 仓库里有几 GB 的 docs/deliverables/design 资源，超过 10MB 上传上限。
+# 这里只放行 backend/，其余全部忽略。
+/*
+!/backend
+!/backend/**
