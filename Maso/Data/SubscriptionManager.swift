@@ -332,13 +332,72 @@ enum PartnerReferral {
         return error.domain == SKErrorDomain && error.code == SKError.paymentCancelled.rawValue
     }
 
-    private static let base = URL(string: "https://ai.replai.sh/partners/api/app/")!
+    /// Release builds keep the production relay. Debug builds aim at the staging
+    /// partner Worker. A missing staging deploy fails the referral call and does
+    /// not change the StoreKit price.
+    static let productionBase = URL(string: "https://ai.replai.sh/partners/api/app/")!
+    #if DEBUG
+    static let stagingBase = URL(string: "https://masso-partners-staging.wuyumo.workers.dev/api/app/")!
+    static var session: URLSession = .shared
+    static var baseOverride: URL?
+    static let debugReferralEntry = true
+    #else
+    private static let session: URLSession = .shared
+    static let debugReferralEntry = false
+    #endif
+    static var base: URL {
+        #if DEBUG
+        if let baseOverride { return baseOverride }
+        let env = ProcessInfo.processInfo.environment
+        if env["MASO_REFERRAL_LIVE_PROBE"] == "1" { return productionBase }
+        if let raw = env["MASO_PARTNER_API_BASE"], let url = URL(string: raw), acceptsStagingBase(url) {
+            return url
+        }
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "MasoPartnerAPIBase") as? String,
+           let url = URL(string: raw), acceptsStagingBase(url) {
+            return url
+        }
+        return stagingBase
+        #else
+        return productionBase
+        #endif
+    }
+    static var usesStagingService: Bool { base.host != productionBase.host }
+    static func isProductionPartnerHost(_ host: String) -> Bool {
+        let value = host.lowercased()
+        return value == "ai.replai.sh" || value == "masso-partners.wuyumo.workers.dev"
+    }
+    static func acceptsStagingBase(_ url: URL) -> Bool {
+        guard url.scheme == "https", let host = url.host, !isProductionPartnerHost(host) else { return false }
+        return true
+    }
+    static func reportingEnvironment(_ environment: AppStore.Environment) -> String {
+        switch environment {
+        case .sandbox, .xcode:
+            return "Sandbox"
+        default:
+            return "Production"
+        }
+    }
+    #if DEBUG
+    static func resetSandboxTransport() {
+        session = .shared
+        baseOverride = nil
+        sent.removeAll()
+        registration = nil
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account]
+        SecItemDelete(query as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: "maso.referral.bound")
+    }
+    #endif
+
     private static let service = "com.yumowu.maso.partner-referral"
     private static let account = "installation"
     private static var sent = Set<String>()
     private static var registration: Task<String, Error>?
 
-    struct Offer: Decodable {
+    struct Offer: Decodable, Equatable {
         let code: String
         let offer: String
         let redemptionURL: URL
@@ -405,7 +464,7 @@ enum PartnerReferral {
             req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (bytes, response) = try await URLSession.shared.data(for: req)
+        let (bytes, response) = try await session.data(for: req)
         guard let response = response as? HTTPURLResponse else { throw Failure.unavailable }
         guard response.statusCode == 200 else {
             let known = ["invalid_code", "code_unavailable", "unauthorized", "referral_already_bound", "referral_expired", "rate_limited"]
@@ -433,7 +492,7 @@ enum PartnerReferral {
         Task { @MainActor in
             do {
                 var payload = ["signedTransaction": result.jwsRepresentation,
-                    "environment": transaction.environment == .sandbox ? "Sandbox" : "Production"]
+                    "environment": reportingEnvironment(transaction.environment)]
                 if let group = transaction.subscriptionGroupID,
                    let statuses = try? await Product.SubscriptionInfo.status(for: group),
                    let status = statuses.first(where: { status in
@@ -447,5 +506,41 @@ enum PartnerReferral {
                 if try JSONDecoder().decode(Report.self, from: bytes).attributed == false { sent.remove(key) }
             } catch { sent.remove(key) }
         }
+    }
+}
+
+/// Sheet decisions for an Apple offer-code redemption. Checking a code does not
+/// change the displayed subscription price and does not open Apple's sheet.
+struct ReferralCheckState: Equatable {
+    var offer: PartnerReferral.Offer?
+    var presentRedemptionSheet: Bool
+    var codeEntryChangedPrice: Bool
+    var failed: Bool
+    var redemptionFailed: Bool
+}
+
+enum ReferralCheck {
+    static func checked(_ result: Result<PartnerReferral.Offer, Error>) -> ReferralCheckState {
+        switch result {
+        case .success(let offer):
+            return ReferralCheckState(offer: offer, presentRedemptionSheet: false, codeEntryChangedPrice: false, failed: false, redemptionFailed: false)
+        case .failure:
+            return ReferralCheckState(offer: nil, presentRedemptionSheet: false, codeEntryChangedPrice: false, failed: true, redemptionFailed: false)
+        }
+    }
+
+    static func redeemTapped(_ state: ReferralCheckState) -> ReferralCheckState {
+        var next = state
+        next.presentRedemptionSheet = state.offer != nil
+        next.codeEntryChangedPrice = false
+        return next
+    }
+
+    static func redemptionFinished(_ state: ReferralCheckState, error: Error?) -> ReferralCheckState {
+        var next = state
+        next.presentRedemptionSheet = false
+        next.codeEntryChangedPrice = false
+        if let error { next.redemptionFailed = !PartnerReferral.isCancellation(error) }
+        return next
     }
 }

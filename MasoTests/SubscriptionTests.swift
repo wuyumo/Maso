@@ -176,6 +176,219 @@ final class SubscriptionTests: XCTestCase {
         XCTAssertNil(manager.currentSubscription)
     }
 
+    func testDebugReferralBaseTargetsStagingNotProduction() {
+        #if DEBUG
+        PartnerReferral.resetSandboxTransport()
+        let env = ProcessInfo.processInfo.environment
+        if env["MASO_REFERRAL_LIVE_PROBE"] == "1" {
+            XCTAssertEqual(PartnerReferral.base.host, PartnerReferral.productionBase.host)
+        } else if env["MASO_PARTNER_API_BASE"] == nil {
+            XCTAssertEqual(PartnerReferral.base.host, "masso-partners-staging.wuyumo.workers.dev")
+            XCTAssertTrue(PartnerReferral.base.path.hasPrefix("/api/app"))
+        }
+        if env["MASO_REFERRAL_LIVE_PROBE"] != "1" {
+            XCTAssertFalse(PartnerReferral.isProductionPartnerHost(PartnerReferral.base.host ?? ""))
+        }
+        XCTAssertFalse(PartnerReferral.acceptsStagingBase(PartnerReferral.productionBase))
+        XCTAssertFalse(PartnerReferral.acceptsStagingBase(URL(string: "https://masso-partners.wuyumo.workers.dev/api/app/")!))
+        XCTAssertTrue(PartnerReferral.debugReferralEntry)
+        #else
+        XCTAssertEqual(PartnerReferral.base, PartnerReferral.productionBase)
+        XCTAssertFalse(PartnerReferral.debugReferralEntry)
+        #endif
+        XCTAssertEqual(PartnerReferral.reportingEnvironment(.sandbox), "Sandbox")
+        XCTAssertEqual(PartnerReferral.reportingEnvironment(.xcode), "Sandbox")
+        XCTAssertEqual(PartnerReferral.reportingEnvironment(.production), "Production")
+        XCTAssertEqual(SubscriptionManager.yearlyProductID, "com.yumowu.maso.pro.yearly")
+    }
+
+    func testRedemptionSheetStaysClosedUntilRedeemAndIgnoresCancellation() {
+        let offer = PartnerReferral.Offer(code: "DEMO", offer: "Yearly offer code", redemptionURL: URL(string: "https://apps.apple.com/redeem?ctx=offercodes&id=6776689750&code=DEMO")!)
+        let checked = ReferralCheck.checked(.success(offer))
+        XCTAssertEqual(checked.offer?.code, "DEMO")
+        XCTAssertEqual(checked.offer?.redemptionURL.path, "/redeem")
+        XCTAssertFalse(checked.presentRedemptionSheet)
+        XCTAssertFalse(checked.codeEntryChangedPrice)
+        XCTAssertFalse(checked.failed)
+        let redeeming = ReferralCheck.redeemTapped(checked)
+        XCTAssertTrue(redeeming.presentRedemptionSheet)
+        XCTAssertFalse(redeeming.codeEntryChangedPrice)
+        let cancelled = ReferralCheck.redemptionFinished(redeeming, error: StoreKitError.userCancelled)
+        XCTAssertFalse(cancelled.redemptionFailed)
+        XCTAssertFalse(cancelled.presentRedemptionSheet)
+        let failedSheet = ReferralCheck.redemptionFinished(redeeming, error: URLError(.notConnectedToInternet))
+        XCTAssertTrue(failedSheet.redemptionFailed)
+        let rejected = ReferralCheck.checked(.failure(PartnerReferral.Failure.unavailable))
+        XCTAssertNil(rejected.offer)
+        XCTAssertTrue(rejected.failed)
+        XCTAssertFalse(rejected.presentRedemptionSheet)
+        XCTAssertFalse(rejected.codeEntryChangedPrice)
+    }
+
+    func testClaimReturnsAppleRedeemURLAndDoesNotChangeListedPrice() async throws {
+        #if DEBUG
+        let box = ReferralRequestBox()
+        try installReferralStub(box) { request, body in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/register") {
+                let id = UUID().uuidString
+                return (200, Data(#"{"credential":"\#(id).test-secret"}"#.utf8))
+            }
+            if path.hasSuffix("/claim") {
+                return (200, Data(#"{"code":"DEMO","offer":"Sandbox yearly offer code","redemptionURL":"https://apps.apple.com/redeem?ctx=offercodes&id=6776689750&code=DEMO"}"#.utf8))
+            }
+            return (404, Data(#"{"error":"not_found"}"#.utf8))
+        }
+        defer { PartnerReferral.resetSandboxTransport(); ReferralURLProtocol.handler = nil }
+        let offer = try await PartnerReferral.claim("demo")
+        XCTAssertEqual(offer.code, "DEMO")
+        XCTAssertEqual(offer.redemptionURL.scheme, "https")
+        XCTAssertEqual(offer.redemptionURL.host, "apps.apple.com")
+        XCTAssertEqual(offer.redemptionURL.path, "/redeem")
+        let checked = ReferralCheck.checked(.success(offer))
+        XCTAssertFalse(checked.presentRedemptionSheet)
+        XCTAssertFalse(checked.codeEntryChangedPrice)
+        XCTAssertEqual(Set(box.hosts), ["masso-partners-staging.example"])
+        XCTAssertTrue(box.bodies.contains { $0.contains("DEMO") })
+        for host in box.hosts {
+            XCTAssertNotEqual(host, "ai.replai.sh")
+            XCTAssertNotEqual(host, "masso-partners.wuyumo.workers.dev")
+        }
+        let configuration = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Maso", withExtension: "storekit"))
+        let session = try SKTestSession(contentsOf: configuration)
+        session.disableDialogs = true
+        session.clearTransactions()
+        defer { session.clearTransactions() }
+        let manager = SubscriptionManager()
+        await manager.loadProducts()
+        let yearly = try XCTUnwrap(manager.product(for: .yearly))
+        XCTAssertEqual(yearly.id, SubscriptionManager.yearlyProductID)
+        XCTAssertEqual(yearly.price, Decimal(string: "29.99"))
+        XCTAssertNil(manager.currentSubscription)
+        #else
+        throw XCTSkip("Referral sandbox transport is compiled into Debug builds")
+        #endif
+    }
+
+    func testClaimRejectsARedemptionURLThatIsNotApplesRedeemSheet() async throws {
+        #if DEBUG
+        let box = ReferralRequestBox()
+        try installReferralStub(box) { request, _ in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/register") {
+                let id = UUID().uuidString
+                return (200, Data(#"{"credential":"\#(id).test-secret"}"#.utf8))
+            }
+            return (200, Data(#"{"code":"DEMO","offer":"nope","redemptionURL":"https://example.com/redeem"}"#.utf8))
+        }
+        defer { PartnerReferral.resetSandboxTransport(); ReferralURLProtocol.handler = nil }
+        do {
+            _ = try await PartnerReferral.claim("DEMO")
+            XCTFail("A non-Apple redemption URL must not bind the referral")
+        } catch let error as PartnerReferral.Failure {
+            guard case .unavailable = error else {
+                XCTFail(PartnerReferral.diagnostic(for: error))
+                return
+            }
+        }
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "maso.referral.bound"))
+        XCTAssertNil(PartnerReferral.appAccountToken)
+        #else
+        throw XCTSkip("Referral sandbox transport is compiled into Debug builds")
+        #endif
+    }
+
+    func testReferralFailureDoesNotBlockStoreKitPurchase() async throws {
+        #if DEBUG
+        let box = ReferralRequestBox()
+        try installReferralStub(box) { _, _ in
+            (503, Data(#"{"error":"service_unavailable"}"#.utf8))
+        }
+        defer { PartnerReferral.resetSandboxTransport(); ReferralURLProtocol.handler = nil }
+        do {
+            _ = try await PartnerReferral.claim("DEMO")
+            XCTFail("The staging referral call should fail closed")
+        } catch {
+            XCTAssertFalse(PartnerReferral.diagnostic(for: error).contains("DEMO"))
+        }
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "maso.referral.bound"))
+        let configuration = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Maso", withExtension: "storekit"))
+        let session = try SKTestSession(contentsOf: configuration)
+        session.disableDialogs = true
+        session.clearTransactions()
+        defer { session.clearTransactions() }
+        let manager = SubscriptionManager()
+        await manager.loadProducts()
+        let yearly = try XCTUnwrap(manager.product(for: .yearly))
+        XCTAssertEqual(yearly.price, Decimal(string: "29.99"))
+        let purchased = await manager.purchase(yearly)
+        XCTAssertTrue(purchased)
+        XCTAssertEqual(manager.currentSubscription?.tier, .yearly)
+        XCTAssertFalse(box.paths.contains { $0.hasSuffix("/transaction") })
+        #else
+        throw XCTSkip("Referral sandbox transport is compiled into Debug builds")
+        #endif
+    }
+
+    func testTransactionReportUsesSandboxAndTheStagingHost() async throws {
+        #if DEBUG
+        let box = ReferralRequestBox()
+        try installReferralStub(box) { request, body in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/register") {
+                let id = UUID().uuidString
+                return (200, Data(#"{"credential":"\#(id).test-secret"}"#.utf8))
+            }
+            if path.hasSuffix("/claim") {
+                return (200, Data(#"{"code":"DEMO","offer":"Sandbox yearly offer code","redemptionURL":"https://apps.apple.com/redeem"}"#.utf8))
+            }
+            if path.hasSuffix("/transaction") {
+                return (200, Data(#"{"attributed":true}"#.utf8))
+            }
+            return (404, Data(#"{"error":"not_found"}"#.utf8))
+        }
+        defer { PartnerReferral.resetSandboxTransport(); ReferralURLProtocol.handler = nil }
+        _ = try await PartnerReferral.claim("DEMO")
+        let configuration = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Maso", withExtension: "storekit"))
+        let session = try SKTestSession(contentsOf: configuration)
+        session.disableDialogs = true
+        session.clearTransactions()
+        defer { session.clearTransactions() }
+        let manager = SubscriptionManager()
+        await manager.loadProducts()
+        let yearly = try XCTUnwrap(manager.product(for: .yearly))
+        XCTAssertEqual(yearly.price, Decimal(string: "29.99"))
+        let purchased = await manager.purchase(yearly)
+        XCTAssertTrue(purchased)
+        var reported = false
+        for _ in 0..<40 {
+            if box.paths.contains(where: { $0.hasSuffix("/transaction") }) { reported = true; break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(reported, "A bound yearly purchase must report the signed transaction")
+        let report = box.bodies.first { $0.contains("signedTransaction") } ?? ""
+        XCTAssertTrue(report.contains("Sandbox"))
+        XCTAssertFalse(report.contains("\"environment\":\"Production\""))
+        XCTAssertEqual(Set(box.hosts), ["masso-partners-staging.example"])
+        #else
+        throw XCTSkip("Referral sandbox transport is compiled into Debug builds")
+        #endif
+    }
+
+    #if DEBUG
+    private func installReferralStub(_ box: ReferralRequestBox, handler: @escaping (URLRequest, Data) -> (Int, Data)) throws {
+        PartnerReferral.resetSandboxTransport()
+        PartnerReferral.baseOverride = URL(string: "https://masso-partners-staging.example/api/app/")!
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReferralURLProtocol.self]
+        PartnerReferral.session = URLSession(configuration: configuration)
+        ReferralURLProtocol.handler = { request, body in
+            box.add(request, body: body)
+            return handler(request, body)
+        }
+    }
+    #endif
+
     /// StoreKit's test service publishes mutations asynchronously, after the
     /// SKTestSession command returns. Wait for observable verified entitlements.
     private func waitForEntitlement(_ manager: SubscriptionManager,
@@ -186,5 +399,74 @@ final class SubscriptionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         return false
+    }
+}
+
+final class ReferralRequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [(host: String, path: String, body: String)] = []
+
+    func add(_ request: URLRequest, body: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        items.append((request.url?.host ?? "", request.url?.path ?? "", String(data: body, encoding: .utf8) ?? ""))
+    }
+
+    var hosts: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return items.map(\.host)
+    }
+    var paths: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return items.map(\.path)
+    }
+    var bodies: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return items.map(\.body)
+    }
+}
+
+final class ReferralURLProtocol: URLProtocol {
+    static let lock = NSLock()
+    static var handler: ((URLRequest, Data) -> (Int, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = Self.extractBody(request)
+        Self.lock.lock()
+        let handler = Self.handler
+        Self.lock.unlock()
+        guard let handler, let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let (status, data) = handler(request, body)
+        guard let answered = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: answered, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func extractBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody, !body.isEmpty { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 2048)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let count = stream.read(buffer, maxLength: 2048)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
