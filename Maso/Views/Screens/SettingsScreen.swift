@@ -595,6 +595,8 @@ struct SettingsScreen: View {
         }
         if MasoFlags.iapEnabled {
             Button("Restore Purchases") { Task { await subscriptions.restore() } }
+        }
+        if MasoFlags.iapEnabled || PartnerReferral.debugReferralEntry {
             Button("Referral code") { showReferralCode = true }
                 .accessibilityIdentifier("settings.referral")
         }

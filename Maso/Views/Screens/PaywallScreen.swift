@@ -441,8 +441,11 @@ struct ReferralCodeSheet: View {
                     Button("Check referral code") {
                         loading = true; failed = false
                         Task {
-                            do { offer = try await PartnerReferral.claim(code) }
-                            catch { failed = true }
+                            let checked: ReferralCheckState
+                            do { checked = ReferralCheck.checked(.success(try await PartnerReferral.claim(code))) }
+                            catch { checked = ReferralCheck.checked(.failure(error)) }
+                            offer = checked.offer
+                            failed = checked.failed
                             loading = false
                         }
                     }.disabled(loading || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -457,10 +460,11 @@ struct ReferralCodeSheet: View {
                     Section {
                         Text(offer.code).font(.headline)
                         Button("Copy code and redeem with Apple") {
+                            let next = ReferralCheck.redeemTapped(ReferralCheckState(offer: offer, presentRedemptionSheet: false, codeEntryChangedPrice: false, failed: false, redemptionFailed: false))
                             UIPasteboard.general.string = offer.code
                             codeCopied = true
                             redemptionFailed = false
-                            redemptionShown = true
+                            redemptionShown = next.presentRedemptionSheet
                         }
                             .accessibilityIdentifier("referral.redeem")
                         if redemptionFailed {
@@ -471,6 +475,14 @@ struct ReferralCodeSheet: View {
                         Text("Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription.")
                     }
                 }
+                #if DEBUG
+                if PartnerReferral.usesStagingService {
+                    Section {
+                        Text("Referral checks on this build use the staging partner service. Entering a code does not change the subscription price.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                #endif
             }
             .navigationTitle("Referral code").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("referral.close") } }
@@ -478,7 +490,14 @@ struct ReferralCodeSheet: View {
                 if phase == .active { Task { await subscriptions.refreshEntitlements() } }
             }
             .offerCodeRedemption(isPresented: $redemptionShown) { result in
-                if case .failure(let error) = result { redemptionFailed = !PartnerReferral.isCancellation(error) }
+                let failure: Error?
+                switch result {
+                case .failure(let error): failure = error
+                case .success: failure = nil
+                }
+                redemptionFailed = ReferralCheck.redemptionFinished(
+                    ReferralCheckState(offer: offer, presentRedemptionSheet: true, codeEntryChangedPrice: false, failed: false, redemptionFailed: false),
+                    error: failure).redemptionFailed
                 Task { await subscriptions.refreshEntitlements() }
             }
         }
