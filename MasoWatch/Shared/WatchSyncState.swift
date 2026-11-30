@@ -68,6 +68,32 @@ struct WatchSyncState: Codable, Equatable {
     static func decode(_ data: Data) -> WatchSyncState? {
         try? JSONDecoder().decode(WatchSyncState.self, from: data)
     }
+
+    /// Exercise to show under the current one. Nil on the last exercise, and nil
+    /// when a rest has no upcoming exercise, so the watch does not render a blank row.
+    var displayedNextExercise: String? {
+        switch mode {
+        case .rest:
+            return cleaned(exerciseName) ?? cleaned(nextExercise)
+        case .exercise:
+            return cleaned(nextExercise) ?? nextExerciseFromQueue
+        case .idle, .done:
+            return nil
+        }
+    }
+
+    private var nextExerciseFromQueue: String? {
+        guard let rows, let stepID, let index = rows.firstIndex(where: { $0.id == stepID }) else { return nil }
+        let next = index + 1
+        guard rows.indices.contains(next) else { return nil }
+        return cleaned(rows[next].name)
+    }
+
+    private func cleaned(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
 
 /// watch → phone 的动作指令 (sendMessage ["a": rawValue]).
@@ -102,15 +128,16 @@ struct WatchCommand: Codable {
 /// the safe area instead of scrolling away with the exercise content.
 struct WatchPlayerLayout {
     static let footerHeight: CGFloat = 44
-    static let horizontalInset: CGFloat = 8
-    /// Slots reserved before the title. They stay on the first screen on every supported watch.
+    static let horizontalInset: CGFloat = 12
+    /// Comfortable gap. Shorter watches drop this to zero before anything leaves the screen.
     static let stackSpacing: CGFloat = 2
     static let setLineHeight: CGFloat = 14
+    static let nextLineHeight: CGFloat = 14
     static let parameterHeight: CGFloat = 30
     /// Green capsule drawn inside the hit slot. The hit slot is the control's frame.
     static let primaryVisualHeight: CGFloat = 36
     static let primaryHeight: CGFloat = 44
-    static let titleLineHeight: CGFloat = 15
+    static let titleLineHeight: CGFloat = 16
 
     struct Screen: Equatable {
         var name: String
@@ -128,15 +155,25 @@ struct WatchPlayerLayout {
         var controlWidth: CGFloat
     }
 
-    /// watchOS 11 point sizes. Safe insets leave the system clock and the round bezel.
+    /// Point sizes of watches this app still runs on, including Series 10–12 and Ultra 3.
+    ///
+    /// `contentHeight` is what a root GeometryReader reports: the screen minus the top
+    /// and bottom safe insets. On the round 40/41/44/45mm watches those insets were
+    /// measured equal (the bottom inset keeps controls off the bezel). The previous
+    /// table used a bottom inset about half that large, so the fixed stack was taller
+    /// than the 40mm and 41mm screens and the footer drew off the glass. 42/46/49mm
+    /// and Ultra 3 follow the same top-equals-bottom rule; the live layout still
+    /// measures the real GeometryReader height, so a slightly different device only
+    /// changes which of the candidates below is chosen.
     static let supportedScreens: [Screen] = [
-        .init(name: "40mm", width: 162, height: 197, safeTop: 28, safeBottom: 14, safeLeading: 8, safeTrailing: 8),
-        .init(name: "41mm", width: 176, height: 215, safeTop: 30, safeBottom: 16, safeLeading: 10, safeTrailing: 10),
-        .init(name: "42mm", width: 187, height: 223, safeTop: 32, safeBottom: 16, safeLeading: 10, safeTrailing: 10),
-        .init(name: "44mm", width: 184, height: 224, safeTop: 32, safeBottom: 16, safeLeading: 10, safeTrailing: 10),
-        .init(name: "45mm", width: 198, height: 242, safeTop: 34, safeBottom: 18, safeLeading: 12, safeTrailing: 12),
-        .init(name: "46mm", width: 208, height: 248, safeTop: 34, safeBottom: 18, safeLeading: 12, safeTrailing: 12),
-        .init(name: "49mm", width: 205, height: 251, safeTop: 36, safeBottom: 20, safeLeading: 14, safeTrailing: 14)
+        .init(name: "40mm", width: 162, height: 197, safeTop: 28, safeBottom: 28, safeLeading: 0.5, safeTrailing: 0.5),
+        .init(name: "41mm", width: 176, height: 215, safeTop: 34, safeBottom: 34, safeLeading: 1, safeTrailing: 1),
+        .init(name: "42mm", width: 187, height: 223, safeTop: 34, safeBottom: 34, safeLeading: 2, safeTrailing: 2),
+        .init(name: "44mm", width: 184, height: 224, safeTop: 31, safeBottom: 31, safeLeading: 0.5, safeTrailing: 0.5),
+        .init(name: "45mm", width: 198, height: 242, safeTop: 35, safeBottom: 35, safeLeading: 1, safeTrailing: 1),
+        .init(name: "46mm", width: 208, height: 248, safeTop: 36, safeBottom: 36, safeLeading: 2, safeTrailing: 2),
+        .init(name: "49mm", width: 205, height: 251, safeTop: 37, safeBottom: 37, safeLeading: 2, safeTrailing: 2),
+        .init(name: "49mm-ultra3", width: 211, height: 257, safeTop: 38, safeBottom: 38, safeLeading: 2, safeTrailing: 2)
     ]
 
     static func footer(on screen: Screen) -> Footer {
@@ -151,54 +188,131 @@ struct WatchPlayerLayout {
             && footer.minY + footer.height <= screen.height - screen.safeBottom + 0.5
     }
 
-    struct FirstScreen: Equatable {
+    /// One fitted player column. Heights are exact slots, so a long title cannot
+    /// push the load digits or the footer past the safe area.
+    struct Column: Equatable {
         var titleLines: Int
         var titleHeight: CGFloat
+        var titleFont: CGFloat
         var setMinY: CGFloat
         var setHeight: CGFloat
+        var nextInline: Bool
+        var nextMinY: CGFloat
+        var nextHeight: CGFloat
         var parameterMinY: CGFloat
         var parameterHeight: CGFloat
         var primaryMinY: CGFloat
         var primaryHeight: CGFloat
         var footerMinY: CGFloat
         var footerHeight: CGFloat
+        var spacing: CGFloat
         var contentHeight: CGFloat
+        var stackHeight: CGFloat
         var fits: Bool
+        /// Height of the scrolling header when `fits` is false. Primary and footer stay pinned.
+        var headerBudget: CGFloat
         var setMaxY: CGFloat { setMinY + setHeight }
+        var nextMaxY: CGFloat { nextMinY + nextHeight }
         var parameterMaxY: CGFloat { parameterMinY + parameterHeight }
+        /// Height the view actually occupies. The scroll fallback never exceeds the safe area.
+        var arrangedHeight: CGFloat {
+            fits ? stackHeight : headerBudget + spacing * 2 + primaryHeight + footerHeight
+        }
     }
+
+    private struct Candidate {
+        var titleLines: Int
+        var lineHeight: CGFloat
+        var setHeight: CGFloat
+        var spacing: CGFloat
+        var parameter: CGFloat
+        var nextStacked: Bool
+    }
+
+    /// Richest layout first. A short watch gives up a second title line, then gaps,
+    /// then digit size, and finally puts the next exercise on the set row.
+    private static let candidates: [Candidate] = [
+        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: true),
+        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 1, parameter: 30, nextStacked: true),
+        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 28, nextStacked: true),
+        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 1, parameter: 30, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 30, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 26, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 22, nextStacked: true),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: false),
+        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: false),
+        .init(titleLines: 1, lineHeight: 15, setHeight: 14, spacing: 0, parameter: 22, nextStacked: false)
+    ]
 
     /// Safe-area content box. The system clock and round bezel sit outside it.
     static func contentHeight(on screen: Screen) -> CGFloat {
         screen.height - screen.safeTop - screen.safeBottom
     }
 
-    /// Height of set line, load digits, primary capsule, footer, and the four gaps.
-    /// The title only receives what remains, so a second title line cannot cover the load.
-    static func fixedCriticalHeight() -> CGFloat {
-        setLineHeight + parameterHeight + primaryHeight + footerHeight + stackSpacing * 4
-    }
-
     static func titleLineCount(contentHeight: CGFloat) -> Int {
-        contentHeight - fixedCriticalHeight() + 0.5 >= titleLineHeight * 2 ? 2 : 1
+        column(contentHeight: contentHeight, showsNext: true).titleLines
     }
 
-    /// Top-aligned title, set line, and load digits, then the primary and footer.
-    /// Nothing in this stack scrolls, so the digits cannot sit under the button.
-    static func firstScreen(on screen: Screen) -> FirstScreen {
-        let content = contentHeight(on: screen)
-        let lines = titleLineCount(contentHeight: content)
-        let titleHeight = titleLineHeight * CGFloat(lines)
-        let setMinY = titleHeight + stackSpacing
-        let parameterMinY = setMinY + setLineHeight + stackSpacing
-        let primaryMinY = parameterMinY + parameterHeight + stackSpacing
-        let footerMinY = primaryMinY + primaryHeight + stackSpacing
-        let fits = content - fixedCriticalHeight() + 0.5 >= titleLineHeight
-            && footerMinY + footerHeight <= content + 0.5
-        return FirstScreen(titleLines: lines, titleHeight: titleHeight, setMinY: setMinY, setHeight: setLineHeight,
-                           parameterMinY: parameterMinY, parameterHeight: parameterHeight,
-                           primaryMinY: primaryMinY, primaryHeight: primaryHeight,
-                           footerMinY: footerMinY, footerHeight: footerHeight, contentHeight: content, fits: fits)
+    /// `showsNext` reserves a line for the following exercise. The last exercise
+    /// passes false so that row is not an empty gap.
+    static func column(contentHeight: CGFloat, showsNext: Bool) -> Column {
+        let chosen = candidates.first { candidate in
+            stackHeight(candidate, showsNext: showsNext) <= contentHeight + 0.5
+        } ?? candidates[candidates.count - 1]
+        return makeColumn(chosen, contentHeight: contentHeight, showsNext: showsNext)
+    }
+
+    static func column(on screen: Screen, showsNext: Bool) -> Column {
+        column(contentHeight: contentHeight(on: screen), showsNext: showsNext)
+    }
+
+    private static func stackHeight(_ candidate: Candidate, showsNext: Bool) -> CGFloat {
+        let next = showsNext && candidate.nextStacked ? nextLineHeight : 0
+        let rows = 5 + (next > 0 ? 1 : 0)
+        return candidate.lineHeight * CGFloat(candidate.titleLines) + candidate.setHeight + next
+            + candidate.parameter + primaryHeight + footerHeight + candidate.spacing * CGFloat(rows - 1)
+    }
+
+    private static func makeColumn(_ candidate: Candidate, contentHeight: CGFloat, showsNext: Bool) -> Column {
+        let stacked = showsNext && candidate.nextStacked
+        let nextHeight = stacked ? nextLineHeight : 0
+        let spacing = candidate.spacing
+        let titleHeight = candidate.lineHeight * CGFloat(candidate.titleLines)
+        var y = titleHeight
+        y += spacing
+        let setMinY = y
+        y += candidate.setHeight
+        let nextMinY: CGFloat
+        if stacked {
+            y += spacing
+            nextMinY = y
+            y += nextHeight
+        } else {
+            nextMinY = setMinY
+        }
+        y += spacing
+        let parameterMinY = y
+        y += candidate.parameter
+        y += spacing
+        let primaryMinY = y
+        y += primaryHeight
+        y += spacing
+        let footerMinY = y
+        y += footerHeight
+        let fits = y <= contentHeight + 0.5
+        let budget = max(0, contentHeight - primaryHeight - footerHeight - spacing * 2)
+        return Column(titleLines: candidate.titleLines, titleHeight: titleHeight,
+                      titleFont: candidate.lineHeight >= 16 ? 13 : 12,
+                      setMinY: setMinY, setHeight: candidate.setHeight,
+                      nextInline: showsNext && !stacked, nextMinY: nextMinY, nextHeight: nextHeight,
+                      parameterMinY: parameterMinY, parameterHeight: candidate.parameter,
+                      primaryMinY: primaryMinY, primaryHeight: primaryHeight,
+                      footerMinY: footerMinY, footerHeight: footerHeight,
+                      spacing: spacing, contentHeight: contentHeight, stackHeight: y, fits: fits,
+                      headerBudget: budget)
     }
 }
 

@@ -126,26 +126,99 @@ final class WatchPlayerTests: XCTestCase {
         XCTAssertEqual(marketed?.state.exerciseName, "Chest Press (Machine)")
     }
 
-    /// Reserved slots, not a rendered watch. The 40mm and 46mm captures hid the load
-    /// digits because a second title line and a tall button consumed the first screen.
+    /// Point slots, not a rendered watch. Safe-area content on 40mm is 141pt; the old
+    /// fixed stack was 155pt and the footer drew off the glass. Every supported height
+    /// keeps the load, the action, and the footer inside the safe area, with the next
+    /// exercise on its own line when it fits and on the set row when it does not.
     func testSetAndLoadStayAboveThePrimaryOnEveryWatch() throws {
         XCTAssertFalse(WatchPlayerLayout.supportedScreens.isEmpty)
         for screen in WatchPlayerLayout.supportedScreens {
-            let page = WatchPlayerLayout.firstScreen(on: screen)
-            XCTAssertTrue(page.fits, screen.name)
-            XCTAssertLessThanOrEqual(page.setMaxY, page.parameterMinY, screen.name)
-            XCTAssertLessThanOrEqual(page.parameterMaxY, page.primaryMinY, screen.name)
-            XCTAssertGreaterThanOrEqual(page.parameterHeight, 24, screen.name)
-            XCTAssertEqual(page.primaryHeight, 44, screen.name)
-            XCTAssertEqual(WatchPlayerLayout.primaryVisualHeight, 36, screen.name)
-            XCTAssertLessThan(WatchPlayerLayout.primaryVisualHeight, page.primaryHeight, screen.name)
-            XCTAssertEqual(page.footerHeight, WatchPlayerLayout.footerHeight, screen.name)
-            XCTAssertLessThanOrEqual(page.footerMinY + page.footerHeight, page.contentHeight + 0.5, screen.name)
+            for showsNext in [false, true] {
+                let page = WatchPlayerLayout.column(on: screen, showsNext: showsNext)
+                XCTAssertTrue(page.fits, "\(screen.name) next=\(showsNext)")
+                XCTAssertLessThanOrEqual(page.arrangedHeight, page.contentHeight + 0.5, screen.name)
+                XCTAssertLessThanOrEqual(page.setMaxY, page.parameterMinY, screen.name)
+                XCTAssertLessThanOrEqual(page.parameterMaxY, page.primaryMinY, screen.name)
+                XCTAssertGreaterThanOrEqual(page.parameterHeight, 22, screen.name)
+                XCTAssertEqual(page.primaryHeight, 44, screen.name)
+                XCTAssertEqual(WatchPlayerLayout.primaryVisualHeight, 36, screen.name)
+                XCTAssertLessThan(WatchPlayerLayout.primaryVisualHeight, page.primaryHeight, screen.name)
+                XCTAssertEqual(page.footerHeight, WatchPlayerLayout.footerHeight, screen.name)
+                XCTAssertLessThanOrEqual(page.footerMinY + page.footerHeight, page.contentHeight + 0.5, screen.name)
+                if showsNext && page.nextHeight > 0 {
+                    XCTAssertFalse(page.nextInline, screen.name)
+                    XCTAssertLessThanOrEqual(page.setMaxY, page.nextMinY, screen.name)
+                    XCTAssertLessThanOrEqual(page.nextMaxY, page.parameterMinY, screen.name)
+                }
+            }
         }
-        let small = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "40mm" })
-        XCTAssertEqual(WatchPlayerLayout.firstScreen(on: small).titleLines, 1)
+        for height in stride(from: 141, through: 220, by: 1) {
+            let page = WatchPlayerLayout.column(contentHeight: CGFloat(height), showsNext: true)
+            XCTAssertTrue(page.fits, "content \(height)")
+            XCTAssertLessThanOrEqual(page.arrangedHeight, CGFloat(height) + 0.5, "content \(height)")
+            XCTAssertLessThanOrEqual(page.parameterMaxY, page.primaryMinY)
+            XCTAssertLessThanOrEqual(page.footerMinY + page.footerHeight, CGFloat(height) + 0.5)
+        }
+        let small = WatchPlayerLayout.column(contentHeight: 141, showsNext: true)
+        XCTAssertEqual(small.titleLines, 1)
+        XCTAssertTrue(small.nextInline)
+        XCTAssertEqual(small.nextHeight, 0)
         let wide = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "46mm" })
-        XCTAssertEqual(WatchPlayerLayout.firstScreen(on: wide).titleLines, 2)
+        let widePage = WatchPlayerLayout.column(on: wide, showsNext: true)
+        XCTAssertEqual(widePage.titleLines, 2)
+        XCTAssertGreaterThan(widePage.nextHeight, 0)
+        XCTAssertFalse(widePage.nextInline)
+        let hidden = WatchPlayerLayout.column(contentHeight: 141, showsNext: false)
+        XCTAssertFalse(hidden.nextInline)
+        XCTAssertEqual(hidden.nextHeight, 0)
+        XCTAssertTrue(hidden.fits)
+    }
+
+    func testDisplayedNextExerciseHidesOnTheLastExercise() {
+        var state = WatchSyncState()
+        state.mode = .exercise
+        state.stepID = "b"
+        state.exerciseName = "Squat"
+        state.rows = [
+            WatchExerciseRow(id: "a", name: "Bench", detail: "", completed: 3, total: 3),
+            WatchExerciseRow(id: "b", name: "Squat", detail: "", completed: 1, total: 3)
+        ]
+        XCTAssertNil(state.displayedNextExercise)
+        state.stepID = "a"
+        XCTAssertEqual(state.displayedNextExercise, "Squat")
+        state.nextExercise = "Row"
+        XCTAssertEqual(state.displayedNextExercise, "Row")
+        state.nextExercise = "  "
+        XCTAssertEqual(state.displayedNextExercise, "Squat")
+
+        var rest = WatchSyncState()
+        rest.mode = .rest
+        rest.exerciseName = "Squat"
+        XCTAssertEqual(rest.displayedNextExercise, "Squat")
+        rest.exerciseName = " "
+        rest.nextExercise = nil
+        XCTAssertNil(rest.displayedNextExercise)
+
+        var done = WatchSyncState()
+        done.mode = .done
+        done.exerciseName = "Squat"
+        done.nextExercise = "Bench"
+        XCTAssertNil(done.displayedNextExercise)
+    }
+
+    func testWatchStateNamesTheNextExerciseUntilTheLastStep() throws {
+        let (store, data) = try fixture(); defer { store.end() }
+        let first = store.makeWatchState()
+        XCTAssertEqual(first.mode, .exercise)
+        XCTAssertEqual(first.rows?.count, 2)
+        XCTAssertEqual(first.displayedNextExercise, first.rows?[1].name)
+        XCTAssertFalse(first.displayedNextExercise?.isEmpty ?? true)
+        XCTAssertTrue(store.applyWatchCommand(try command(store, .jump, stepID: "two"), data: data))
+        let last = store.makeWatchState()
+        XCTAssertEqual(last.stepID, "two")
+        XCTAssertEqual(last.mode, .exercise)
+        XCTAssertNil(last.displayedNextExercise)
+        XCTAssertNil(last.nextExercise)
     }
 
     /// Point-geometry unit over recorded watch sizes. It does not launch or render the Watch UI.

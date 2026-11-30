@@ -11,6 +11,7 @@
 "Log set" = "Registrar série";
 "More" = "Mais";
 "Next" = "Próxima";
+"Next: %@" = "Próxima: %@";
 "Open your iPhone to reconnect" = "Abra o iPhone para reconectar";
 "Pause" = "Pausa";
 "REST" = "REST";

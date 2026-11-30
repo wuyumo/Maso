@@ -11,6 +11,7 @@
 "Log set" = "세트 기록";
 "More" = "더 보기";
 "Next" = "다음";
+"Next: %@" = "다음: %@";
 "Open your iPhone to reconnect" = "iPhone을 열어 다시 연결하세요";
 "Pause" = "이용안내";
 "REST" = "REST";
