@@ -753,6 +753,7 @@
 "Set %d" = "%d 세트";
 "Set %lld" = "%lld 세트";
 "Different per set" = "세트 당 다른";
+"Same parameters for every set" = "모든 세트에 같은 값 사용";
 "Reps × weight per set" = "세트 당 × 무게";
 "Last: %@ kg × %d (%@)" = "마지막: %@ kg × %d (%@)";
 "Last: × %d (%@)" = "마지막: × %d (%@)";

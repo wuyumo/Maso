@@ -1038,8 +1038,12 @@ final class DataStore {
     // MARK: - 简单的 plan 操作
 
     func updatePlan(_ plan: Plan) {
-        let enteredSteps = plan.steps
-        var plan = routinePlanDefaults(plan)
+        var incoming = plan
+        if settings.forcesUniformSetParameters {
+            incoming.steps = incoming.steps.map { $0.forcingUniformParameters() }
+        }
+        let enteredSteps = incoming.steps
+        var plan = routinePlanDefaults(incoming)
         let old = plans.first(where: { $0.id == plan.id })
         for step in enteredSteps {
             let prior = old?.steps.first(where: { $0.id == step.id })
@@ -1106,8 +1110,9 @@ final class DataStore {
     /// 把 src 的训练参数 (组数/次数/重量/时长/休息 + 逐组覆盖) 写到所有 plan (+ aiTodayPlan)
     /// 里同 exerciseId 的 step. 仅在 globalExerciseParamSyncEnabled 开启时生效.
     /// 不改 id / exerciseId; 源 step 被自己覆盖是幂等 no-op.
-    func syncExerciseParams(from src: PlanStep) {
+    func syncExerciseParams(from incoming: PlanStep) {
         guard settings.globalExerciseParamSyncEnabled else { return }
+        let src = settings.forcesUniformSetParameters ? incoming.forcingUniformParameters() : incoming
         func apply(_ s: inout PlanStep) {
             if !src.isSuggested("sets") { s.sets = src.sets; s.confirmParameter("sets") }
             if !src.isSuggested("reps") { s.reps = src.reps; s.setReps = src.setReps; s.confirmParameter("reps") }
@@ -1138,6 +1143,30 @@ final class DataStore {
                 // P0#1-④: 全局同步把用户改过的参数传播进了 aiTodayPlan (训练中调重最常见的路径) —
                 // 同样算"用户手调过", 当天不要被自动重生成冲掉.
                 aiTodayPlanEditedAt = Date()
+            }
+        }
+        if changed { save() }
+    }
+
+    /// Copy each exercise's first-set reps, weight, and duration onto every set and drop per-set overrides.
+    /// Called when the user turns on "Same parameters for every set". Already-shared steps are left alone.
+    func applyUniformSetParameters() {
+        let now = Date()
+        var changed = false
+        for index in plans.indices {
+            let steps = plans[index].steps.map { $0.forcingUniformParameters() }
+            guard steps != plans[index].steps else { continue }
+            plans[index].steps = steps
+            plans[index].updatedAt = now
+            changed = true
+        }
+        if var today = aiTodayPlan {
+            let steps = today.steps.map { $0.forcingUniformParameters() }
+            if steps != today.steps {
+                today.steps = steps
+                today.updatedAt = now
+                aiTodayPlan = today
+                changed = true
             }
         }
         if changed { save() }
@@ -1191,11 +1220,12 @@ final class DataStore {
     func makeSeededStep(for ex: Exercise, stepId: String) -> PlanStep {
         if settings.globalExerciseParamSyncEnabled,
            let existing = plans.lazy.flatMap({ $0.steps }).first(where: { $0.exerciseId == ex.id }) {
-            let copied = PlanStep(id: stepId, exerciseId: ex.id, sets: existing.sets, reps: existing.reps,
+            var copied = PlanStep(id: stepId, exerciseId: ex.id, sets: existing.sets, reps: existing.reps,
                                  weight: existing.weight, setReps: existing.setReps, setWeights: existing.setWeights,
                                  setDurations: existing.setDurations, duration: existing.duration,
                                  restBetweenSets: existing.restBetweenSets, rest: existing.rest,
                                  parameterSuggestions: existing.parameterSuggestions)
+            if settings.forcesUniformSetParameters { copied = copied.forcingUniformParameters() }
             return suggestingMissingParameters(for: copied)
         }
         var step = PlanStep(id: stepId, exerciseId: ex.id, sets: settings.defaultSetsPerExercise,

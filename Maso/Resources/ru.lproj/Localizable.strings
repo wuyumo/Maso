@@ -753,6 +753,7 @@
 "Set %d" = "Настройка %d";
 "Set %lld" = "Настройка %lld";
 "Different per set" = "Разные по набору";
+"Same parameters for every set" = "Одинаковые параметры для каждого подхода";
 "Reps × weight per set" = "Reps × Вес на набор";
 "Last: %@ kg × %d (%@)" = "Последнее: %@ кг × %d (%@)";
 "Last: × %d (%@)" = "Последнее: × %d (%@)";

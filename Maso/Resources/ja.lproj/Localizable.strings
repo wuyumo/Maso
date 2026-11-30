@@ -753,6 +753,7 @@
 "Set %d" = "%dの設定";
 "Set %lld" = "%lldの設定";
 "Different per set" = "セットごとに異なる";
+"Same parameters for every set" = "各種目のセットを同じ内容にする";
 "Reps × weight per set" = "セット1組あたりのRepsの×の重量";
 "Last: %@ kg × %d (%@)" = "最後:%@ kg×%d(%@)";
 "Last: × %d (%@)" = "最後の: × %d (%@)";

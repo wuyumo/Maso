@@ -1177,8 +1177,10 @@ private struct EditStepView: View {
     @Binding var step: PlanStep
     let onDelete: () -> Void
     var onReplace: (() -> Void)? = nil
+    @Environment(DataStore.self) private var data
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    private var uniform: Bool { data.settings.forcesUniformSetParameters }
 
     var body: some View {
         Form {
@@ -1190,6 +1192,11 @@ private struct EditStepView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .tint(MasoColor.text)
+        .onAppear {
+            guard uniform else { return }
+            let next = step.forcingUniformParameters()
+            if next != step { step = next }
+        }
         .alert("Remove this exercise?", isPresented: $confirmDelete) {
             Button("Remove", role: .destructive) { onDelete(); dismiss() }
             Button("Cancel", role: .cancel) {}
@@ -1198,17 +1205,38 @@ private struct EditStepView: View {
         }
     }
 
+    private func edit(_ field: String, _ change: (inout PlanStep) -> Void) {
+        var next = uniform ? step.forcingUniformParameters() : step
+        change(&next)
+        next.confirmParameter(field)
+        if uniform {
+            next.setReps = nil
+            next.setWeights = nil
+            next.setDurations = nil
+        }
+        step = next
+    }
+
     private var paramSection: some View {
         VStack(spacing: 12) {
-            NativeIntegerParameterRow(title: "Sets", value: Binding(get: { step.sets }, set: { step.sets = $0; step.confirmParameter("sets") }), range: 1...10, isSuggested: step.isSuggested("sets"))
+            NativeIntegerParameterRow(title: "Sets", value: Binding(get: { step.sets }, set: { value in edit("sets") { $0.sets = value } }), range: 1...10, isSuggested: step.isSuggested("sets"))
             Divider()
             if exercise.category == .strength {
-                NativeIntegerParameterRow(title: "Reps", value: Binding(get: { step.reps ?? 0 }, set: { step.reps = $0; step.confirmParameter("reps") }), range: 0...50, isSuggested: step.isSuggested("reps"))
+                NativeIntegerParameterRow(title: "Reps", value: Binding(
+                    get: { uniform ? (step.repsForSet(1) ?? 0) : (step.reps ?? 0) },
+                    set: { value in edit("reps") { $0.reps = value } }
+                ), range: 0...50, isSuggested: step.isSuggested("reps"))
                 Divider()
-                NativeWeightParameterRow(title: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", kilograms: Binding(get: { step.weight ?? 0 }, set: { step.weight = $0; step.confirmParameter("weight") }), isSuggested: step.isSuggested("weight"), isUnknown: step.weight == nil, allowsCalibration: ExerciseWeightReference.expectsLoad(exercise))
+                NativeWeightParameterRow(title: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", kilograms: Binding(
+                    get: { uniform ? (step.weightForSet(1) ?? 0) : (step.weight ?? 0) },
+                    set: { value in edit("weight") { $0.weight = value } }
+                ), isSuggested: step.isSuggested("weight"), isUnknown: (uniform ? step.weightForSet(1) : step.weight) == nil, allowsCalibration: ExerciseWeightReference.expectsLoad(exercise))
                 CrossExerciseSuggestionBasis(suggestion: step.parameterSuggestions?["weight"])
             } else {
-                NativeIntegerParameterRow(title: "Duration", value: Binding(get: { step.duration ?? 5 }, set: { step.duration = $0; step.confirmParameter("duration") }), range: 5...600, step: 5, suffix: "s", isSuggested: step.isSuggested("duration"))
+                NativeIntegerParameterRow(title: "Duration", value: Binding(
+                    get: { uniform ? (step.durationForSet(1) ?? 5) : (step.duration ?? 5) },
+                    set: { value in edit("duration") { $0.duration = value } }
+                ), range: 5...600, step: 5, suffix: "s", isSuggested: step.isSuggested("duration"))
             }
         }.font(.body).padding(MasoMetrics.cardPadding)
          .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: MasoMetrics.cornerRadiusMedium))

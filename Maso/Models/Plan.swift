@@ -82,6 +82,33 @@ struct PlanStep: Identifiable, Hashable, Codable, Sendable {
     var hasPerSetOverrides: Bool {
         (setReps?.isEmpty == false) || (setWeights?.isEmpty == false) || (setDurations?.isEmpty == false)
     }
+
+    /// One shared reps, weight, and duration, taken from `anchorSet` (1-based, default the first set).
+    /// Per-set arrays are cleared. A step that is already shared is returned unchanged.
+    func forcingUniformParameters(anchorSet: Int = 1) -> PlanStep {
+        var copy = self
+        let count = max(sets, 1)
+        let n = min(max(anchorSet, 1), count)
+        let resolvedReps = repsForSet(n)
+        let resolvedWeight = weightForSet(n)
+        let resolvedDuration = durationForSet(n)
+        if resolvedReps != reps || setReps?.contains(where: { $0 != nil }) == true {
+            copy.confirmParameter("reps")
+        }
+        if resolvedWeight != weight || setWeights?.contains(where: { $0 != nil }) == true {
+            copy.confirmParameter("weight")
+        }
+        if resolvedDuration != duration || setDurations?.contains(where: { $0 != nil }) == true {
+            copy.confirmParameter("duration")
+        }
+        copy.reps = resolvedReps
+        copy.weight = resolvedWeight
+        copy.duration = resolvedDuration
+        copy.setReps = nil
+        copy.setWeights = nil
+        copy.setDurations = nil
+        return copy
+    }
 }
 
 // 训练计划 (= web 端 Plan)

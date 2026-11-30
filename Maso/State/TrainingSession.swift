@@ -1120,6 +1120,33 @@ final class TrainingSessionStore {
         return true
     }
 
+    /// Share each exercise's first-set targets across its sets without moving playback or rewriting logged records.
+    func applyUniformSetParameters() {
+        guard var workout = plan, var state = session, !state.completed else { return }
+        var changed = false
+        for index in workout.steps.indices {
+            let next = workout.steps[index].forcingUniformParameters()
+            if next != workout.steps[index] {
+                workout.steps[index] = next
+                changed = true
+            }
+        }
+        guard changed else { return }
+        plan = workout
+        segments = segments.map { segment in
+            guard case .exercise(let exercise, let setN, let total, _, _, _, let countdown) = segment.kind,
+                  let step = workout.steps.first(where: { $0.id == segment.stepId }) else { return segment }
+            return Segment(id: segment.id, stepId: segment.stepId,
+                           kind: .exercise(exercise, setNumber: setN, totalSets: total,
+                                           targetReps: step.reps, targetWeight: step.weight,
+                                           duration: step.duration, countdown: countdown))
+        }
+        planParamsDirty = true
+        state.lastActiveAt = clock()
+        session = state
+        syncLiveActivity()
+    }
+
     /// 训练中编辑当前动作的参数. 全字段 mandatory — UI 端始终带当前值, 用户保存时写回所有 4 个字段.
     /// 不改 = UI 端把现值传回来. 清空 = UI 端把 nil 传回来 (比如清空 reps).
     ///
@@ -1148,7 +1175,8 @@ final class TrainingSessionStore {
         exById: [String: Exercise],
         defaultRest: Int,
         defaultBetweenExerciseRest: Int,
-        preserveTiming: Bool = false
+        preserveTiming: Bool = false,
+        uniformParameters: Bool = false
     ) {
         guard var s = session, var p = plan else { return }
         guard let stepIdx = p.steps.firstIndex(where: { $0.id == stepId }) else { return }
@@ -1171,10 +1199,16 @@ final class TrainingSessionStore {
         step.sets = max(1, newSets)
         step.reps = newReps
         step.weight = newWeight
-        step.setReps = newSetReps
-        step.setWeights = newSetWeights
-        step.setDurations = newSetDurations ?? step.setDurations
         step.duration = newDuration
+        if uniformParameters {
+            step.setReps = nil
+            step.setWeights = nil
+            step.setDurations = nil
+        } else {
+            step.setReps = newSetReps
+            step.setWeights = newSetWeights
+            step.setDurations = newSetDurations ?? step.setDurations
+        }
         CrossExerciseLoadReference.clearIfUnsupported(&step)
         p.steps[stepIdx] = step
         self.plan = p
@@ -1222,7 +1256,7 @@ final class TrainingSessionStore {
     /// Small in-session adjustments retain completed prescriptions and the running clock.
     func adjustParameter(_ parameter: WorkoutParameter, by direction: Int, stepId: String,
                          unit: WeightUnit, exById: [String: Exercise], defaultRest: Int,
-                         defaultBetweenExerciseRest: Int) {
+                         defaultBetweenExerciseRest: Int, uniformParameters: Bool = false) {
         guard let before = session, let original = plan?.steps.first(where: { $0.id == stepId }) else { return }
         var target = original
         let delta = direction < 0 ? -1 : 1
@@ -1235,30 +1269,48 @@ final class TrainingSessionStore {
             if segment.stepId == stepId, case .exercise(_, let n, _, _, _, let duration, _) = segment.kind, n == editedN { return duration }
             return nil
         }.first ?? 30
+        if uniformParameters {
+            target = original.forcingUniformParameters(anchorSet: editedN)
+        }
         switch parameter {
         case .sets:
             let pendingDuringRest = currentSegment?.stepId == stepId && currentSegment?.isRest == true && firstPending > (done.max() ?? 0) ? firstPending : 1
             let minimum = max(pendingDuringRest, max(done.max() ?? 0, currentN ?? 1))
             target.sets = max(minimum, min(99, original.sets + delta))
         case .reps:
-            target.reps = min(999, max(1, (original.reps ?? original.repsForSet(editedN) ?? 1) + delta))
-            target.setReps = (1...max(1, original.sets)).map { n in
-                let old = original.repsForSet(n)
-                return done.contains(n) ? old : min(999, max(1, (old ?? 1) + delta))
+            if uniformParameters {
+                target.reps = min(999, max(1, (target.reps ?? 1) + delta))
+                target.setReps = nil
+            } else {
+                target.reps = min(999, max(1, (original.reps ?? original.repsForSet(editedN) ?? 1) + delta))
+                target.setReps = (1...max(1, original.sets)).map { n in
+                    let old = original.repsForSet(n)
+                    return done.contains(n) ? old : min(999, max(1, (old ?? 1) + delta))
+                }
             }
         case .weight:
             let amount = unit.toKg(unit.weightStep) * Double(delta)
             let cap = unit.toKg(unit.weightMax)
-            target.weight = min(cap, max(0, (original.weight ?? original.weightForSet(editedN) ?? 0) + amount))
-            target.setWeights = (1...max(1, original.sets)).map { n in
-                let old = original.weightForSet(n)
-                return done.contains(n) ? old : min(cap, max(0, (old ?? 0) + amount))
+            if uniformParameters {
+                target.weight = min(cap, max(0, (target.weight ?? 0) + amount))
+                target.setWeights = nil
+            } else {
+                target.weight = min(cap, max(0, (original.weight ?? original.weightForSet(editedN) ?? 0) + amount))
+                target.setWeights = (1...max(1, original.sets)).map { n in
+                    let old = original.weightForSet(n)
+                    return done.contains(n) ? old : min(cap, max(0, (old ?? 0) + amount))
+                }
             }
         case .duration:
-            target.duration = max(5, (original.duration ?? original.durationForSet(editedN) ?? segmentDuration) + delta * 15)
-            target.setDurations = (1...max(1, original.sets)).map { n in
-                let old = original.durationForSet(n)
-                return done.contains(n) ? old : max(5, (old ?? segmentDuration) + delta * 15)
+            if uniformParameters {
+                target.duration = max(5, (target.duration ?? segmentDuration) + delta * 15)
+                target.setDurations = nil
+            } else {
+                target.duration = max(5, (original.duration ?? original.durationForSet(editedN) ?? segmentDuration) + delta * 15)
+                target.setDurations = (1...max(1, original.sets)).map { n in
+                    let old = original.durationForSet(n)
+                    return done.contains(n) ? old : max(5, (old ?? segmentDuration) + delta * 15)
+                }
             }
         }
         guard target != original else { return }
@@ -1266,7 +1318,7 @@ final class TrainingSessionStore {
         updateStep(stepId, sets: target.sets, reps: target.reps, weight: target.weight, duration: target.duration,
                    setReps: target.setReps, setWeights: target.setWeights, setDurations: target.setDurations,
                    exById: exById, defaultRest: defaultRest, defaultBetweenExerciseRest: defaultBetweenExerciseRest,
-                   preserveTiming: true)
+                   preserveTiming: true, uniformParameters: uniformParameters)
         if parameter == .duration, currentN != nil, var updated = session {
             let seconds = Double((target.durationForSet(editedN) ?? 0) - (original.durationForSet(editedN) ?? segmentDuration))
             if let remaining = updated.pausedRemaining { updated.pausedRemaining = max(0, remaining + seconds) }
@@ -1388,7 +1440,8 @@ final class TrainingSessionStore {
         setWeights newSetWeights: [Double?]? = nil,
         exById: [String: Exercise],
         defaultRest: Int,
-        defaultBetweenExerciseRest: Int
+        defaultBetweenExerciseRest: Int,
+        uniformParameters: Bool = false
     ) {
         guard var s = session, var p = plan, let cur = currentSegment else { return }
         let stepId = cur.stepId
@@ -1413,6 +1466,11 @@ final class TrainingSessionStore {
         step.setReps = newSetReps
         step.setWeights = newSetWeights
         step.duration = newDuration
+        if uniformParameters {
+            step.setReps = nil
+            step.setWeights = nil
+            step.setDurations = nil
+        }
         CrossExerciseLoadReference.clearIfUnsupported(&step)
         p.steps[stepIdx] = step
         self.plan = p
@@ -1845,20 +1903,34 @@ final class TrainingSessionStore {
                   !n.completedSets.contains(.init(stepId: stepID, setN: number)),
                   var step = plan?.steps.first(where: { $0.id == stepID }),
                   let value = command.value, value.isFinite else { return false }
+            if data.settings.forcesUniformSetParameters {
+                step = step.forcingUniformParameters(anchorSet: number)
+            }
             if command.kind == .reps {
                 guard state.manualConfirm, value >= 1, value <= 999, value.rounded() == value else { return false }
-                var values = (1...max(1, step.sets)).map { step.repsForSet($0) }
-                values[number - 1] = Int(value); step.setReps = values
+                if data.settings.forcesUniformSetParameters {
+                    step.reps = Int(value)
+                    step.setReps = nil
+                } else {
+                    var values = (1...max(1, step.sets)).map { step.repsForSet($0) }
+                    values[number - 1] = Int(value); step.setReps = values
+                }
             } else {
                 guard state.expectsWeight == true, value >= 0, value <= 500 else { return false }
                 if case .exercise(let ex, _, _, _, _, _, _) = segment.kind { data.rememberWeight(value, for: ex) }
-                var values = (1...max(1, step.sets)).map { step.weightForSet($0) }
-                values[number - 1] = value; step.setWeights = values
+                if data.settings.forcesUniformSetParameters {
+                    step.weight = value
+                    step.setWeights = nil
+                } else {
+                    var values = (1...max(1, step.sets)).map { step.weightForSet($0) }
+                    values[number - 1] = value; step.setWeights = values
+                }
             }
             updateStep(stepID, sets: step.sets, reps: step.reps, weight: step.weight, duration: step.duration,
                        setReps: step.setReps, setWeights: step.setWeights, setDurations: step.setDurations,
                        exById: data.exById, defaultRest: data.settings.defaultRestSeconds,
-                       defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds, preserveTiming: true)
+                       defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds, preserveTiming: true,
+                       uniformParameters: data.settings.forcesUniformSetParameters)
         case .finish: finishEarly()
         case .discard:
             discard { data.discardWorkout($0, recordIDs: $1) }
