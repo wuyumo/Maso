@@ -753,6 +753,7 @@
 "Set %d" = "第 %d 組";
 "Set %lld" = "第 %lld 組";
 "Different per set" = "每組不同";
+"Same parameters for every set" = "每組使用相同參數";
 "Reps × weight per set" = "每組的次數 × 重量";
 "Last: %@ kg × %d (%@)" = "上次：%@ kg × %d (%@)";
 "Last: × %d (%@)" = "上次：× %d (%@)";

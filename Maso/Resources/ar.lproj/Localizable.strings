@@ -753,6 +753,7 @@
 "Set %d" = "Set %d";
 "Set %lld" = "Set %lld";
 "Different per set" = "مختلفة حسب المجموعة";
+"Same parameters for every set" = "نفس القيم لكل مجموعة";
 "Reps × weight per set" = "× الوزن لكل مجموعة";
 "Last: %@ kg × %d (%@)" = "آخر: %@ kg  %d (%@)";
 "Last: × %d (%@)" = "آخر: × %d (%@)";

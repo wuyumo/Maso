@@ -697,6 +697,11 @@ struct RootView: View {
             .onChange(of: data.settings.weightUnit, initial: true) { _, u in
                 WeightUnitProvider.current = u
             }
+            .onChange(of: data.settings.uniformSetParameters) { _, _ in
+                guard data.settings.forcesUniformSetParameters else { return }
+                data.applyUniformSetParameters()
+                session.applyUniformSetParameters()
+            }
             // maso://import?plan=<base64> — 拦截 deep link, 解码 → 弹 ImportedPlanSheet.
             // 失败 (链接残破 / base64 invalid / JSON 解码错) 弹通用 alert, 不静默吞掉.
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in

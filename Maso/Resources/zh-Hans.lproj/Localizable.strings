@@ -942,6 +942,7 @@
 
 /* ── Edit-step sheet: per-set values ── */
 "Different per set" = "每组不同";
+"Same parameters for every set" = "每组使用相同参数";
 "Reps × weight per set" = "每组的次数 × 重量";
 
 /* ── Player "last time" hint ── */

@@ -753,6 +753,7 @@
 "Set %d" = "Definir %d";
 "Set %lld" = "Definir %lld";
 "Different per set" = "Diferente por conjunto";
+"Same parameters for every set" = "Mesmos parâmetros em cada série";
 "Reps × weight per set" = "Reps × peso por conjunto";
 "Last: %@ kg × %d (%@)" = "Último: %@ kg × %d (%@)";
 "Last: × %d (%@)" = "Último: × %d (%@)";

@@ -948,3 +948,164 @@ final class RoughLoadEstimateTests: XCTestCase {
         XCTAssertTrue(roundTrip.hasConfirmedSixRM)
     }
 }
+
+@MainActor
+final class UniformSetParameterTests: XCTestCase {
+    private func pyramid() -> PlanStep {
+        PlanStep(id: "pyramid", exerciseId: "bench_press_barbell", sets: 3, reps: 8, weight: 40,
+                 setReps: [12, 10, 8], setWeights: [50, 60, 70], setDurations: [25, 30, 35], duration: 20)
+    }
+
+    private func session(for step: PlanStep) -> TrainingSessionStore {
+        let plan = Plan(id: "uniform-session", name: "Uniform", steps: [step], createdAt: Date(), updatedAt: Date())
+        let store = TrainingSessionStore(completionSound: {})
+        store.start(planId: plan.id, plan: plan, segments: expandPlan(plan, exById: ExerciseLibrary.byId))
+        return store
+    }
+
+    func testDefaultStillAllowsPerSetDifferencesAndConsistencySharesTheEditedSet() throws {
+        let original = pyramid()
+        let shared = original.forcingUniformParameters()
+        XCTAssertEqual(shared.reps, 12)
+        XCTAssertEqual(shared.weight, 50)
+        XCTAssertEqual(shared.duration, 25)
+        XCTAssertNil(shared.setReps)
+        XCTAssertNil(shared.setWeights)
+        XCTAssertNil(shared.setDurations)
+        let untouched = PlanStep(id: "shared", exerciseId: original.exerciseId, sets: 3, reps: 8, weight: 40)
+        XCTAssertEqual(untouched.forcingUniformParameters(), untouched)
+
+        let loose = session(for: original)
+        loose.adjustParameter(.weight, by: 1, stepId: original.id, unit: .kg,
+                              exById: ExerciseLibrary.byId, defaultRest: 90, defaultBetweenExerciseRest: 120)
+        XCTAssertEqual(loose.plan?.steps.first?.setWeights, [52.5, 62.5, 72.5])
+        XCTAssertEqual(loose.plan?.steps.first?.setReps, [12, 10, 8])
+        XCTAssertEqual(loose.plan?.steps.first?.setDurations, [25, 30, 35])
+        loose.end()
+
+        let forced = session(for: original)
+        defer { forced.end() }
+        let index = forced.session?.segmentIndex
+        forced.adjustParameter(.weight, by: 1, stepId: original.id, unit: .kg,
+                               exById: ExerciseLibrary.byId, defaultRest: 90, defaultBetweenExerciseRest: 120,
+                               uniformParameters: true)
+        let step = try XCTUnwrap(forced.plan?.steps.first)
+        XCTAssertEqual(step.weight, 52.5)
+        XCTAssertEqual(step.reps, 12)
+        XCTAssertEqual(step.duration, 25)
+        XCTAssertNil(step.setWeights)
+        XCTAssertNil(step.setReps)
+        XCTAssertNil(step.setDurations)
+        XCTAssertEqual(forced.session?.segmentIndex, index)
+        for number in 1...3 {
+            XCTAssertEqual(step.weightForSet(number), 52.5)
+            XCTAssertEqual(step.repsForSet(number), 12)
+            XCTAssertEqual(step.durationForSet(number), 25)
+        }
+    }
+
+    func testTurningThePreferenceOnCopiesTheFirstSetAcrossSavedPlansAndTheLiveSession() throws {
+        let exercise = try XCTUnwrap(ExerciseLibrary.byId["bench_press_barbell"])
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        let pyramidPlan = Plan(id: "pyramid-plan", name: "Pyramid", steps: [pyramid()], createdAt: created, updatedAt: created)
+        let sharedStep = PlanStep(id: "shared", exerciseId: exercise.id, sets: 3, reps: 8, weight: 40)
+        let sharedPlan = Plan(id: "shared-plan", name: "Shared", steps: [sharedStep], createdAt: created, updatedAt: created)
+        let data = DataStore(exercises: [exercise], plans: [pyramidPlan, sharedPlan], sets: [], settings: UserSettings())
+        data.aiTodayPlan = Plan(id: "today", name: "Today", steps: [pyramid()], createdAt: created, updatedAt: created)
+        let sharedUpdated = try XCTUnwrap(data.plans.last).updatedAt
+
+        let live = session(for: pyramid())
+        defer { live.end() }
+        var records: [SetRecord] = []
+        live.advance { records.append($0) }
+        let recorded = records
+        let index = live.session?.segmentIndex
+        live.applyUniformSetParameters()
+        data.applyUniformSetParameters()
+
+        let saved = try XCTUnwrap(data.plans.first?.steps.first)
+        XCTAssertEqual(saved.reps, 12)
+        XCTAssertEqual(saved.weight, 50)
+        XCTAssertEqual(saved.duration, 25)
+        XCTAssertNil(saved.setReps)
+        XCTAssertNil(saved.setWeights)
+        XCTAssertNil(saved.setDurations)
+        XCTAssertEqual(data.plans.last?.updatedAt, sharedUpdated)
+        XCTAssertEqual(data.plans.last?.steps.first?.setWeights, nil)
+        XCTAssertEqual(data.aiTodayPlan?.steps.first?.weight, 50)
+        XCTAssertNil(data.aiTodayPlan?.steps.first?.setWeights)
+        XCTAssertFalse(data.settings.forcesUniformSetParameters)
+
+        let active = try XCTUnwrap(live.plan?.steps.first)
+        XCTAssertEqual(active.weight, 50)
+        XCTAssertEqual(active.reps, 12)
+        XCTAssertNil(active.setWeights)
+        XCTAssertEqual(records, recorded)
+        XCTAssertEqual(live.session?.segmentIndex, index)
+        let shown = live.segments.compactMap { segment -> Double? in
+            guard case .exercise(_, _, _, _, let weight, _, _) = segment.kind else { return nil }
+            return weight
+        }
+        XCTAssertEqual(shown, [50, 50, 50])
+
+        var enabled = UserSettings()
+        enabled.uniformSetParameters = true
+        let writing = DataStore(exercises: [exercise], plans: [], sets: [], settings: enabled)
+        writing.updatePlan(pyramidPlan)
+        XCTAssertEqual(writing.plans.first?.steps.first?.weight, 50)
+        XCTAssertNil(writing.plans.first?.steps.first?.setReps)
+    }
+
+    func testPreferenceDefaultsOffAndRoundTripsWithoutRegeneratingRoutines() throws {
+        XCTAssertFalse(UserSettings().forcesUniformSetParameters)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(UserSettings())) as? [String: Any])
+        object.removeValue(forKey: "uniformSetParameters")
+        let restored = try JSONDecoder().decode(UserSettings.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(restored.uniformSetParameters)
+        XCTAssertFalse(restored.forcesUniformSetParameters)
+
+        var draft = TrainingPreferenceDraft(settings: restored)
+        var settings = restored
+        draft.apply(to: &settings)
+        XCTAssertNil(settings.uniformSetParameters)
+        draft.uniformSetParameters = true
+        XCTAssertFalse(draft.affectsRoutine(comparedTo: TrainingPreferenceDraft(settings: restored)))
+        draft.apply(to: &settings)
+        XCTAssertTrue(settings.forcesUniformSetParameters)
+        let roundTrip = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(roundTrip.uniformSetParameters, true)
+    }
+
+    func testWatchEditSharesParametersOnlyWhenThePreferenceIsOn() throws {
+        let exercise = try XCTUnwrap(ExerciseLibrary.byId["bench_press_barbell"])
+        let step = pyramid()
+        func command(on store: TrainingSessionStore, data: DataStore) throws {
+            let state = store.makeWatchState()
+            XCTAssertEqual(state.mode, WatchSyncState.Mode.exercise)
+            let weight = WatchCommand(sessionID: try XCTUnwrap(state.workoutSessionID),
+                                      context: try XCTUnwrap(state.context), kind: .weight, value: 80)
+            XCTAssertTrue(store.applyWatchCommand(weight, data: data))
+        }
+
+        let looseData = DataStore(exercises: [exercise], plans: [], sets: [], settings: UserSettings())
+        let loose = session(for: step)
+        try command(on: loose, data: looseData)
+        XCTAssertEqual(loose.plan?.steps.first?.setWeights, [80, 60, 70])
+        XCTAssertEqual(loose.plan?.steps.first?.setReps, [12, 10, 8])
+        loose.end()
+
+        var settings = UserSettings()
+        settings.uniformSetParameters = true
+        let forcedData = DataStore(exercises: [exercise], plans: [], sets: [], settings: settings)
+        let forced = session(for: step)
+        defer { forced.end() }
+        try command(on: forced, data: forcedData)
+        let updated = try XCTUnwrap(forced.plan?.steps.first)
+        XCTAssertEqual(updated.weight, 80)
+        XCTAssertEqual(updated.reps, 12)
+        XCTAssertEqual(updated.duration, 25)
+        XCTAssertNil(updated.setWeights)
+        XCTAssertNil(updated.setReps)
+        XCTAssertNil(updated.setDurations)
+    }
+}

@@ -11,6 +11,7 @@ struct TrainingPreferenceDraft: Equatable {
     var defaultBetweenExerciseRestSeconds: Int
     var maintainWeights: Bool
     var keepScreenAwakeDuringWorkout: Bool
+    var uniformSetParameters: Bool
     var coachMemory: String
     var preferPerformedExercises: Bool
     var wantStrengthen: [MuscleGroup]
@@ -26,6 +27,7 @@ struct TrainingPreferenceDraft: Equatable {
         defaultBetweenExerciseRestSeconds = settings.defaultBetweenExerciseRestSeconds
         maintainWeights = settings.loadProgression?.maintain ?? false
         keepScreenAwakeDuringWorkout = settings.keepScreenAwakeDuringWorkout
+        uniformSetParameters = settings.forcesUniformSetParameters
         coachMemory = settings.coachMemory
         preferPerformedExercises = settings.prefersPerformedExercises
         wantStrengthen = settings.wantStrengthen.sorted { $0.rawValue < $1.rawValue }
@@ -44,6 +46,9 @@ struct TrainingPreferenceDraft: Equatable {
         progression.maintain = maintainWeights
         settings.loadProgression = progression
         settings.keepScreenAwakeDuringWorkout = keepScreenAwakeDuringWorkout
+        if uniformSetParameters || settings.uniformSetParameters != nil {
+            settings.uniformSetParameters = uniformSetParameters
+        }
         settings.coachMemory = coachMemory
         settings.preferPerformedExercises = preferPerformedExercises
         settings.wantStrengthen = wantStrengthen
@@ -54,6 +59,7 @@ struct TrainingPreferenceDraft: Equatable {
         var comparison = self
         comparison.maintainWeights = original.maintainWeights
         comparison.keepScreenAwakeDuringWorkout = original.keepScreenAwakeDuringWorkout
+        comparison.uniformSetParameters = original.uniformSetParameters
         if comparison.equipment.displayedEnvironment != .home {
             comparison.equipment.homeEquipment = original.equipment.homeEquipment
         }
@@ -120,6 +126,9 @@ struct TrainingSettingsSection: View {
                 Stepper(value: $settings.defaultSetsPerExercise, in: 1...6) {
                     LabeledContent("Default sets", value: "\(settings.defaultSetsPerExercise)")
                 }
+                Toggle("Same parameters for every set", isOn: $settings.uniformSetParameters)
+                    .toggleStyle(.switch).tint(MasoColor.toggleAccent)
+                    .accessibilityIdentifier("training.uniform-set-parameters")
                 Stepper(value: $settings.defaultRestSeconds, in: 15...300, step: 15) {
                     LabeledContent("Set rest", value: "\(settings.defaultRestSeconds) s")
                 }

@@ -346,26 +346,29 @@ struct PlanPlayerScreen: View {
                     initialReps: step.reps,
                     initialWeight: step.weight,
                     initialDuration: step.duration,
-                    initialSetReps: step.setReps,
-                    initialSetWeights: step.setWeights,
-                    initialParameterStep: step,
-                    onConfirmParameters: { store.confirmParameters(stepId: step.id, fields: $0) },
-                    onSave: { newSets, newReps, newWeight, newDuration, newSetReps, newSetWeights in
-                        if newWeight != step.weight || newSetWeights != step.setWeights {
-                            data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: ex)
-                        }
-                        store.updateStep(
-                            idWrapper.id,
-                            sets: newSets,
-                            reps: newReps,
-                            weight: newWeight,
-                            duration: newDuration,
-                            setReps: newSetReps,
-                            setWeights: newSetWeights,
-                            exById: data.exById,
-                            defaultRest: data.settings.defaultRestSeconds,
-                            defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds
-                        )
+                initialSetReps: step.setReps,
+                initialSetWeights: step.setWeights,
+                initialSetDurations: step.setDurations,
+                uniformParameters: data.settings.forcesUniformSetParameters,
+                initialParameterStep: step,
+                onConfirmParameters: { store.confirmParameters(stepId: step.id, fields: $0) },
+                onSave: { newSets, newReps, newWeight, newDuration, newSetReps, newSetWeights in
+                    if newWeight != step.weight || newSetWeights != step.setWeights {
+                        data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: ex)
+                    }
+                    store.updateStep(
+                        idWrapper.id,
+                        sets: newSets,
+                        reps: newReps,
+                        weight: newWeight,
+                        duration: newDuration,
+                        setReps: newSetReps,
+                        setWeights: newSetWeights,
+                        exById: data.exById,
+                        defaultRest: data.settings.defaultRestSeconds,
+                        defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds,
+                        uniformParameters: data.settings.forcesUniformSetParameters
+                    )
                         // R3: 同步开 → 训练中改的参数即时传播到所有含该动作的 routine.
                         propagateParamsIfSyncing(stepId: idWrapper.id)
                     },
@@ -922,7 +925,8 @@ struct PlanPlayerScreen: View {
         Haptics.selection()
         store.adjustParameter(parameter, by: direction, stepId: stepId, unit: data.settings.weightUnit,
                               exById: data.exById, defaultRest: data.settings.defaultRestSeconds,
-                              defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds)
+                              defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds,
+                              uniformParameters: data.settings.forcesUniformSetParameters)
         if let edited = store.plan?.steps.first(where: { $0.id == stepId }), let planID = store.plan?.id {
             data.confirmMatchingSuggestions(from: edited, in: planID)
             data.syncExerciseParams(from: edited)
@@ -1477,6 +1481,8 @@ private struct ExerciseInfo: View {
                 initialDuration: step?.duration ?? duration,
                 initialSetReps: step?.setReps,
                 initialSetWeights: step?.setWeights,
+                initialSetDurations: step?.setDurations,
+                uniformParameters: data.settings.forcesUniformSetParameters,
                 initialParameterStep: step,
                 onConfirmParameters: { fields in
                     if let id = step?.id { store.confirmParameters(stepId: id, fields: fields) }
@@ -1495,7 +1501,8 @@ private struct ExerciseInfo: View {
                         setWeights: newSetWeights,
                         exById: data.exById,
                         defaultRest: data.settings.defaultRestSeconds,
-                        defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds
+                        defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds,
+                        uniformParameters: data.settings.forcesUniformSetParameters
                     )
                     // R3: 同步开 → 训练中改的参数即时传播到所有含该动作的 routine.
                     if let sid = editedStepId, let edited = store.plan?.steps.first(where: { $0.id == sid }),
@@ -3272,6 +3279,9 @@ struct EditCurrentStepSheet: View {
     let initialDuration: Int?
     let initialSetReps: [Int?]?
     let initialSetWeights: [Double?]?
+    let initialSetDurations: [Int?]?
+    /// Training preference: one shared editor, and Save clears per-set overrides.
+    let uniformParameters: Bool
     /// #3: onSave 多带逐组数组 (setReps / setWeights). 关掉逐组时传 nil.
     let onSave: (Int, Int?, Double?, Int?, [Int?]?, [Double?]?) -> Void
     /// 可选: "替换动作" — caller 传了才显示 row. tap 后 sheet dismiss → caller 弹 ExercisePickerSheet.
@@ -3304,6 +3314,8 @@ struct EditCurrentStepSheet: View {
         initialDuration: Int?,
         initialSetReps: [Int?]? = nil,
         initialSetWeights: [Double?]? = nil,
+        initialSetDurations: [Int?]? = nil,
+        uniformParameters: Bool = false,
         initialParameterStep: PlanStep? = nil,
         onConfirmParameters: ((Set<String>) -> Void)? = nil,
         onSave: @escaping (Int, Int?, Double?, Int?, [Int?]?, [Double?]?) -> Void,
@@ -3316,22 +3328,36 @@ struct EditCurrentStepSheet: View {
         self.syncsGlobally = syncsGlobally
         let nSets = max(1, initialSets)
         self.initialSets = nSets
-        self.initialReps = initialReps
-        self.initialWeight = initialWeight
-        self.initialDuration = initialDuration
         self.initialSetReps = initialSetReps
         self.initialSetWeights = initialSetWeights
+        self.initialSetDurations = initialSetDurations
+        self.uniformParameters = uniformParameters
         self.onSave = onSave
         self.onReplace = onReplace
         self._sets = State(initialValue: nSets)
         // 没初始值就给合理默认 — reps 10 / weight 0 / duration 30. 用户自己 -/+ 调.
-        let r0 = initialReps ?? 10
-        let w0 = initialWeight ?? 0
+        var repsSeed = initialReps
+        var weightSeed = initialWeight
+        var durationSeed = initialDuration
+        if uniformParameters {
+            var seed = PlanStep(id: "uniform", exerciseId: exercise.id, sets: nSets, reps: initialReps,
+                                weight: initialWeight, setReps: initialSetReps, setWeights: initialSetWeights,
+                                setDurations: initialSetDurations, duration: initialDuration)
+            seed = seed.forcingUniformParameters()
+            repsSeed = seed.reps
+            weightSeed = seed.weight
+            durationSeed = seed.duration
+        }
+        let r0 = repsSeed ?? 10
+        let w0 = weightSeed ?? 0
+        self.initialReps = repsSeed
+        self.initialWeight = weightSeed
+        self.initialDuration = durationSeed
         self._reps = State(initialValue: r0)
         self._weight = State(initialValue: w0)
-        self._duration = State(initialValue: initialDuration ?? 30)
-        // 逐组: 有任一覆盖数组 → 默认开. 逐组初值: 覆盖项优先, 否则统一值.
-        let hasPerSet = (initialSetReps?.isEmpty == false) || (initialSetWeights?.isEmpty == false)
+        self._duration = State(initialValue: durationSeed ?? 30)
+        // 逐组: 有任一覆盖数组 → 默认开. 一致性偏好开时始终用共享编辑器.
+        let hasPerSet = !uniformParameters && ((initialSetReps?.isEmpty == false) || (initialSetWeights?.isEmpty == false))
         self._perSetEnabled = State(initialValue: hasPerSet)
         self._perSetReps = State(initialValue: (0..<nSets).map { i in
             (initialSetReps?.indices.contains(i) == true ? initialSetReps![i] : nil) ?? r0
@@ -3401,16 +3427,18 @@ struct EditCurrentStepSheet: View {
                     .listRowBackground(MasoColor.surface)
 
                     if showsRepsWeight {
-                        Section {
-                            Toggle(isOn: $perSetEnabled.animation(.easeOut(duration: 0.2))) {
-                                Text("Different per set")
-                                    .foregroundStyle(MasoColor.text)
+                        if !uniformParameters {
+                            Section {
+                                Toggle(isOn: $perSetEnabled.animation(.easeOut(duration: 0.2))) {
+                                    Text("Different per set")
+                                        .foregroundStyle(MasoColor.text)
+                                }
+                                .toggleStyle(.switch).tint(MasoColor.toggleAccent)
                             }
-                            .toggleStyle(.switch).tint(MasoColor.toggleAccent)
+                            .listRowBackground(MasoColor.surface)
                         }
-                        .listRowBackground(MasoColor.surface)
 
-                        if perSetEnabled {
+                        if perSetEnabled && !uniformParameters {
                             Section {
                                 ForEach(perSetReps.indices, id: \.self) { i in
                                     VStack(alignment: .leading, spacing: 12) {

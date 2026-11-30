@@ -435,6 +435,12 @@ struct UserSettings: Codable, Sendable {
     ///        该动作最近一次记录 (lastSet) 回填数值.
     var globalExerciseParamSyncEnabled: Bool = false
 
+    /// When true, every set of an exercise shares one reps, weight, and duration.
+    /// Nil on older profiles and stays off, so existing per-set targets are unchanged
+    /// until the user turns this on in Training Preferences.
+    var uniformSetParameters: Bool? = nil
+    var forcesUniformSetParameters: Bool { uniformSetParameters ?? false }
+
     /// 训练时保持屏幕常亮 (P1#12). 默认开 — 力量组是 manual-confirm 不倒计时, 做组 40-60s
     /// 而系统默认 30s 自动锁屏, 每组结束屏幕大概率已黑, 一场训练要解锁十几次.
     /// 生效条件在 RootView: 播放器全屏在前 + session 活跃 + app 在前台; 任一破即复位

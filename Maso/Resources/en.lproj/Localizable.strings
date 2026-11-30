@@ -942,6 +942,7 @@
 
 /* ── Edit-step sheet: per-set values ── */
 "Different per set" = "Different per set";
+"Same parameters for every set" = "Same parameters for every set";
 "Reps × weight per set" = "Reps × weight per set";
 
 /* ── Player "last time" hint ── */
