@@ -402,6 +402,24 @@ enum ExerciseGrouping {
         return ([defaultVersion] + candidates + [current]).filter { seen.insert($0.id).inserted }
     }
 
+    /// Same-area switcher rows. Chest heads stay separate because upper and lower
+    /// chest are different emphasis, but this catalog splits one rectus target into
+    /// upper and lower abs, which hid every crunch, including the machine, from a leg raise.
+    static func sameAreaPrimaryTargets(_ muscles: [MuscleGroup]) -> Set<MuscleGroup> {
+        var targets = Set(muscles.filter { $0 != .fullBody })
+        let rectus: Set<MuscleGroup> = [.abs, .upperAbs, .lowerAbs]
+        if !targets.isDisjoint(with: rectus) { targets.formUnion(rectus) }
+        return targets
+    }
+
+    static func sameAreaAlternatives(for current: Exercise, in library: [Exercise], excluding shown: Set<String> = []) -> [Exercise] {
+        let targets = sameAreaPrimaryTargets(current.primaryMuscles)
+        guard !targets.isEmpty else { return [] }
+        return library.filter { item in
+            !shown.contains(item.id) && !targets.isDisjoint(with: item.primaryMuscles)
+        }
+    }
+
     /// Exact names/aliases lead a family while broad terms keep its usual representative.
     /// Word-order tolerance accepts "Dumbbell Bench Press" for "Bench Press (Dumbbell)".
     static func exactSearchIDs(in exercises: [Exercise], query: String) -> [String] {

@@ -520,6 +520,57 @@ final class ExerciseSelectionPolicyTests: XCTestCase {
         XCTAssertEqual(cableRows.filter { $0.id == cable.id }.count, 1)
     }
 
+    func testLegRaiseSameAreaIncludesCrunchMachineAndKeepsItsDefaultGroup() throws {
+        let machine = try exercise("crunch_machine")
+        XCTAssertEqual(machine.name, "Crunch (Machine)")
+        XCTAssertEqual(machine.primaryMuscles, [.upperAbs])
+        XCTAssertEqual(policy.metadata(for: machine).programmingGroupID, "crunch")
+        XCTAssertEqual(policy.tier(for: machine), .supporting)
+        XCTAssertEqual(policy.defaultVersion(for: machine, in: ExerciseLibrary.all, settings: UserSettings()).id, "crunch")
+
+        let settings = UserSettings()
+        for id in ["leg_raise_lying", "leg_raise_hanging", "leg_raise_captains_chair", "leg_raise_lying_bent"] {
+            let source = try exercise(id)
+            XCTAssertTrue(source.primaryMuscles.contains(.lowerAbs), id)
+            let variants = policy.variants(for: source, in: ExerciseLibrary.all, settings: settings)
+            let base = policy.defaultVersion(for: source, in: ExerciseLibrary.all, settings: settings)
+            let rows = ExerciseGrouping.variantMenuRows(defaultVersion: base, candidates: variants, current: source)
+            XCTAssertFalse(rows.contains { $0.id == machine.id }, id)
+            let sameArea = ExerciseGrouping.sameAreaAlternatives(for: source, in: ExerciseLibrary.all, excluding: Set(rows.map(\.id)))
+            XCTAssertTrue(sameArea.contains { $0.id == machine.id }, id)
+            XCTAssertTrue(sameArea.contains { $0.id == "crunch" }, id)
+            XCTAssertTrue(sameArea.contains { $0.id == "crunch_cable" }, id)
+            XCTAssertTrue(sameArea.contains { $0.id == "crunch_decline" }, id)
+            XCTAssertFalse(sameArea.contains { $0.id == source.id }, id)
+            XCTAssertFalse(sameArea.contains { $0.id == "cable_woodchopper" || $0.id == "russian_twist" }, id)
+            XCTAssertFalse(sameArea.contains { $0.id == "bench_press_barbell" || $0.id == "squat_barbell" || $0.id == "abductor_machine" }, id)
+
+            let groups = ExerciseGrouping.group(sameArea)
+            let crunch = try XCTUnwrap(groups.first { $0.all.contains { $0.id == machine.id } }, id)
+            XCTAssertEqual(crunch.canonical.id, "crunch", id)
+            XCTAssertTrue(crunch.commonVariants.contains { $0.id == machine.id }, id)
+            XCTAssertFalse(crunch.lessCommonVariants.contains { $0.id == machine.id }, id)
+            XCTAssertFalse(crunch.all.contains { $0.primaryMuscles.contains(.lowerAbs) }, id)
+        }
+
+        let lying = try exercise("leg_raise_lying")
+        let lyingArea = ExerciseGrouping.sameAreaAlternatives(for: lying, in: ExerciseLibrary.all, excluding: [lying.id])
+        let chairGroup = try XCTUnwrap(ExerciseGrouping.group(lyingArea).first { $0.all.contains { $0.id == "leg_raise_captains_chair" } })
+        XCTAssertEqual(chairGroup.canonical.id, "leg_raise_hanging_knee")
+        XCTAssertTrue(chairGroup.commonVariants.contains { $0.id == "leg_raise_captains_chair" })
+
+        let fromMachine = ExerciseGrouping.sameAreaAlternatives(for: machine, in: ExerciseLibrary.all, excluding: [machine.id])
+        XCTAssertTrue(fromMachine.contains { $0.id == "leg_raise_lying" })
+        XCTAssertTrue(fromMachine.contains { $0.id == "leg_raise_captains_chair" })
+        XCTAssertFalse(fromMachine.contains { $0.id == "cable_woodchopper" })
+
+        let bench = try exercise("bench_press_barbell")
+        let benchArea = ExerciseGrouping.sameAreaAlternatives(for: bench, in: ExerciseLibrary.all)
+        XCTAssertFalse(benchArea.contains { $0.id == "incline_bench_press_barbell" || $0.id == "decline_bench_press_barbell" })
+        XCTAssertFalse(benchArea.contains { $0.id == machine.id })
+        XCTAssertTrue(benchArea.contains { $0.id == "bench_press_dumbbell" })
+    }
+
     @MainActor func testExplicitVariantPreferenceDrivesLaterCardsWithoutRecordingItself() throws {
         let barbell = try exercise("bench_press_barbell")
         let machine = try exercise("bench_press_machine")
