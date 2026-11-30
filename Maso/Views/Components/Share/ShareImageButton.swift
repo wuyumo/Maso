@@ -405,7 +405,9 @@ enum FullPageExporter {
         renderer.render { measured, _ in size = measured }
         guard size.height.isFinite, size.height > 0 else { throw CocoaError(.fileWriteUnknown) }
         if size.height <= 6000, let image = renderer.uiImage {
-            return FullPageExport(items: [image])
+            // Same continuous card corners as ShareImageRenderer. PDF pages below stay
+            // rectangular: clipping every page would crop records that run to the page edge.
+            return FullPageExport(items: [ShareImageRenderer.applyingOutboundCorners(image)])
         }
         // Long archives are paginated as vector PDF, avoiding a huge bitmap or truncated records.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Masso-\(UUID().uuidString).pdf")

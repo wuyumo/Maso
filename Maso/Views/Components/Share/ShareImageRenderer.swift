@@ -12,6 +12,16 @@ import SceneKit
 
 @MainActor
 enum ShareImageRenderer {
+    /// Continuous corner on every outbound share bitmap.
+    ///
+    /// Share previews sit full-bleed on the same background, so they have no outer
+    /// radius of their own. DESIGN.md §2.3 sets cards at 16pt
+    /// (`MasoMetrics.cornerRadiusMedium`); these exports are cards, not device
+    /// screenshots, so this is that card radius rather than the display corner
+    /// or the 24pt sheet radius (which would cut into the 20pt footer inset).
+    /// `.continuous` is the iOS squircle (`CALayer.cornerCurve = .continuous`).
+    static let outboundCornerRadius: CGFloat = MasoMetrics.cornerRadiusMedium
+
     /// 给定 view 渲染出 UIImage. fixedWidth = 390 (约 iPhone 标准宽度).
     /// 高度由 view 自适应; share card 设计时用 4:5 比例 (390×488 左右).
     static func render<Content: View>(width: CGFloat = 390, @ViewBuilder _ content: () -> Content) -> UIImage? {
@@ -24,8 +34,80 @@ enum ShareImageRenderer {
         renderer.proposedSize = ProposedViewSize(width: width, height: nil)
         // 不透明输出 — 自适应高度常是小数, 位图末行会留一条透明缝, 微信等白底里
         // 显示成"卡片底部一条白线" (owner 实机反馈). 不透明后缝隙渲染为深色, 不可见.
+        // 圆角只挖掉四角; 直边 (含那条缝) 保持不透明.
         renderer.isOpaque = true
+        guard let image = renderer.uiImage else { return nil }
+        return applyingOutboundCorners(image)
+    }
+
+    /// Transparent continuous corners. Straight edges stay opaque so a fractional
+    /// bottom seam does not turn into a white line on light share destinations.
+    static func applyingOutboundCorners(_ image: UIImage) -> UIImage {
+        let radius = outboundCornerRadius
+        let scale = image.scale > 0 ? image.scale : 1
+        guard radius > 0, image.size.width > 2, image.size.height > 2,
+              let source = image.cgImage,
+              let mask = continuousCornerMask(pointSize: image.size, scale: scale, radius: radius) else { return image }
+        let width = source.width
+        let height = source.height
+        guard var pixels = rgba(image, width: width, height: height),
+              let maskPixels = rgba(mask, width: width, height: height) else { return image }
+        // Two radii covers the continuous curve, which runs past the circular tangent.
+        let reach = min(Int(ceil(radius * 2 * scale)), min(width, height) / 2)
+        guard reach > 0 else { return image }
+        let row = width * 4
+        for y in 0..<height where y < reach || y >= height - reach {
+            for x in 0..<width where x < reach || x >= width - reach {
+                let index = y * row + x * 4
+                let alpha = Int(maskPixels[index + 3])
+                if alpha >= 255 { continue }
+                pixels[index] = UInt8(Int(pixels[index]) * alpha / 255)
+                pixels[index + 1] = UInt8(Int(pixels[index + 1]) * alpha / 255)
+                pixels[index + 2] = UInt8(Int(pixels[index + 2]) * alpha / 255)
+                pixels[index + 3] = UInt8(Int(pixels[index + 3]) * alpha / 255)
+            }
+        }
+        guard let rounded = cgImage(rgba: pixels, width: width, height: height) else { return image }
+        return UIImage(cgImage: rounded, scale: scale, orientation: .up)
+    }
+
+    private static func continuousCornerMask(pointSize: CGSize, scale: CGFloat, radius: CGFloat) -> UIImage? {
+        let renderer = ImageRenderer(content:
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(Color.black)
+                .frame(width: pointSize.width, height: pointSize.height)
+        )
+        renderer.scale = scale
+        renderer.proposedSize = ProposedViewSize(width: pointSize.width, height: pointSize.height)
+        renderer.isOpaque = false
         return renderer.uiImage
+    }
+
+    private static let rgbaInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+    /// RGBA8, row 0 at the top. UIImage drawing keeps the card upright.
+    private static func rgba(_ image: UIImage, width: Int, height: Int) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drew = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: rgbaInfo) else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(ctx)
+            image.draw(in: CGRect(x: 0, y: 0, width: image.size.width, height: image.size.height))
+            UIGraphicsPopContext()
+            return true
+        }
+        return drew ? bytes : nil
+    }
+
+    private static func cgImage(rgba bytes: [UInt8], width: Int, height: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: rgbaInfo), provider: provider,
+                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
 
