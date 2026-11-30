@@ -235,6 +235,18 @@ final class TrainingSessionStore {
         }
     }
 
+    /// The next different exercise in the plan, skipping later sets of the current one.
+    /// Nil when `current` is already the last exercise.
+    private func nextDistinctExerciseName(after current: Segment) -> String? {
+        guard let i = segments.firstIndex(where: { $0.id == current.id }) else { return nil }
+        for j in (i + 1)..<segments.count {
+            if case .exercise(let ex, _, _, _, _, _, _) = segments[j].kind, segments[j].stepId != current.stepId {
+                return ex.displayName
+            }
+        }
+        return nil
+    }
+
     /// rest 段时, 找下一个 exercise 名 — 用在 Live Activity "Next: XX" 提示
     private func nextExerciseName(after current: Segment) -> String? {
         guard let s = session, let i = segments.firstIndex(where: { $0.id == current.id }) else { return nil }
@@ -1814,6 +1826,7 @@ final class TrainingSessionStore {
                 parts.append(String(format: "%d:%02d", dur / 60, dur % 60))
             }
             st.detail = parts.joined(separator: " · ")
+            st.nextExercise = nextDistinctExerciseName(after: seg)
         }
         // Fingerprint excludes wall-clock sentAt; edits and playback transitions invalidate old commands.
         if let bytes = st.encoded() { st.context = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }

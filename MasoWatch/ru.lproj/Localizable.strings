@@ -11,6 +11,7 @@
 "Log set" = "Записать подход";
 "More" = "Ещё";
 "Next" = "Далее";
+"Next: %@" = "Далее: %@";
 "Open your iPhone to reconnect" = "Откройте iPhone для подключения";
 "Pause" = "Пауза";
 "REST" = "REST";

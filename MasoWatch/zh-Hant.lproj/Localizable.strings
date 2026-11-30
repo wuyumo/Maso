@@ -12,6 +12,7 @@
 "Log set" = "完成這組";
 "More" = "更多";
 "Next" = "下一組";
+"Next: %@" = "下一動作：%@";
 "Open your iPhone to reconnect" = "請開啟 iPhone 重新連線";
 "Pause" = "暫停";
 "REST" = "休息中";

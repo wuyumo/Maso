@@ -52,6 +52,7 @@ private struct WatchUndoView: View {
     @Environment(WatchBridge.self) private var bridge
     let deadline: Date
     var body: some View {
+        WatchFitsOrScrolls {
         VStack(spacing: 8) {
             TimelineView(.periodic(from: .now, by: 0.2)) { context in
                 Text("\(max(0, Int(ceil(deadline.timeIntervalSince(context.date)))))")
@@ -60,10 +61,13 @@ private struct WatchUndoView: View {
             }
             Button { bridge.command(.undo) } label: {
                 Text("Set logged · Undo").font(.caption.weight(.semibold))
+                    .lineLimit(2).minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).tint(WatchTheme.accent).foregroundStyle(.black)
                 .disabled(bridge.sending)
         }.padding(.horizontal, 6)
+        }
     }
 }
 
@@ -71,6 +75,7 @@ private struct WatchUndoView: View {
 
 struct WatchIdleView: View {
     var body: some View {
+        WatchFitsOrScrolls {
         VStack(spacing: 8) {
             WatchBrandMark(color: WatchTheme.accent)
                 .frame(width: 34, height: 34)
@@ -87,6 +92,7 @@ struct WatchIdleView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 8)
+        }
     }
 }
 
@@ -104,57 +110,13 @@ struct WatchPlayerView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let lines = WatchPlayerLayout.titleLineCount(contentHeight: geometry.size.height)
-            VStack(spacing: WatchPlayerLayout.stackSpacing) {
-                if state.mode == .rest {
-                    Button { page = .rest } label: {
-                        HStack(spacing: 3) { Text("Rest"); Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)) }
-                            .font(.caption).foregroundStyle(WatchTheme.accent)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                    }.buttonStyle(.plain)
-                        .frame(maxWidth: .infinity, maxHeight: WatchPlayerLayout.titleLineHeight * CGFloat(lines), alignment: .topLeading)
-                        .layoutPriority(-1)
-                        .clipped()
-                    nextLine.layoutPriority(1)
-                } else {
-                    Text(state.exerciseName).font(.system(size: 14, weight: .semibold))
-                        .lineLimit(lines).minimumScaleFactor(0.65)
-                        .frame(maxWidth: .infinity, maxHeight: WatchPlayerLayout.titleLineHeight * CGFloat(lines), alignment: .topLeading)
-                        .layoutPriority(-1)
-                        .clipped()
-                    Text(String(format: NSLocalizedString("SET %d/%d", comment: ""), state.setN, state.setTotal))
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(WatchTheme.dim)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, minHeight: WatchPlayerLayout.setLineHeight, maxHeight: WatchPlayerLayout.setLineHeight, alignment: .leading)
-                        .layoutPriority(1)
-                }
-                Group {
-                    if state.mode != .rest && state.manualConfirm {
-                        HStack(spacing: 0) {
-                            parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps)
-                                .layoutPriority(1)
-                            if state.expectsWeight == true {
-                                Divider().frame(height: 16)
-                                parameter(state.weightUnit == "lb" ? "lb" : "kg", value: weightText, page: .weight)
-                                    .layoutPriority(1)
-                            }
-                        }.background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                    } else {
-                        WatchCountdown(state: state, big: false)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .frame(height: WatchPlayerLayout.parameterHeight)
-                .layoutPriority(1)
-                pinnedPrimary
-                    .frame(height: WatchPlayerLayout.primaryHeight)
-                    .layoutPriority(1)
-                bottomControls
-                    .frame(height: WatchPlayerLayout.footerHeight)
-                    .layoutPriority(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            let nextName = state.displayedNextExercise
+            let page = WatchPlayerLayout.column(
+                contentHeight: geometry.size.height,
+                showsNext: state.mode == .exercise && nextName != nil)
+            playerColumn(page, nextName: nextName)
+                .padding(.horizontal, WatchPlayerLayout.horizontalInset)
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
         .onAppear {
             #if DEBUG
@@ -180,20 +142,126 @@ struct WatchPlayerView: View {
         } message: { Text(bridge.message ?? "") }
     }
 
+    @ViewBuilder private func playerColumn(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
+        if page.fits {
+            VStack(spacing: page.spacing) {
+                header(page, nextName: nextName)
+                pinnedControls(page)
+            }
+        } else {
+            // Shorter than the smallest supported watch: scroll the header, keep the actions on screen.
+            VStack(spacing: page.spacing) {
+                ScrollView { header(page, nextName: nextName) }
+                    .scrollIndicators(.hidden)
+                    .frame(height: page.headerBudget)
+                pinnedControls(page)
+            }
+        }
+    }
+    @ViewBuilder private func pinnedControls(_ page: WatchPlayerLayout.Column) -> some View {
+        pinnedPrimary
+            .frame(height: page.primaryHeight)
+            .layoutPriority(1)
+        bottomControls
+            .frame(height: page.footerHeight)
+            .layoutPriority(1)
+    }
+    private func header(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
+        VStack(spacing: page.spacing) {
+            if state.mode == .rest {
+                Button { self.page = .rest } label: {
+                    HStack(spacing: 3) {
+                        Text("Rest")
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                    }
+                    .font(.system(size: page.titleFont, weight: .semibold))
+                    .foregroundStyle(WatchTheme.accent)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, minHeight: page.titleHeight, maxHeight: page.titleHeight, alignment: .topLeading)
+                .clipped()
+            } else {
+                Text(state.exerciseName)
+                    .font(.system(size: page.titleFont, weight: .semibold))
+                    .lineLimit(page.titleLines).minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity, minHeight: page.titleHeight, maxHeight: page.titleHeight, alignment: .topLeading)
+                    .clipped()
+            }
+            metaLine(page, nextName: nextName)
+            if page.nextHeight > 0, let nextName {
+                nextExerciseText(nextName)
+                    .frame(maxWidth: .infinity, minHeight: page.nextHeight, maxHeight: page.nextHeight, alignment: .leading)
+                    .clipped()
+            }
+            Group {
+                if state.mode != .rest && state.manualConfirm {
+                    HStack(spacing: 0) {
+                        parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps, rowHeight: page.parameterHeight)
+                            .layoutPriority(1)
+                        if state.expectsWeight == true {
+                            Divider().frame(height: min(16, page.parameterHeight - 4))
+                            parameter(state.weightUnit == "lb" ? "lb" : "kg", value: weightText, page: .weight, rowHeight: page.parameterHeight)
+                                .layoutPriority(1)
+                        }
+                    }.background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                } else {
+                    WatchCountdown(state: state, big: false, digitSize: min(22, max(16, page.parameterHeight - 2)))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: page.parameterHeight)
+            .clipped()
+        }
+    }
+    private func metaLine(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
+        HStack(spacing: 6) {
+            if state.mode == .rest {
+                Text(restDetail(nextName))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("watch.player.next")
+            } else {
+                Text(String(format: NSLocalizedString("SET %d/%d", comment: ""), state.setN, state.setTotal))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .layoutPriority(1)
+                if page.nextInline, let nextName {
+                    nextExerciseText(nextName)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .layoutPriority(-1)
+                }
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(WatchTheme.dim)
+        .frame(maxWidth: .infinity, minHeight: page.setHeight, maxHeight: page.setHeight, alignment: .leading)
+        .clipped()
+    }
+    private func nextExerciseText(_ name: String) -> some View {
+        Text(String(format: NSLocalizedString("Next: %@", comment: "watch next exercise"), name))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(WatchTheme.dim)
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .accessibilityIdentifier("watch.player.next")
+    }
+    private func restDetail(_ nextName: String?) -> String {
+        let detail = prescriptionText
+        if let nextName {
+            let titled = String(format: NSLocalizedString("Next: %@", comment: "watch next exercise"), nextName)
+            return detail.isEmpty ? titled : titled + " · " + detail
+        }
+        guard !detail.isEmpty else { return "" }
+        return NSLocalizedString("Next", comment: "") + " " + detail
+    }
     private var weightText: String {
         guard let kg = state.weight else { return "—" }
         let value = state.weightUnit == "lb" ? kg * 2.2046226218 : kg
         return value.formatted(.number.precision(.fractionLength(0...1)))
     }
-    private var nextLine: some View {
-        HStack(spacing: 3) { Text("Next"); prescription }
-            .font(.system(size: 11)).foregroundStyle(WatchTheme.dim)
-            .lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, minHeight: WatchPlayerLayout.setLineHeight, maxHeight: WatchPlayerLayout.setLineHeight, alignment: .leading)
-    }
-    private var prescription: some View {
-        Text([state.reps.map { String(format: NSLocalizedString("%d reps", comment: ""), $0) },
-              state.weight.map { _ in weightText + " " + (state.weightUnit ?? "kg") }].compactMap { $0 }.joined(separator: " · "))
+    private var prescriptionText: String {
+        [state.reps.map { String(format: NSLocalizedString("%d reps", comment: ""), $0) },
+         state.weight.map { _ in weightText + " " + (state.weightUnit ?? "kg") }].compactMap { $0 }.joined(separator: " · ")
     }
     @ViewBuilder private var pinnedPrimary: some View {
         if state.mode == .rest {
@@ -244,10 +312,11 @@ struct WatchPlayerView: View {
             }.font(.system(size: 10))
         }
     }
-    private func parameter(_ label: String, value: String, page: WatchPage) -> some View {
-        Button { self.page = page } label: {
+    private func parameter(_ label: String, value: String, page: WatchPage, rowHeight: CGFloat) -> some View {
+        let digits = min(20, max(15, rowHeight - 6))
+        return Button { self.page = page } label: {
             HStack(spacing: 4) {
-                Text(value).font(.system(size: 20, weight: .semibold).monospacedDigit())
+                Text(value).font(.system(size: digits, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text(LocalizedStringKey(label)).font(.system(size: 11)).foregroundStyle(WatchTheme.dim)
                     .lineLimit(1).minimumScaleFactor(0.7)
@@ -260,10 +329,11 @@ struct WatchPlayerView: View {
         // load digits under the button on the 40mm and 46mm captures.
         Button(action: action) {
             Label(LocalizedStringKey(title), systemImage: symbol).font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(1).minimumScaleFactor(0.55)
                 .frame(maxWidth: .infinity)
                 .frame(height: WatchPlayerLayout.primaryVisualHeight)
                 .background(Capsule().fill(WatchTheme.accent))
+                .clipped()
         }
         .buttonStyle(.plain)
         .foregroundStyle(.black)
@@ -350,6 +420,7 @@ struct WatchDoneView: View {
     @Environment(WatchBridge.self) private var bridge
 
     var body: some View {
+        WatchFitsOrScrolls {
         VStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 34))
@@ -366,6 +437,19 @@ struct WatchDoneView: View {
             }
         }
         .padding(.horizontal, 8)
+        }
+    }
+}
+
+/// Keeps a short watch screen centered in the safe area, and scrolls it when a
+/// translation or a small watch would otherwise draw past the bezel.
+private struct WatchFitsOrScrolls<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content()
+            ScrollView { content() }.scrollIndicators(.hidden)
+        }
     }
 }
 
@@ -374,6 +458,7 @@ struct WatchDoneView: View {
 struct WatchCountdown: View {
     let state: WatchSyncState
     var big: Bool = false
+    var digitSize: CGFloat? = nil
 
     var body: some View {
         Group {
@@ -391,7 +476,7 @@ struct WatchCountdown: View {
 
     private func text(_ seconds: Int) -> some View {
         Text(verbatim: String(format: "%d:%02d", seconds / 60, seconds % 60))
-            .font(.system(size: big ? 32 : 22, weight: .heavy).monospacedDigit())
+            .font(.system(size: digitSize ?? (big ? 32 : 22), weight: .heavy).monospacedDigit())
             .lineLimit(1).minimumScaleFactor(0.6)
             .foregroundStyle(state.paused ? WatchTheme.dim : .white)
             .contentTransition(.numericText(countsDown: true))

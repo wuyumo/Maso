@@ -11,6 +11,7 @@
 "Log set" = "セットを記録";
 "More" = "その他";
 "Next" = "次";
+"Next: %@" = "次: %@";
 "Open your iPhone to reconnect" = "iPhone を開いて再接続";
 "Pause" = "パデュース";
 "REST" = "REST";

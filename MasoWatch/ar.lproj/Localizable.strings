@@ -11,6 +11,7 @@
 "Log set" = "تسجيل المجموعة";
 "More" = "المزيد";
 "Next" = "التالي";
+"Next: %@" = "التالي: %@";
 "Open your iPhone to reconnect" = "افتح iPhone لإعادة الاتصال";
 "Pause" = "وقف";
 "REST" = "REST";
