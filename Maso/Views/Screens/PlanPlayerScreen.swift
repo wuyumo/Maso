@@ -3816,13 +3816,7 @@ private struct PlayerVariantPickerSnapshot: Identifiable {
     init(current: Exercise, base: Exercise, candidates: [Exercise], library: [Exercise]) {
         selectedID = current.id
         rows = ExerciseGrouping.variantMenuRows(defaultVersion: base, candidates: candidates, current: current)
-        let shown = Set(rows.map(\.id))
-        // Match the same specific primary target; broad section matches can imply
-        // different training emphasis (for example upper vs lower chest).
-        let targets = Set(current.primaryMuscles.filter { $0 != .fullBody })
-        sameTarget = library.filter { item in
-            !shown.contains(item.id) && !targets.isDisjoint(with: item.primaryMuscles)
-        }
+        sameTarget = ExerciseGrouping.sameAreaAlternatives(for: current, in: library, excluding: Set(rows.map(\.id)))
     }
 }
 
