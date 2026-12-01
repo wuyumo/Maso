@@ -3004,6 +3004,10 @@
 "Redeem with Apple" = "通过 Apple 兑换";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "检查推荐码将绑定推荐关系，并向 Masso 提供匿名标识和订阅交易用于推荐结算。不会共享健康或训练数据。";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "无法检查此推荐码。推荐码可能不可用、已有绑定，或服务暂时离线。请稍后重试。";
+"This device is already bound to another referral code and can’t switch." = "此设备已绑定其他推荐码，无法改绑。";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "此推荐绑定已过期，无法再用于兑换优惠。";
+"This referral code is invalid or no longer available." = "此推荐码无效或已不可用。";
+"Too many attempts. Please try again later." = "尝试次数过多，请稍后再试。";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "资格、实际价格、试用及续订条款以 Apple 确认为准。仅在 Apple 确认兑换后优惠才会生效。此优惠适用于年度订阅。";
 
 /* Personal working-load relationships */

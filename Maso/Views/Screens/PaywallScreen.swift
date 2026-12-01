@@ -427,6 +427,7 @@ struct ReferralCodeSheet: View {
     @State private var loading = false
     @State private var offer: PartnerReferral.Offer?
     @State private var failed = false
+    @State private var claimError: String?
     @State private var redemptionShown = false
     @State private var redemptionFailed = false
     @State private var codeCopied = false
@@ -436,13 +437,13 @@ struct ReferralCodeSheet: View {
                 Section {
                     TextField("Referral code", text: $code)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        .onChange(of: code) { _, _ in offer = nil; failed = false; codeCopied = false; redemptionFailed = false }
+                        .onChange(of: code) { _, _ in offer = nil; failed = false; claimError = nil; codeCopied = false; redemptionFailed = false }
                         .accessibilityIdentifier("referral.code")
                     Button("Check referral code") {
-                        loading = true; failed = false
+                        loading = true; failed = false; claimError = nil
                         Task {
                             do { offer = try await PartnerReferral.claim(code) }
-                            catch { failed = true }
+                            catch { failed = true; claimError = PartnerReferral.claimFailureMessage(for: error) }
                             loading = false
                         }
                     }.disabled(loading || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -452,7 +453,7 @@ struct ReferralCodeSheet: View {
                 } footer: {
                     Text("Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared.")
                 }
-                if failed { Section { Text("Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later.").foregroundStyle(.secondary) } }
+                if failed { Section { Text(claimError ?? "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later.").foregroundStyle(.secondary) } }
                 if let offer {
                     Section {
                         Text(offer.code).font(.headline)

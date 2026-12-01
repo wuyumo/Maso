@@ -2457,6 +2457,10 @@
 "Redeem with Apple" = "透過 Apple 兌換";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "檢查推薦碼將綁定推薦關係，並向 Masso 提供匿名識別碼和訂閱交易以核算推薦收益。不會分享健康或訓練資料。";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "無法檢查此推薦碼。推薦碼可能無法使用、已有綁定，或服務暫時離線。請稍後再試。";
+"This device is already bound to another referral code and can’t switch." = "此裝置已綁定其他推薦碼，無法改綁。";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "此推薦綁定已過期，無法再用於兌換優惠。";
+"This referral code is invalid or no longer available." = "此推薦碼無效或已不可用。";
+"Too many attempts. Please try again later." = "嘗試次數過多，請稍後再試。";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "資格、實際價格、試用及續訂條款以 Apple 確認為準。只有在 Apple 確認兌換後優惠才會生效。此優惠適用於年度訂閱。";
 
 /* Personal working-load relationships */

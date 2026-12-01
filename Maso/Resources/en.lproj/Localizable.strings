@@ -3000,6 +3000,10 @@
 "Redeem with Apple" = "Redeem with Apple";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared.";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later.";
+"This device is already bound to another referral code and can’t switch." = "This device is already bound to another referral code and can’t switch.";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "This referral binding has expired. You can’t use it to redeem an offer anymore.";
+"This referral code is invalid or no longer available." = "This referral code is invalid or no longer available.";
+"Too many attempts. Please try again later." = "Too many attempts. Please try again later.";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription.";
 
 /* Personal working-load relationships */
