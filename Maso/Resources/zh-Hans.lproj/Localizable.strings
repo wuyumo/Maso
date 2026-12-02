@@ -3141,3 +3141,24 @@
 "Assess my physique" = "身材评估";
 
 "Clear template" = "清除模板";
+
+/* 免费 / Pro / 换机。数字来自 ProAccessPolicy，不另写一套更好听的规则。 */
+"Keep adjusting the plan. Your log stays yours." = "持续改计划，记录仍然可用";
+"Logging, history and export stay available. Pro is for ongoing plan changes, not for locking the records you already kept." = "免费就能记下训练、查看历史和导出。Pro 用来按你的情况持续调整计划，不是把已经记下的内容锁起来。";
+"Free, Pro, and a new device" = "免费、Pro 和换机";
+"New device or reinstall" = "换机或重装";
+"Log workouts, history, basic charts and export. Save %1$d plans and %2$d custom exercises. No Masso account; records stay on this device. Each supported AI task includes one successful free experience on this installation, then %3$d shared text tasks per UTC calendar month. Each task includes %4$d same-goal adjustments within %5$d hours. Repeat image checks and ongoing reviews need Pro. Failed requests, clarifying questions, on-device tools and reopening a saved result do not use the allowance. Existing plans and exercises stay usable after Pro expires. Automatic recommendations are separate: one successful result per day, and they do not spend this allowance." = "记训练、看历史、基础图表和导出。可保存 %1$d 个计划和 %2$d 个自定义动作。不需要 Masso 账号，记录留在这台设备。每种支持的 AI 任务，在这次安装里可以成功体验一次；之后每个 UTC 自然月还有 %3$d 次共用文字任务。每个任务含同目标 %5$d 小时内 %4$d 次微调。重复图片和持续总结需要 Pro。失败的请求、澄清问题、只在本地完成的操作，以及再次打开已保存的结果，不扣额度。Pro 到期后，已经有的计划和动作仍可使用。自动推荐另算：每天最多成功 1 次，不占用上面的额度。";
+"Ongoing AI plan changes, more saved plans and custom exercises, plus lift progress and more detailed muscle-recovery estimates. Those estimates are not medical measurements. A 7-day trial appears only when Apple offers it. Subscriptions renew until you cancel them in your Apple account settings. The price is whatever Apple shows before you pay." = "持续用 AI 调整计划，保存更多计划和自定义动作，以及力量进步和更细的肌群恢复估算。这些是估算，不是医学测量。只有当 Apple 向你展示时，才有 7 天试用。订阅会自动续费，可在 Apple 账户设置中取消。价格以付款前 Apple 显示的为准。";
+"AI allowances are stored only on this device installation. A new iPhone or a reinstall may reset them, and they are not shared across devices. Restore Purchases brings back paid and lifetime rights through Apple. It does not move these allowance counters. The monthly text allowance resets by UTC calendar month. There is no Masso account that carries allowances with you." = "AI 额度只保存在本设备的这次安装中。换 iPhone 或重装可能会被重置，也不会在多台设备之间共享。恢复购买通过 Apple 找回已购买的订阅和终身权益，不会把额度计数原样搬过来。每月文字额度按 UTC 自然月重置。没有会把额度带走的 Masso 账号。";
+
+/* 第一份计划：实际遵守的约束，以及为什么是这个分化。 */
+"What this plan kept" = "这份计划遵守了";
+"Training days: %@" = "训练日：%@";
+"%d min target" = "%d 分钟目标";
+"Full-body sessions for the %d training days you picked." = "按你选的 %d 个训练日排全身训练。";
+"Chest, back and legs rotate across %d training days, with shoulders, arms or core on the extra day." = "胸、背、腿在 %d 个训练日里轮换，多出来的一天留给肩、手臂或核心。";
+"Push, pull and legs. These three sessions repeat across %d training days." = "推、拉、腿。这三练会在你选的 %d 个训练日里重复。";
+"Upper-body and lower-body sessions across the 4 training days you picked." = "按你选的 4 个训练日，上半身和下半身分开练。";
+"Push, pull and legs across the %d training days you picked." = "按你选的 %d 个训练日排推、拉、腿。";
+"Sessions for the %d training days you picked, kept to your time and equipment." = "按你选的 %d 个训练日排课，并守住你设的时间和器械。";
+"The AI coach did not return a plan. This week is built on this device from your time, equipment and training days. This attempt was not counted against your AI allowance." = "AI 教练没有返回计划。这一周按你说的时间、器械和训练日在这台设备上排好。这次没有计入 AI 额度。";

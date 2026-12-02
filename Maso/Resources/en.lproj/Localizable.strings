@@ -3137,3 +3137,24 @@
 "Assess my physique" = "Assess my physique";
 
 "Clear template" = "Clear template";
+
+/* Honest free / Pro / new-device facts. Numbers are filled from ProAccessPolicy. */
+"Keep adjusting the plan. Your log stays yours." = "Keep adjusting the plan. Your log stays yours.";
+"Logging, history and export stay available. Pro is for ongoing plan changes, not for locking the records you already kept." = "Logging, history and export stay available. Pro is for ongoing plan changes, not for locking the records you already kept.";
+"Free, Pro, and a new device" = "Free, Pro, and a new device";
+"New device or reinstall" = "New device or reinstall";
+"Log workouts, history, basic charts and export. Save %1$d plans and %2$d custom exercises. No Masso account; records stay on this device. Each supported AI task includes one successful free experience on this installation, then %3$d shared text tasks per UTC calendar month. Each task includes %4$d same-goal adjustments within %5$d hours. Repeat image checks and ongoing reviews need Pro. Failed requests, clarifying questions, on-device tools and reopening a saved result do not use the allowance. Existing plans and exercises stay usable after Pro expires. Automatic recommendations are separate: one successful result per day, and they do not spend this allowance." = "Log workouts, history, basic charts and export. Save %1$d plans and %2$d custom exercises. No Masso account; records stay on this device. Each supported AI task includes one successful free experience on this installation, then %3$d shared text tasks per UTC calendar month. Each task includes %4$d same-goal adjustments within %5$d hours. Repeat image checks and ongoing reviews need Pro. Failed requests, clarifying questions, on-device tools and reopening a saved result do not use the allowance. Existing plans and exercises stay usable after Pro expires. Automatic recommendations are separate: one successful result per day, and they do not spend this allowance.";
+"Ongoing AI plan changes, more saved plans and custom exercises, plus lift progress and more detailed muscle-recovery estimates. Those estimates are not medical measurements. A 7-day trial appears only when Apple offers it. Subscriptions renew until you cancel them in your Apple account settings. The price is whatever Apple shows before you pay." = "Ongoing AI plan changes, more saved plans and custom exercises, plus lift progress and more detailed muscle-recovery estimates. Those estimates are not medical measurements. A 7-day trial appears only when Apple offers it. Subscriptions renew until you cancel them in your Apple account settings. The price is whatever Apple shows before you pay.";
+"AI allowances are stored only on this device installation. A new iPhone or a reinstall may reset them, and they are not shared across devices. Restore Purchases brings back paid and lifetime rights through Apple. It does not move these allowance counters. The monthly text allowance resets by UTC calendar month. There is no Masso account that carries allowances with you." = "AI allowances are stored only on this device installation. A new iPhone or a reinstall may reset them, and they are not shared across devices. Restore Purchases brings back paid and lifetime rights through Apple. It does not move these allowance counters. The monthly text allowance resets by UTC calendar month. There is no Masso account that carries allowances with you.";
+
+/* First generated plan: constraints the week actually kept, plus why this split. */
+"What this plan kept" = "What this plan kept";
+"Training days: %@" = "Training days: %@";
+"%d min target" = "%d min target";
+"Full-body sessions for the %d training days you picked." = "Full-body sessions for the %d training days you picked.";
+"Chest, back and legs rotate across %d training days, with shoulders, arms or core on the extra day." = "Chest, back and legs rotate across %d training days, with shoulders, arms or core on the extra day.";
+"Push, pull and legs. These three sessions repeat across %d training days." = "Push, pull and legs. These three sessions repeat across %d training days.";
+"Upper-body and lower-body sessions across the 4 training days you picked." = "Upper-body and lower-body sessions across the 4 training days you picked.";
+"Push, pull and legs across the %d training days you picked." = "Push, pull and legs across the %d training days you picked.";
+"Sessions for the %d training days you picked, kept to your time and equipment." = "Sessions for the %d training days you picked, kept to your time and equipment.";
+"The AI coach did not return a plan. This week is built on this device from your time, equipment and training days. This attempt was not counted against your AI allowance." = "The AI coach did not return a plan. This week is built on this device from your time, equipment and training days. This attempt was not counted against your AI allowance.";

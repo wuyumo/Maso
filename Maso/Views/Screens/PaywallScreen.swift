@@ -60,6 +60,8 @@ struct PaywallScreen: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         marketingContent
+                        MembershipFactsView(identifierPrefix: "paywall.facts")
+                            .padding(.top, 8)
                         subscriptionOptions
                             .padding(.top, 24)
                         purchaseSection
@@ -417,6 +419,58 @@ struct PaywallScreen: View {
         return NSLocalizedString(key, comment: "renewal at the main price in the same subscription card")
     }
 
+}
+
+/// Readable free / Pro / new-device facts. Numbers come from the installed policy,
+/// not from a nicer story. Shown before purchase and again in Settings.
+struct MembershipFactsView: View {
+    var identifierPrefix: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Keep adjusting the plan. Your log stays yours.")
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(identifierPrefix + ".title")
+            Text("Logging, history and export stay available. Pro is for ongoing plan changes, not for locking the records you already kept.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(identifierPrefix + ".lead")
+            fact(title: "Free", id: "free", body: MembershipFactsCopy.free)
+            fact(title: "Pro", id: "pro", body: MembershipFactsCopy.pro)
+            fact(title: "New device or reinstall", id: "device", body: MembershipFactsCopy.device)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fact(title: LocalizedStringKey, id: String, body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(body)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifierPrefix + "." + id)
+    }
+}
+
+enum MembershipFactsCopy {
+    static var free: String {
+        let policy = ProAccessPolicy.current
+        return String(format: NSLocalizedString("Log workouts, history, basic charts and export. Save %1$d plans and %2$d custom exercises. No Masso account; records stay on this device. Each supported AI task includes one successful free experience on this installation, then %3$d shared text tasks per UTC calendar month. Each task includes %4$d same-goal adjustments within %5$d hours. Repeat image checks and ongoing reviews need Pro. Failed requests, clarifying questions, on-device tools and reopening a saved result do not use the allowance. Existing plans and exercises stay usable after Pro expires. Automatic recommendations are separate: one successful result per day, and they do not spend this allowance.", comment: "free allowance facts"),
+                      policy.freeSavedPlans, policy.freeCustomExercises, policy.freeMonthlyTextTasks, policy.includedRevisions, policy.revisionWindowHours)
+    }
+
+    static var pro: String {
+        NSLocalizedString("Ongoing AI plan changes, more saved plans and custom exercises, plus lift progress and more detailed muscle-recovery estimates. Those estimates are not medical measurements. A 7-day trial appears only when Apple offers it. Subscriptions renew until you cancel them in your Apple account settings. The price is whatever Apple shows before you pay.", comment: "pro facts")
+    }
+
+    static var device: String {
+        NSLocalizedString("AI allowances are stored only on this device installation. A new iPhone or a reinstall may reset them, and they are not shared across devices. Restore Purchases brings back paid and lifetime rights through Apple. It does not move these allowance counters. The monthly text allowance resets by UTC calendar month. There is no Masso account that carries allowances with you.", comment: "new device facts")
+    }
 }
 
 struct ReferralCodeSheet: View {

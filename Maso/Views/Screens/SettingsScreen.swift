@@ -74,6 +74,10 @@ struct SettingsScreen: View {
         Form {
                 Section("Membership") { proSection }
 
+                Section("Free, Pro, and a new device") {
+                    MembershipFactsView(identifierPrefix: "settings.membership")
+                }
+
                 Section {
                     Button { showTrainingPrefs = true } label: {
                         LabeledContent {
