@@ -330,4 +330,95 @@ final class OnboardingTests: XCTestCase {
         draft.apply(to: &changed)
         XCTAssertEqual(changed.trainingSessionMinutes, 60)
     }
+
+    func testFirstPlanReceiptShowsOnlyConstraintsTheWeekKept() throws {
+        let prior = LanguageManager.shared.selectedLanguage
+        defer { LanguageManager.shared.selectedLanguage = prior }
+        LanguageManager.shared.selectedLanguage = .en
+        let library = ExerciseLibrary.byId
+
+        var gym = OnboardingDraft()
+        gym.minutes = 45
+        let gymPlans = gym.preview(settings: UserSettings(), exercises: library)
+        let gymReceipt = FirstPlanReceipt.make(draft: gym, plans: gymPlans, exercises: library, source: .onDevice)
+        let symbols = DateFormatter()
+        symbols.locale = LanguageManager.currentLocale
+        let weekdaySymbols = try XCTUnwrap(symbols.shortStandaloneWeekdaySymbols)
+        let expectedDays = [1, 3, 5].map { weekdaySymbols[$0 % 7] }.joined(separator: ", ")
+        XCTAssertTrue(gymReceipt.items.contains { $0.id == "duration" && $0.label == "45 min target" })
+        XCTAssertTrue(gymReceipt.items.contains { $0.id == "schedule" && $0.label == "Training days: \(expectedDays)" })
+        XCTAssertFalse(gymReceipt.items.contains { $0.id.hasPrefix("equipment") }, "An unrestricted gym is not an equipment constraint")
+        XCTAssertTrue(gymReceipt.splitLine.contains("Full-body"))
+        XCTAssertTrue(gymReceipt.splitLine.contains("3"))
+
+        var home = OnboardingDraft()
+        home.equipment.select(.home)
+        home.equipment.homeEquipment = [.dumbbell]
+        home.minutes = 45
+        let homePlans = home.preview(settings: UserSettings(), exercises: library)
+        let homeReceipt = FirstPlanReceipt.make(draft: home, plans: homePlans, exercises: library, source: .onDevice)
+        XCTAssertTrue(homeReceipt.items.contains { $0.id == "equipment:dumbbell" })
+        let settings = home.applying(to: UserSettings())
+        for step in homePlans.flatMap(\.steps) {
+            let exercise = try XCTUnwrap(library[step.exerciseId])
+            XCTAssertTrue(ExerciseSelectionPolicy.shared.equipmentAllows(exercise, selected: Set(settings.availableEquipment), environment: .home))
+        }
+
+        var missed = OnboardingDraft()
+        missed.equipment.select(.home)
+        missed.equipment.homeEquipment = [.dumbbell]
+        var foreign = homePlans[0]
+        foreign.steps.append(PlanStep(id: "barbell-sneak", exerciseId: "squat_barbell", sets: 3, reps: 5, weight: nil, duration: nil, restBetweenSets: 90, rest: 0))
+        let rejected = FirstPlanReceipt.make(draft: missed, plans: [foreign], exercises: library, source: .onDevice)
+        XCTAssertFalse(rejected.items.contains { $0.id.hasPrefix("equipment") })
+
+        var six = OnboardingDraft()
+        six.days = 6
+        let sixReceipt = FirstPlanReceipt.make(draft: six, plans: six.preview(settings: UserSettings(), exercises: library), exercises: library, source: .onDevice)
+        XCTAssertTrue(sixReceipt.splitLine.contains("three sessions"))
+        XCTAssertTrue(sixReceipt.splitLine.contains("6"))
+        let coachSix = FirstPlanReceipt.make(draft: six, plans: six.preview(settings: UserSettings(), exercises: library), exercises: library, source: .coach)
+        XCTAssertTrue(coachSix.splitLine.contains("Push, pull and legs"))
+        XCTAssertFalse(coachSix.splitLine.contains("three sessions"))
+
+        var focused = OnboardingDraft()
+        focused.focus = [.chest]
+        let focusedReceipt = FirstPlanReceipt.make(draft: focused, plans: focused.preview(settings: UserSettings(), exercises: library), exercises: library, source: .onDevice)
+        if focusedReceipt.items.contains(where: { $0.id == "focus:chest" }) {
+            XCTAssertTrue(focused.preview(settings: UserSettings(), exercises: library).contains { plan in
+                plan.steps.contains { library[$0.exerciseId]?.primaryMuscles.contains { ($0.section ?? $0) == .chest } == true }
+            })
+        }
+    }
+
+    func testMembershipFactsMatchInstalledPolicyInEnglishAndChinese() {
+        let prior = LanguageManager.shared.selectedLanguage
+        defer { LanguageManager.shared.selectedLanguage = prior }
+        let policy = ProAccessPolicy.current
+        LanguageManager.shared.selectedLanguage = .en
+        let english = MembershipFactsCopy.free + "\n" + MembershipFactsCopy.pro + "\n" + MembershipFactsCopy.device
+        XCTAssertTrue(english.contains("\(policy.freeSavedPlans) plans"))
+        XCTAssertTrue(english.contains("\(policy.freeCustomExercises) custom"))
+        XCTAssertTrue(english.contains("\(policy.freeMonthlyTextTasks) shared text"))
+        XCTAssertTrue(english.contains("\(policy.includedRevisions) same-goal"))
+        XCTAssertTrue(english.contains("\(policy.revisionWindowHours) hours"))
+        XCTAssertTrue(english.contains("only when Apple offers it"))
+        XCTAssertTrue(english.contains("are not shared across devices"))
+        XCTAssertTrue(english.contains("does not move these allowance counters"))
+        XCTAssertFalse(english.localizedCaseInsensitiveContains("allowances survive"))
+        XCTAssertFalse(english.contains("guaranteed"))
+
+        LanguageManager.shared.selectedLanguage = .zhHans
+        let chinese = MembershipFactsCopy.free + "\n" + MembershipFactsCopy.pro + "\n" + MembershipFactsCopy.device
+        XCTAssertTrue(chinese.contains("\(policy.freeSavedPlans) 个计划"))
+        XCTAssertTrue(chinese.contains("\(policy.freeCustomExercises) 个自定义动作"))
+        XCTAssertTrue(chinese.contains("\(policy.freeMonthlyTextTasks) 次共用文字任务"))
+        XCTAssertTrue(chinese.contains("\(policy.revisionWindowHours) 小时内 \(policy.includedRevisions) 次微调"))
+        XCTAssertTrue(chinese.contains("只有当 Apple 向你展示时"))
+        XCTAssertTrue(chinese.contains("也不会在多台设备之间共享"))
+        XCTAssertTrue(chinese.contains("不会把额度计数原样搬过来"))
+        XCTAssertFalse(chinese.contains("额度会跟着账号"))
+        XCTAssertFalse(chinese.contains("原样还在"))
+        XCTAssertNotEqual(english, chinese)
+    }
 }

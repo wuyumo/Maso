@@ -74,6 +74,114 @@ struct OnboardingDraft {
     }
 }
 
+/// What the first week actually kept. Built from the draft the generator received
+/// and checked against the plans on screen, so a chip appears only when that
+/// constraint held. Not a health claim.
+struct FirstPlanReceipt: Equatable {
+    enum Source: Equatable { case onDevice, coach }
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let label: String
+    }
+    let items: [Item]
+    let splitLine: String
+
+    static func make(draft: OnboardingDraft, plans: [Plan], exercises: [String: Exercise], source: Source) -> FirstPlanReceipt {
+        guard !plans.isEmpty else { return FirstPlanReceipt(items: [], splitLine: splitLine(days: draft.days, source: source)) }
+        let settings = draft.applying(to: UserSettings())
+        var items: [Item] = []
+        if draft.days > 0 {
+            items.append(Item(id: "schedule", label: String(format: NSLocalizedString("Training days: %@", comment: "first plan constraint"), weekdayList(draft.weekdays))))
+        }
+        let limit = TrainingSessionLength.exerciseLimit(for: draft.minutes)
+        if plans.allSatisfy({ $0.steps.count <= limit }) {
+            items.append(Item(id: "duration", label: String(format: NSLocalizedString("%d min target", comment: "first plan constraint"), draft.minutes)))
+        }
+        items.append(contentsOf: equipmentItems(settings: settings, plans: plans, exercises: exercises))
+        items.append(contentsOf: focusItems(draft: draft, plans: plans, exercises: exercises))
+        return FirstPlanReceipt(items: items, splitLine: splitLine(days: draft.days, source: source))
+    }
+
+    private static func equipmentItems(settings: UserSettings, plans: [Plan], exercises: [String: Exercise]) -> [Item] {
+        let selected = Set(settings.availableEquipment)
+        let environment = settings.trainingEnvironment
+        let constrained = environment == .home || environment == .bodyweight || !selected.isEmpty
+        guard constrained else { return [] }
+        let policy = ExerciseSelectionPolicy.shared
+        let honored = plans.allSatisfy { plan in
+            plan.steps.allSatisfy { step in
+                guard let exercise = exercises[step.exerciseId] else { return false }
+                return policy.equipmentAllows(exercise, selected: selected, environment: environment)
+            }
+        }
+        guard honored else { return [] }
+        if environment == .bodyweight || selected == ["bodyweight"] || selected == ["body_only"] {
+            return [Item(id: "equipment:bodyweight", label: NSLocalizedString("Bodyweight only", comment: "plan constraint"))]
+        }
+        if environment == .home {
+            return HomeTrainingEquipment.allCases.filter { selected.contains($0.rawValue) }.map {
+                Item(id: "equipment:\($0.rawValue)", label: $0.title)
+            }
+        }
+        return selected.sorted().map {
+            Item(id: "equipment:\($0)", label: Exercise.equipmentDisplayName(for: $0))
+        }
+    }
+
+    private static func focusItems(draft: OnboardingDraft, plans: [Plan], exercises: [String: Exercise]) -> [Item] {
+        OnboardingDraft.focusOrder.filter(draft.focus.contains).compactMap { muscle in
+            let section = muscle.section ?? muscle
+            let hit = plans.contains { plan in
+                plan.steps.contains { step in
+                    exercises[step.exerciseId]?.primaryMuscles.contains { ($0.section ?? $0) == section } == true
+                }
+            }
+            guard hit else { return nil }
+            return Item(id: "focus:\(section.rawValue)", label: String(format: NSLocalizedString("More %@", comment: "plan constraint — focused muscle"), section.displayName))
+        }
+    }
+
+    /// Monday = 1, matching the weekday buttons and the coach schedule line.
+    private static func weekdayList(_ weekdays: Set<Int>) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = LanguageManager.currentLocale
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = formatter.locale
+        formatter.calendar = calendar
+        let symbols = formatter.shortStandaloneWeekdaySymbols ?? []
+        return weekdays.sorted().map { day in
+            let index = day % 7
+            return index < symbols.count ? symbols[index] : String(day)
+        }.joined(separator: ", ")
+    }
+
+    private static func splitLine(days: Int, source: Source) -> String {
+        let count = max(days, 1)
+        switch source {
+        case .onDevice:
+            switch ProgramStyle.forDays(count) {
+            case .fullBody:
+                return String(format: NSLocalizedString("Full-body sessions for the %d training days you picked.", comment: "first plan split"), count)
+            case .balanced:
+                return String(format: NSLocalizedString("Chest, back and legs rotate across %d training days, with shoulders, arms or core on the extra day.", comment: "first plan split"), count)
+            case .split:
+                return String(format: NSLocalizedString("Push, pull and legs. These three sessions repeat across %d training days.", comment: "first plan split"), count)
+            }
+        case .coach:
+            switch count {
+            case ...3:
+                return String(format: NSLocalizedString("Full-body sessions for the %d training days you picked.", comment: "first plan split"), count)
+            case 4:
+                return NSLocalizedString("Upper-body and lower-body sessions across the 4 training days you picked.", comment: "first plan split")
+            case 5, 6:
+                return String(format: NSLocalizedString("Push, pull and legs across the %d training days you picked.", comment: "first plan split"), count)
+            default:
+                return String(format: NSLocalizedString("Sessions for the %d training days you picked, kept to your time and equipment.", comment: "first plan split"), count)
+            }
+        }
+    }
+}
+
 /// Approved direction 01: goal + body focus → schedule → actual plan preview.
 struct OnboardingScreen: View {
     @Environment(DataStore.self) private var data
@@ -94,6 +202,10 @@ struct OnboardingScreen: View {
     @State private var committing = false
     @State private var generating = false
     @State private var generationTask: Task<Void, Never>?
+    /// Which rule produced the week on screen. The split line has to match that path.
+    @State private var planSource: FirstPlanReceipt.Source = .onDevice
+    /// True only after a generation attempt returned no AI plan. The reservation is released, so this was not charged.
+    @State private var allowanceUntouchedNote = false
 
     private var selectedPlan: Plan? {
         previewPlans.first { $0.id == selectedPlanID } ?? previewPlans.first
@@ -306,21 +418,31 @@ struct OnboardingScreen: View {
         path.append(.preview)
         generationTask = Task { @MainActor in
             let generated: [Plan]
+            let source: FirstPlanReceipt.Source
+            let untouched: Bool
             #if DEBUG
             if ProcessInfo.processInfo.environment["MASO_ONBOARDING_UI_TEST"] == "1" {
                 generated = fallback
+                source = .onDevice
+                untouched = false
             } else {
                 let isolated = DataStore(exercises: data.exercises, plans: [], sets: [], settings: effectiveSettings)
                 isolated.aiAccess = data.aiAccess
                 let result = await isolated.generateAIRoutines(surface: "onboarding")
+                source = result.usedFallback ? .onDevice : .coach
+                untouched = result.usedFallback
                 generated = result.usedFallback ? fallback : result.plans
             }
             #else
             let isolated = DataStore(exercises: data.exercises, plans: [], sets: [], settings: effectiveSettings)
             isolated.aiAccess = data.aiAccess
-                let result = await isolated.generateAIRoutines(surface: "onboarding")
+            let result = await isolated.generateAIRoutines(surface: "onboarding")
+            source = result.usedFallback ? .onDevice : .coach
+            untouched = result.usedFallback
             generated = result.usedFallback ? fallback : result.plans
             #endif
+            planSource = source
+            allowanceUntouchedNote = untouched
             guard !Task.isCancelled, path.contains(.preview) else { return }
             let maxRoutines = currentDraft.days > 5 ? 3 : currentDraft.days
             previewPlans = Array(generated.filter { !$0.steps.isEmpty }.prefix(maxRoutines)).map { plan in
@@ -381,6 +503,35 @@ struct OnboardingScreen: View {
         }.frame(height: 44)
     }
 
+    private var inspectionBlock: some View {
+        let receipt = FirstPlanReceipt.make(draft: draft, plans: previewPlans, exercises: data.exById, source: planSource)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("What this plan kept")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("onboarding.constraints.heading")
+            if !receipt.items.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(receipt.items) { item in
+                        Text(item.label)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(MasoColor.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(MasoColor.accent.opacity(0.14), in: Capsule())
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("onboarding.constraints")
+            }
+            Text(receipt.splitLine)
+                .font(.footnote)
+                .foregroundStyle(MasoColor.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("onboarding.splitReason")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var previewContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             if generating {
@@ -390,6 +541,11 @@ struct OnboardingScreen: View {
                 }
                 .padding(14).background(MasoColor.surface, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("onboarding.generating")
+            } else if allowanceUntouchedNote {
+                Text("The AI coach did not return a plan. This week is built on this device from your time, equipment and training days. This attempt was not counted against your AI allowance.")
+                    .font(.system(size: 15)).lineSpacing(3).foregroundStyle(MasoColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("onboarding.allowance")
             } else {
                 Text("Your plan is ready")
                     .font(.system(size: 15)).lineSpacing(3).foregroundStyle(MasoColor.text)
@@ -399,6 +555,7 @@ struct OnboardingScreen: View {
             } else if previewPlans.isEmpty {
                 ContentUnavailableView("No exercises match", systemImage: "dumbbell")
             } else {
+                inspectionBlock
                 PlanCardCarousel(plans: previewPlans, horizontalInset: MasoMetrics.pagePaddingHorizontal, onSelectionChange: { id in
                     selectedPlanID = id
                     if let plan = previewPlans.first(where: { $0.id == id }) {
