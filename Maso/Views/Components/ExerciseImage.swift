@@ -337,7 +337,7 @@ enum CameraDemoPersonSplit {
     }
 }
 
-private struct SegmentedExercisePhoto: View {
+struct SegmentedExercisePhoto: View {
     let image: UIImage
     var contentMode: ContentMode = .fill
     @State private var split: UIImage?
