@@ -85,12 +85,32 @@ enum CoreExerciseDemos {
 
     /// Pure decision. It does not read `ExerciseDemoService` or any other main-actor instance.
     /// `cachedSHA` is ignored on purpose: a cached or replacement motion file cannot promote itself.
-    static func presentation(id: String, motionSHA: String?, cachedSHA: String? = nil, reviews ledger: [DemoReview]) -> DemoPresentation {
+    /// Catalog-ready motion plays without an `approved-animation` ledger row, as in 3.0.2.
+    /// A user-approved still still wins. Revoked and unverified motion do not play.
+    static func presentation(
+        id: String,
+        motionSHA: String?,
+        cachedSHA: String? = nil,
+        reviews ledger: [DemoReview],
+        catalogSHA: String? = nil,
+        catalogReady: Bool? = nil,
+        catalogUnverified: Bool? = nil
+    ) -> DemoPresentation {
         _ = cachedSHA
         if ledger.contains(where: { $0.exerciseId == id && $0.kind == "user-approved-static" && !$0.assetSHA256.isEmpty }) {
             return .approvedStill
         }
-        if let motionSHA, ledger.contains(where: { $0.exerciseId == id && $0.kind == "approved-animation" && $0.assetSHA256 == motionSHA }) {
+        let asset = assets[id]
+        let resolvedSHA = catalogSHA ?? asset?.sha256
+        let ready = catalogReady ?? (asset?.status == "ready" || (asset != nil && asset?.status == nil))
+        let unverified = catalogUnverified ?? (asset?.verification == "unverified")
+        guard let motionSHA, !motionSHA.isEmpty, !revokedHashes.contains(motionSHA), !unverified else {
+            return .placeholder
+        }
+        if ledger.contains(where: { $0.exerciseId == id && $0.kind == "approved-animation" && $0.assetSHA256 == motionSHA }) {
+            return .approvedMotion
+        }
+        if ready, resolvedSHA == motionSHA, motionSHA.count == 64, motionSHA.allSatisfy(\.isHexDigit) {
             return .approvedMotion
         }
         return .placeholder
@@ -325,18 +345,21 @@ final class ExerciseDemoService {
     }
     /// Main-actor read of this service, then the pure presentation decision.
     func presentation(for exerciseID: String) -> CoreExerciseDemos.DemoPresentation {
-        let remote = hasRemoteCatalog ? remoteAssets[exerciseID]?.sha256 : nil
+        let selected = (hasRemoteCatalog ? remoteAssets[exerciseID] : nil) ?? CoreExerciseDemos.assets[exerciseID]
         let cached = files[exerciseID]?.deletingPathExtension().lastPathComponent
         #if DEBUG
-        let motion = testMotionSHA[exerciseID] ?? remote ?? CoreExerciseDemos.assets[exerciseID]?.sha256
+        let motion = testMotionSHA[exerciseID] ?? selected?.sha256
         #else
-        let motion = remote ?? CoreExerciseDemos.assets[exerciseID]?.sha256
+        let motion = selected?.sha256
         #endif
         return CoreExerciseDemos.presentation(
             id: exerciseID,
             motionSHA: motion,
             cachedSHA: cached,
-            reviews: CoreExerciseDemos.decisionReviews)
+            reviews: CoreExerciseDemos.decisionReviews,
+            catalogSHA: selected?.sha256,
+            catalogReady: selected.map { $0.status == "ready" || $0.status == nil } ?? false,
+            catalogUnverified: selected?.verification == "unverified")
     }
 
     func loadMedia(_ exerciseID: String, force: Bool = false) async {

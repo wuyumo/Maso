@@ -26,17 +26,47 @@ import CryptoKit
         XCTAssertEqual(CoreExerciseDemos.presentation(id: "bench_press_barbell", motionSHA: String(repeating: "ef", count: 32), reviews: [approved]), .placeholder)
     }
 
+    func testCatalogReadyMotionPlaysWithoutAnAnimationLedgerRow() throws {
+        let id = "overhead_press_barbell"
+        let asset = try XCTUnwrap(CoreExerciseDemos.assets[id])
+        let sha = try XCTUnwrap(asset.sha256)
+        XCTAssertEqual(asset.status, "ready")
+        XCTAssertNotEqual(asset.verification, "unverified")
+        XCTAssertFalse(CoreExerciseDemos.revokedHashes.contains(sha))
+        XCTAssertFalse(CoreExerciseDemos.reviews.contains { $0.exerciseId == id && $0.kind == "approved-animation" })
+        XCTAssertEqual(CoreExerciseDemos.presentation(id: id, motionSHA: sha, reviews: []), .approvedMotion)
+
+        let revoked = try XCTUnwrap(CoreExerciseDemos.revokedHashes.first)
+        XCTAssertEqual(
+            CoreExerciseDemos.presentation(id: id, motionSHA: revoked, reviews: [], catalogSHA: revoked, catalogReady: true, catalogUnverified: false),
+            .placeholder)
+
+        let unverifiedID = "bayesian_curl"
+        let unverified = try XCTUnwrap(CoreExerciseDemos.assets[unverifiedID])
+        XCTAssertEqual(unverified.verification, "unverified")
+        XCTAssertEqual(CoreExerciseDemos.presentation(id: unverifiedID, motionSHA: unverified.sha256, reviews: []), .placeholder)
+
+        let stillID = "chest_press_machine_iso_lateral"
+        let stillMotion = try XCTUnwrap(CoreExerciseDemos.assets[stillID]?.sha256)
+        let still = "1aa57235a0e8946f7cf5952004605919fcf1a33b9fb45abef5c3b571ec57dffd"
+        let record = CoreExerciseDemos.DemoReview(exerciseId: stillID, kind: "user-approved-static", assetSHA256: still, approvedAt: nil, scope: nil)
+        XCTAssertEqual(CoreExerciseDemos.presentation(id: stillID, motionSHA: stillMotion, reviews: [record]), .approvedStill)
+    }
+
     func testMainActorPresentationMatchesPureOverload() {
         let service = ExerciseDemoService.shared
         let id = "bench_press_barbell"
-        let remote = service.hasRemoteCatalog ? service.remoteAssets[id]?.sha256 : nil
+        let selected = (service.hasRemoteCatalog ? service.remoteAssets[id] : nil) ?? CoreExerciseDemos.assets[id]
         let cached = service.files[id]?.deletingPathExtension().lastPathComponent
         XCTAssertNil(CoreExerciseDemos.reviewOverrideForTests)
         let pure = CoreExerciseDemos.presentation(
             id: id,
-            motionSHA: remote ?? CoreExerciseDemos.assets[id]?.sha256,
+            motionSHA: selected?.sha256,
             cachedSHA: cached,
-            reviews: CoreExerciseDemos.decisionReviews)
+            reviews: CoreExerciseDemos.decisionReviews,
+            catalogSHA: selected?.sha256,
+            catalogReady: selected.map { $0.status == "ready" || $0.status == nil } ?? false,
+            catalogUnverified: selected?.verification == "unverified")
         XCTAssertEqual(service.presentation(for: id), pure)
         XCTAssertEqual(demoPresentation(id), pure)
     }
@@ -277,7 +307,7 @@ private final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
         }
         ExerciseDemoFrameProbe.readyClip = nil
         XCTAssertNil(ExerciseDemoService.shared.files[exercise.id])
-        XCTAssertNotEqual(ExerciseDemoService.shared.presentation(for: exercise.id), .approvedMotion)
+        XCTAssertEqual(ExerciseDemoService.shared.presentation(for: exercise.id), .approvedMotion)
         CoreExerciseDemos.reviewOverrideForTests = [Self.testMotionReview(exercise.id, sha: clip.sha)]
         ExerciseDemoService.shared.stageTestMotion(exerciseID: exercise.id, file: clip.url, sha: clip.sha)
         await ExerciseDemoService.shared.loadMedia(exercise.id, force: true)
@@ -378,9 +408,8 @@ private final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
         let next = try XCTUnwrap(data.exById["squat_bodyweight"])
         defer { CoreExerciseDemos.reviewOverrideForTests = nil; ExerciseDemoService.shared.clearTestMotionFixtures() }
         for exercise in [first, next] {
-            await ExerciseDemoService.shared.loadMedia(exercise.id, force: true)
-            XCTAssertNil(ExerciseDemoService.shared.files[exercise.id])
-            XCTAssertNotEqual(ExerciseDemoService.shared.presentation(for: exercise.id), .approvedMotion)
+            XCTAssertEqual(ExerciseDemoService.shared.presentation(for: exercise.id), .approvedMotion)
+            XCTAssertFalse(CoreExerciseDemos.reviews.contains { $0.exerciseId == exercise.id && $0.kind == "approved-animation" })
         }
         let firstClip = try await Self.testVideo(colors: [.red, .red, .orange, .orange], framesPerSecond: 10)
         let nextClip = try await Self.testVideo(colors: [.blue, .blue, .purple, .purple], framesPerSecond: 10)
@@ -505,10 +534,11 @@ private final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
             XCTAssertFalse(CoreExerciseDemos.revokedHashes.contains(row.sha256 ?? ""), id)
         }
         XCTAssertFalse(CoreExerciseDemos.reviews.contains { $0.kind == "approved-animation" })
-        let blocked = ExerciseDemoService()
-        await blocked.loadMedia("overhead_press_barbell", force: true)
-        XCTAssertNil(blocked.files["overhead_press_barbell"])
-        XCTAssertNotEqual(blocked.presentation(for: "overhead_press_barbell"), .approvedMotion)
+        let catalogPlayback = ExerciseDemoService()
+        XCTAssertEqual(catalogPlayback.presentation(for: "overhead_press_barbell"), .approvedMotion)
+        XCTAssertEqual(
+            CoreExerciseDemos.presentation(id: "bayesian_curl", motionSHA: CoreExerciseDemos.assets["bayesian_curl"]?.sha256, reviews: []),
+            .placeholder)
 
         let clip = try await Self.testVideo(colors: [.red, .blue, .red, .blue], framesPerSecond: 8)
         XCTAssertGreaterThan(clip.data.count, 1024)
@@ -567,8 +597,7 @@ private final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
         let data = DataStore.makeMock()
         let exercise = try XCTUnwrap(data.exById["incline_curl"])
         defer { CoreExerciseDemos.reviewOverrideForTests = nil; ExerciseDemoService.shared.clearTestMotionFixtures() }
-        await ExerciseDemoService.shared.loadMedia(exercise.id, force: true)
-        XCTAssertNil(ExerciseDemoService.shared.files[exercise.id])
+        XCTAssertEqual(ExerciseDemoService.shared.presentation(for: exercise.id), .approvedMotion)
         let clip = try await Self.testVideo(colors: [.red, .blue], framesPerSecond: 1)
         CoreExerciseDemos.reviewOverrideForTests = [Self.testMotionReview(exercise.id, sha: clip.sha)]
         ExerciseDemoService.shared.stageTestMotion(exerciseID: exercise.id, file: clip.url, sha: clip.sha)
