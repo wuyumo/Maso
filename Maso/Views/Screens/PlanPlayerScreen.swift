@@ -112,7 +112,6 @@ struct PlanPlayerScreen: View {
     @State private var coachingClip = CoachingClipLedger()
     @State private var visibleFormCue: FormCue?
     @State private var formCueToken = 0
-    @State private var spokenCueKey: String?
     @State private var cameraNoticeDismissed = false
     @State private var clipToPlay: CoachingClipLink?
     /// Kept separate from the dialog flag so dismissing the dialog cannot clear the file before the button reads it.
@@ -884,7 +883,6 @@ struct PlanPlayerScreen: View {
         .preferredColorScheme(cameraOn ? .dark : nil)
         .onAppear {
             syncCoachingCamera()
-            speakCoachingStart()
         }
         .onDisappear {
             if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
@@ -902,13 +900,11 @@ struct PlanPlayerScreen: View {
         .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
             cameraStageOverride = nil
             cameraNoticeDismissed = false
-            spokenCueKey = nil
             syncCoachingCamera()
         }
         .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
-        .onChange(of: coachingCamera.isSessionRunning) { _, running in
+        .onChange(of: coachingCamera.isSessionRunning) { _, _ in
             updateCameraChromeHold()
-            if running { speakCoachingStart() }
         }
         .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
         .onChange(of: store.currentSegment?.id) { _, _ in
@@ -920,9 +916,7 @@ struct PlanPlayerScreen: View {
             }
             visibleFormCue = nil
             syncCoachingCamera()
-            if store.currentSegment?.isExercise == true {
-                speakCoachingStart()
-            } else {
+            if store.currentSegment?.isExercise != true {
                 SpeechManager.shared.stop()
             }
         }
@@ -1047,22 +1041,6 @@ struct PlanPlayerScreen: View {
         let show = (segment?.isExercise == true || segment?.isRest == true) && !inlineYouTubeActive
         updateCameraChromeHold()
         coachingCamera.setRunning(show)
-    }
-
-    private func speakCoachingStart() {
-        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
-              case .exercise(let exercise, let setNumber, _, _, _, _, _) = seg.kind else { return }
-        let key = "\(seg.id)#\(setNumber)"
-        guard spokenCueKey != key else { return }
-        spokenCueKey = key
-        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput).speak else { return }
-        let cue = CoachingCueCatalog.startCue(
-            exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
-            languageCode: LanguageManager.currentLanguageCode)
-        SpeechManager.shared.speak(
-            steps: [cue.title, cue.detail],
-            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
-            source: "camera-coaching-\(key)")
     }
 
     private func evaluateFormCue() {
