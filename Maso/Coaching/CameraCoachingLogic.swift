@@ -450,8 +450,11 @@ enum CameraSessionLayout {
         max(0, containerWidth - horizontalInset * 2)
     }
     static func cardHeight(containerWidth: CGFloat) -> CGFloat { cardSide(containerWidth: containerWidth) }
-    /// iPhone 17 Pro display corners are about 55pt. With a small inset, 48 matches them.
-    static let cornerRadius: CGFloat = 48
+    /// iPhone 17 Pro display corner radius, in points. Measured from the device profile (continuous curve).
+    /// iOS 18 has no concentric-corner shape API, so the card radius is this minus the horizontal inset.
+    static let displayCornerRadius: CGFloat = 62
+    /// Shares the display corner’s center along the 8pt side inset: 62 − 8 = 54.
+    static let cornerRadius: CGFloat = displayCornerRadius - horizontalInset
     static let horizontalInset: CGFloat = 8
     static let bottomInset: CGFloat = 6
     static let compactPrimarySide: CGFloat = 56
