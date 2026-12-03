@@ -430,6 +430,23 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
     }
 
+    func testSwipeDownCollapsesOnlyTheExpandedCameraCard() {
+        XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64, horizontalTravel: 8))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 20, horizontalTravel: 0))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 40, horizontalTravel: 80))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: true, downwardTravel: 120))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: true, playlistExpanded: false, downwardTravel: 80))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+        XCTAssertEqual(CameraSessionLayout.collapseSwipeDistance, 48)
+    }
+
     func testCameraDemoUsesTheSameSourceOrderAsThePlayer() {
         XCTAssertEqual(WorkoutDemoSource.select(
             hasCustomImage: false, presentation: .approvedMotion, stillReady: false,

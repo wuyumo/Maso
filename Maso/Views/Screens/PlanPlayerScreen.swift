@@ -801,7 +801,7 @@ struct PlanPlayerScreen: View {
                                 )
                                 .accessibilityIdentifier("workout.camera.card.minimized")
                             } else {
-                                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerHeight: geo.size.height))
+                                let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerHeight: geo.size.height))
                                     .overlay(alignment: .top) {
                                         Button {
                                             cameraCardMinimized = true
@@ -816,6 +816,11 @@ struct PlanPlayerScreen: View {
                                         .accessibilityLabel("Minimize")
                                         .accessibilityIdentifier("workout.camera.card.minimize")
                                     }
+                                if playlistExpanded {
+                                    expandedCard
+                                } else {
+                                    expandedCard.simultaneousGesture(cameraCardCollapseDrag)
+                                }
                             }
                         }
                         .padding(.horizontal, CameraSessionLayout.horizontalInset)
@@ -1212,6 +1217,20 @@ struct PlanPlayerScreen: View {
             .accessibilityLabel("Flip camera")
             .accessibilityIdentifier("workout.camera.flip")
         }
+    }
+
+    private var cameraCardCollapseDrag: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .local)
+            .onEnded { value in
+                guard CameraSessionLayout.swipeCollapsesExpandedCard(
+                    cameraStageOn: true,
+                    minimized: cameraCardMinimized,
+                    playlistExpanded: playlistExpanded,
+                    downwardTravel: value.translation.height,
+                    horizontalTravel: value.translation.width
+                ) else { return }
+                cameraCardMinimized = true
+            }
     }
 
     private var cameraStageActive: Bool {

@@ -488,6 +488,20 @@ enum CameraSessionLayout {
     static func showsExpandedCard(cameraStageOn: Bool, minimized: Bool) -> Bool {
         cameraStageOn && !minimized
     }
+    /// Downward travel, in points, that collapses the expanded camera card.
+    static let collapseSwipeDistance: CGFloat = 48
+    /// Playlist scrolling keeps the drag. The swipe is only for the expanded card.
+    static func swipeCollapsesExpandedCard(
+        cameraStageOn: Bool,
+        minimized: Bool,
+        playlistExpanded: Bool,
+        downwardTravel: CGFloat,
+        horizontalTravel: CGFloat = 0
+    ) -> Bool {
+        cameraStageOn && !minimized && !playlistExpanded
+            && downwardTravel >= collapseSwipeDistance
+            && downwardTravel > abs(horizontalTravel)
+    }
 }
 
 enum CameraSessionParameterSummary {
