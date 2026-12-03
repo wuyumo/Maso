@@ -42,7 +42,7 @@ enum CameraCoachingPolicy {
 /// Mid-session camera stage switch. It does not write Settings.
 enum CameraStageSwitch {
     static let expandSymbol = "arrow.up.left.and.arrow.down.right"
-    static let shrinkSymbol = "arrow.down.right.and.arrow.up.left"
+    static let shrinkSymbol = "camera.fill"
     static let expandPlacement = "card.topTrailing"
     static let shrinkPlacement = "player.topTrailing"
     static let cardMorphID = "workout.stage.card"
@@ -503,6 +503,8 @@ enum CameraSessionLayout {
     static let demoChromeUsesBottomGradient = false
     /// Expanded camera glass card only. The camera-off player and the minimized bar stay opaque.
     static let cameraCardOpacity: Double = 0.8
+    /// Demo video layers opt into this same opacity. AVPlayerLayer otherwise ignores the card's `.opacity`.
+    static let cameraDemoFollowsCardOpacity = true
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
     static func showsTransportRow(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     /// Session elapsed time sits in the center of the camera top bar. Camera-off keeps it in the transport row.

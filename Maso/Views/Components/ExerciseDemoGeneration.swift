@@ -112,18 +112,23 @@ struct GeneratedExerciseGIF: UIViewRepresentable {
     var playbackEnabled = true
     var maxPixelSize = 720
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
 
     func makeUIView(context: Context) -> GIFView {
         let view = GIFView()
         view.load(url, maxPixelSize: maxPixelSize)
         view.setPlaybackEnabled(playbackEnabled)
         view.layer.contentsGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = mediaOpacity
+        view.layer.allowsGroupOpacity = false
         return view
     }
     func updateUIView(_ view: GIFView, context: Context) {
         if view.url != url { view.load(url, maxPixelSize: maxPixelSize) }
         view.setPlaybackEnabled(playbackEnabled)
         view.layer.contentsGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = mediaOpacity
+        view.layer.allowsGroupOpacity = false
     }
     static func dismantleUIView(_ view: GIFView, coordinator: ()) { view.stop() }
 
@@ -139,6 +144,7 @@ struct GeneratedExerciseGIF: UIViewRepresentable {
             layer.contentsGravity = .resizeAspectFill
             clipsToBounds = true
             isUserInteractionEnabled = false
+            layer.allowsGroupOpacity = false
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -218,6 +224,7 @@ struct GeneratedExerciseVideo: View {
     let url: URL
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
     @State private var pair: [UIImage] = []
     @State private var interval: TimeInterval = 0.9
     @State private var started = Date()
@@ -232,7 +239,7 @@ struct GeneratedExerciseVideo: View {
                     ExerciseAspectFillPhoto(image: pair[index], contentMode: contentMode)
                 }
             } else {
-                GeneratedExercisePlayer(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                GeneratedExercisePlayer(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
             }
         }
         .task(id: url) {
@@ -294,16 +301,21 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
     let url: URL
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
     func makeUIView(context: Context) -> PlayerView {
         let view = PlayerView(); view.play(url)
         if !playbackEnabled { view.player?.pause() }
         (view.layer as? AVPlayerLayer)?.videoGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = mediaOpacity
+        view.layer.allowsGroupOpacity = false
         return view
     }
     func updateUIView(_ view: PlayerView, context: Context) {
         if view.url != url { view.play(url) }
         if playbackEnabled { view.player?.play() } else { view.player?.pause() }
         (view.layer as? AVPlayerLayer)?.videoGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = mediaOpacity
+        view.layer.allowsGroupOpacity = false
     }
     static func dismantleUIView(_ view: PlayerView, coordinator: ()) { view.player?.pause(); view.looper = nil }
     final class PlayerView: UIView {
@@ -316,6 +328,7 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
             super.init(frame: frame)
             backgroundColor = .clear
             isUserInteractionEnabled = false
+            layer.allowsGroupOpacity = false
         }
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
         func play(_ url: URL) {
@@ -330,6 +343,7 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
             self.player = player
             looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             (layer as? AVPlayerLayer)?.player = player; (layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill
+            layer.allowsGroupOpacity = false
             player.play()
         }
     }

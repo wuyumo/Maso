@@ -1440,7 +1440,8 @@ struct PlanPlayerScreen: View {
             FullBleedExerciseImage(
                 exercise: exercise,
                 playbackEnabled: !coachingCamera.isRecording,
-                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill
+                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
+                mediaOpacity: CameraSessionLayout.cameraDemoFollowsCardOpacity ? CGFloat(CameraSessionLayout.cameraCardOpacity) : 1
             )
             .frame(width: side, height: side)
             .clipShape(UnevenRoundedRectangle(

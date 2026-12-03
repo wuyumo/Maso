@@ -165,6 +165,8 @@ struct FullBleedExerciseImage: View {
     let exercise: Exercise
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    /// 1 everywhere except the camera card, whose video layer ignores the card's SwiftUI opacity.
+    var mediaOpacity: CGFloat = 1
 
     var body: some View {
         GeometryReader { geometry in
@@ -195,9 +197,9 @@ struct FullBleedExerciseImage: View {
                 case .approvedMotion:
                     if let url = motionURL {
                         if url.pathExtension.lowercased() == "gif" {
-                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
                         } else {
-                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
                         }
                     }
                 case .approvedPoster:
