@@ -523,6 +523,12 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraSessionLayout.showsTransportRow(cameraStageOn: false))
         XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: true), "topBar.center")
         XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: false), "transport.center")
+        XCTAssertEqual(CameraStageSwitch.transitionResponse, 0.5)
+        XCTAssertEqual(CameraStageSwitch.transitionDamping, 0.86)
+        XCTAssertTrue(CameraStageSwitch.morphsMinimizedBar)
+        XCTAssertTrue(CameraStageSwitch.keepsChromeWhileMinimizing)
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: true))
         XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64))
         XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(

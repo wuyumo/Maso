@@ -813,6 +813,9 @@ struct PlanPlayerScreen: View {
                                 )
                                 .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: geo.size.width))
                                 .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
+                                .applyIf(CameraStageSwitch.morphsMinimizedBar) {
+                                    $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+                                }
                                 .accessibilityIdentifier("workout.camera.card.minimized")
                             } else {
                                 cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
@@ -1291,9 +1294,12 @@ struct PlanPlayerScreen: View {
     }
 
     private func setCameraCardMinimized(_ minimized: Bool) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { cameraCardMinimized = minimized }
+        withAnimation(cameraStageAnimation) {
+            cameraCardMinimized = minimized
+        }
+        if !CameraStageSwitch.keepsChromeWhileMinimizing {
+            cameraChromeHeld = false
+        }
     }
 
     private var cameraStageActive: Bool {
@@ -1397,7 +1403,9 @@ struct PlanPlayerScreen: View {
     }
 
     private var cameraStageAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)
+        reduceMotion ? nil : .spring(
+            response: CameraStageSwitch.transitionResponse,
+            dampingFraction: CameraStageSwitch.transitionDamping)
     }
 
     private func setCameraStageEnabled(_ enabled: Bool) {

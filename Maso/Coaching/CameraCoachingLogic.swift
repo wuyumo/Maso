@@ -61,6 +61,13 @@ enum CameraStageSwitch {
         !cameraStageOn
     }
 
+    /// One spring for camera-off, the expanded card, and the minimized bar.
+    static let transitionResponse: Double = 0.5
+    static let transitionDamping: Double = 0.86
+    /// The minimized bar shares the card's geometry id so the two morph.
+    static let morphsMinimizedBar = true
+    /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
+    static let keepsChromeWhileMinimizing = true
 }
 
 struct CoachingCue: Equatable, Sendable {
