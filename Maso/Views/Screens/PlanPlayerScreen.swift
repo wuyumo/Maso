@@ -1152,7 +1152,7 @@ struct PlanPlayerScreen: View {
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
-                sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "largeTitle.bold")
+                sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
                     .frame(maxWidth: .infinity)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("workout.elapsed")
@@ -1185,7 +1185,7 @@ struct PlanPlayerScreen: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
                 .foregroundStyle(MasoColor.textDim)
-                .font(headerTitle ? .largeTitle.bold() : .caption.monospacedDigit())
+                .font(headerTitle ? .headline : .caption.monospacedDigit())
         }
     }
 

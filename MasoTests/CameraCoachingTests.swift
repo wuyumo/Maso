@@ -531,7 +531,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraStageSwitch.enterCameraChevron, "chevron.down")
         XCTAssertTrue(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: false))
         XCTAssertFalse(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: true))
-        XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextStyle, "largeTitle.bold")
+        XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextStyle, "headline")
         XCTAssertEqual(ExerciseTutorialControl.symbol, "play.rectangle.fill")
         XCTAssertEqual(ExerciseTutorialControl.placement, "hero.bottomTrailing")
         XCTAssertEqual(ExerciseTutorialControl.iconSize, 22)

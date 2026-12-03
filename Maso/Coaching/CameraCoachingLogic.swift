@@ -81,8 +81,8 @@ enum CameraStageSwitch {
     static let enterCameraSymbol = "camera.fill"
     static let enterCameraChevron = "chevron.down"
     static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool { !cameraStageOn }
-    /// Same text style as the Today page header title.
-    static let cameraOnElapsedTextStyle = "largeTitle.bold"
+    /// Inline navigation Header that shows “Keep going”: `.font(.headline)`.
+    static let cameraOnElapsedTextStyle = "headline"
     /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
     static let keepsChromeWhileMinimizing = true
 }
