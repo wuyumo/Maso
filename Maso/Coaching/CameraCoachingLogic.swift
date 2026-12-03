@@ -67,7 +67,8 @@ enum CameraStageSwitch {
     }
 
     static func showsShrinkButton(cameraStageOn: Bool) -> Bool {
-        !cameraStageOn
+        _ = cameraStageOn
+        return false
     }
 
     /// One spring for camera-off, the expanded card, and the minimized bar.
@@ -80,7 +81,17 @@ enum CameraStageSwitch {
     /// Glass control on the camera-off heart-rate row. Hidden once the camera stage is on.
     static let enterCameraSymbol = "camera.fill"
     static let enterCameraChevron = "chevron.down"
-    static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool { !cameraStageOn }
+    static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool {
+        _ = cameraStageOn
+        return false
+    }
+    /// Camera-off sheet: heart rate at the top-left. Camera-on card: top-right of the bottom card.
+    static func heartRatePlacement(cameraStageOn: Bool) -> String {
+        cameraStageOn ? "card.topTrailing" : "sheet.topLeading"
+    }
+    static func showsOpenCameraButton(cameraStageOn: Bool) -> Bool {
+        showsEnterCameraButton(cameraStageOn: cameraStageOn) || showsShrinkButton(cameraStageOn: cameraStageOn)
+    }
     /// Inline navigation Header that shows “Keep going”: `.font(.headline)`.
     static let cameraOnElapsedTextStyle = "headline"
     /// That Header title sets no foreground. In this app’s dark scheme the primary label

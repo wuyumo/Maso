@@ -275,22 +275,16 @@ struct PlanPlayerScreen: View {
         // 会把 controls 那层 .background 渐变丢一帧 → 闪现图底原色. compositingGroup 把渐变烘进同层.
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
-                if isActiveTraining && !cameraStageActive && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
-                   let media = anchors["media"], let heading = anchors["heading"] {
-                    let bottom = max(0, min(geometry[media].maxY, geometry[heading].minY))
-                    HStack(alignment: .bottom, spacing: 12) {
-                        if CameraStageSwitch.showsEnterCameraButton(cameraStageOn: cameraStageActive) {
-                            cameraEnterButton
-                        }
-                        Spacer(minLength: 0)
-                        WorkoutHeartRateButton()
-                            .environment(\.layoutDirection, layoutDirection)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, MasoMetrics.cardPadding)
-                    .padding(.bottom, 12)
-                    .frame(width: geometry.size.width, height: bottom, alignment: .bottom)
-                    .environment(\.layoutDirection, .leftToRight)
+                if isActiveTraining && !cameraStageActive
+                    && CameraStageSwitch.heartRatePlacement(cameraStageOn: false) == "sheet.topLeading"
+                    && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
+                   anchors["media"] != nil, anchors["heading"] != nil {
+                    WorkoutHeartRateButton()
+                        .environment(\.layoutDirection, layoutDirection)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, topSafeArea)
+                        .padding(.leading, 12)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 }
             }
         }
@@ -1191,24 +1185,6 @@ struct PlanPlayerScreen: View {
         }
     }
 
-    private var cameraEnterButton: some View {
-        Button { setCameraStageEnabled(true) } label: {
-            VStack(spacing: 1) {
-                Image(systemName: CameraStageSwitch.enterCameraSymbol)
-                    .font(.system(size: 16, weight: .semibold))
-                Image(systemName: CameraStageSwitch.enterCameraChevron)
-                    .font(.system(size: 9, weight: .bold))
-                    .opacity(0.55)
-            }
-            .foregroundStyle(.white)
-            .frame(width: 44, height: 44)
-            .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Camera")
-        .accessibilityIdentifier("workout.camera.enter")
-    }
-
     /// Pull-to-dismiss stays on the media. It does not cover the camera card, where that full-area hit target was eating the transport buttons.
     private func playerDismissDragLayer(size: CGSize, cameraOn: Bool) -> some View {
         let coversCard = CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: cameraOn)
@@ -1290,6 +1266,13 @@ struct PlanPlayerScreen: View {
                         $0.simultaneousGesture(cameraCardHandleDrag)
                     }
                     .overlay(alignment: .top) { cameraCardSheetHandle }
+                    .overlay(alignment: .topTrailing) {
+                        if CameraStageSwitch.heartRatePlacement(cameraStageOn: true) == "card.topTrailing" {
+                            WorkoutHeartRateButton()
+                                .padding(.top, 12)
+                                .padding(.trailing, 12)
+                        }
+                    }
                     .offset(y: cameraCardDragOffset)
             }
         }
@@ -1348,11 +1331,6 @@ struct PlanPlayerScreen: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
-                        HStack {
-                            Spacer(minLength: 0)
-                            WorkoutHeartRateButton()
-                        }
-                        .padding(.horizontal, MasoMetrics.cardPadding)
                         infoSection(seg: seg, compactParameterEntry: true, showsHeading: true)
                         exerciseProgress.frame(height: 28)
                             .padding(.horizontal, MasoMetrics.cardPadding)
