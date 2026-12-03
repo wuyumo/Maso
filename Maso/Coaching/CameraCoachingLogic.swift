@@ -477,6 +477,8 @@ enum CameraSessionLayout {
     }
     /// The exercise video is a complete square whose side is the card side.
     static func videoSide(cardSide: CGFloat) -> CGFloat { max(0, cardSide) }
+    /// The demo is not a control. It must not sit in front of the transport buttons.
+    static let cameraDemoAllowsHitTesting = false
     /// Camera-off keeps the full parameter bar and the original footer.
     static func keepsCameraOffLayout(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     static func showsRestCard(cameraStageOn: Bool, segmentIsRest: Bool) -> Bool {

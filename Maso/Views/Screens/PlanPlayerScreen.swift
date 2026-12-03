@@ -805,7 +805,7 @@ struct PlanPlayerScreen: View {
                                 .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
                                 .accessibilityIdentifier("workout.camera.card.minimized")
                             } else {
-                                let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
+                                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
                                     .overlay(alignment: .top) {
                                         Button {
                                             setCameraCardMinimized(true)
@@ -820,11 +820,6 @@ struct PlanPlayerScreen: View {
                                         .accessibilityLabel("Minimize")
                                         .accessibilityIdentifier("workout.camera.card.minimize")
                                     }
-                                if playlistExpanded {
-                                    expandedCard
-                                } else {
-                                    expandedCard.simultaneousGesture(cameraCardCollapseDrag)
-                                }
                             }
                         }
                         .padding(.horizontal, CameraSessionLayout.horizontalInset)
@@ -1241,6 +1236,12 @@ struct PlanPlayerScreen: View {
         }
     }
 
+    private var cameraCardCollapseBackdrop: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(cameraCardCollapseDrag)
+    }
+
     private var cameraCardCollapseDrag: some Gesture {
         DragGesture(minimumDistance: 24, coordinateSpace: .local)
             .onEnded { value in
@@ -1297,11 +1298,13 @@ struct PlanPlayerScreen: View {
                 .overlay(alignment: .topTrailing) {
                     WorkoutHeartRateButton(embedded: true)
                 }
+                .background { cameraCardCollapseBackdrop }
             } else {
                 let videoSide = CameraSessionLayout.videoSide(cardSide: height)
                 ZStack(alignment: .top) {
                     cameraDemo(seg, side: videoSide)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
                         cameraDemoChromeIfExercise(seg)
                         VStack(spacing: CameraSessionLayout.compactSpacing) {
@@ -1315,6 +1318,7 @@ struct PlanPlayerScreen: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                 }
+                .background { cameraCardCollapseBackdrop }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
