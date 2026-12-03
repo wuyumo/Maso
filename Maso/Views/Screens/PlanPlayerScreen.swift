@@ -1184,7 +1184,7 @@ struct PlanPlayerScreen: View {
     private func sessionElapsedReadout(headerTitle: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
-                .foregroundStyle(MasoColor.textDim)
+                .foregroundStyle(headerTitle && CameraStageSwitch.cameraOnElapsedTextColorName == "MasoColor.text" ? MasoColor.text : MasoColor.textDim)
                 .font(headerTitle ? .headline : .caption.monospacedDigit())
         }
     }
@@ -1283,6 +1283,10 @@ struct PlanPlayerScreen: View {
                 .accessibilityIdentifier("workout.camera.card.minimized")
             } else {
                 cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: width))
+                    .contentShape(Rectangle())
+                    .applyIf(CameraSessionLayout.cardBodyAcceptsDrag(playlistExpanded: playlistExpanded)) {
+                        $0.simultaneousGesture(cameraCardHandleDrag)
+                    }
                     .overlay(alignment: .top) { cameraCardSheetHandle }
                     .offset(y: cameraCardDragOffset)
             }

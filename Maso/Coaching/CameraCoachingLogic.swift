@@ -83,6 +83,9 @@ enum CameraStageSwitch {
     static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     /// Inline navigation Header that shows “Keep going”: `.font(.headline)`.
     static let cameraOnElapsedTextStyle = "headline"
+    /// That Header title sets no foreground. In this app’s dark scheme the primary label
+    /// is white, `MasoColor.text` (#FFFFFF), not `textDim` (#B3B3B3).
+    static let cameraOnElapsedTextColorName = "MasoColor.text"
     /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
     static let keepsChromeWhileMinimizing = true
 }
@@ -591,6 +594,9 @@ enum CameraSessionLayout {
     }
     /// Downward travel, in points, that collapses the expanded camera card.
     static let collapseSwipeDistance: CGFloat = 48
+    /// The expanded card body takes the same up/down drag as the handle. The playlist keeps its own scroll.
+    static func cardBodyAcceptsDrag(playlistExpanded: Bool) -> Bool { !playlistExpanded }
+    static let cardDragIsHandleOnly = false
     /// Standard sheet grabber on the camera card.
     static let sheetHandleWidth: CGFloat = 36
     static let sheetHandleHeight: CGFloat = 5
