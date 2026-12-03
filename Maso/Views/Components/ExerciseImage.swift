@@ -212,14 +212,17 @@ struct FullBleedExerciseImage: View {
                 case .legacyFrames:
                     if let folder = exercise.imageFolder {
                         CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
+                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
                     }
                 case .youtubeThumbnail:
                     if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
                         CachedPhotoImage(urlString: thumbnail.absoluteString, contentMode: contentMode)
+                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
                     }
                 case .photo:
                     if let photoURL = exercise.photoURL {
                         CachedPhotoImage(urlString: photoURL, contentMode: contentMode)
+                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
                     }
                 case .none:
                     EmptyView()
@@ -259,6 +262,7 @@ struct FullBleedExerciseImage: View {
             SegmentedExercisePhoto(image: image, contentMode: contentMode)
         } else {
             ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+                .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
         }
     }
 }

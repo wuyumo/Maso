@@ -523,9 +523,11 @@ enum CameraSessionLayout {
     static let demoChromeUsesBottomGradient = false
     /// Camera-card chrome stays fully opaque. The demo is faded on its own.
     static let cameraCardOpacity: Double = 1
-    static let cameraDemoOpacity: Double = 0.7
-    static let cameraDemoPersonOpacity: Double = 0.9
-    static let cameraDemoBackgroundOpacity: Double = 0.3
+    /// Visible exercise material behind the camera-on card. Uniform 70%, not the old 90/30 split.
+    static let cameraCardSheetMaterialOpacity: Double = 0.7
+    static let cameraDemoOpacity: Double = cameraCardSheetMaterialOpacity
+    static let cameraDemoPersonOpacity: Double = cameraCardSheetMaterialOpacity
+    static let cameraDemoBackgroundOpacity: Double = cameraCardSheetMaterialOpacity
     /// The demo no longer copies `cameraCardOpacity`.
     static let cameraDemoFollowsCardOpacity = false
     /// Extra space under the expanded card's controls. The card's screen inset stays `bottomInset`.
