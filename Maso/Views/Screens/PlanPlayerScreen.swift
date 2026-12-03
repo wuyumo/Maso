@@ -721,7 +721,7 @@ struct PlanPlayerScreen: View {
                             infoSection(seg: seg)
                         }
                     }
-                    .shadow(color: cameraOn ? .black.opacity(0.85) : .clear, radius: 12, y: 2)
+                    .shadow(color: cameraOn ? .black.opacity(0.18) : .clear, radius: 4, y: 1)
                     .frame(width: geo.size.width, height: infoHeight)
                     .offset(y: max(headerTop, geo.size.height - infoHeight))
                     // Preserve parameter anchors so the overlaid progress never changes position.
@@ -749,15 +749,7 @@ struct PlanPlayerScreen: View {
                 }
             }
             VStack(spacing: 0) {
-                if cameraOn {
-                    CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
-                        toggleCoachingRecording(seg)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 6)
-                } else {
-                    Color.clear.frame(height: 26).allowsHitTesting(false)
-                }
+                Color.clear.frame(height: 26).allowsHitTesting(false)
                 controlsBar(seg: seg)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["controls": $0] }
                     .accessibilityElement(children: .contain)
@@ -824,7 +816,7 @@ struct PlanPlayerScreen: View {
             .padding(.bottom, max(12, bottomSafeArea) + 20)
             .background {
                 if cameraOn {
-                    LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [.clear, .black.opacity(0.22)], startPoint: .top, endPoint: .bottom)
                 } else {
                     MasoColor.background
                 }
@@ -1045,6 +1037,9 @@ struct PlanPlayerScreen: View {
         let start = coachingStartCue(seg)
         let emphasizeFlip = (start?.movement == .hinge || start?.movement == .row) && coachingCamera.facing == .front
         return HStack(alignment: .top, spacing: 12) {
+            CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
+                toggleCoachingRecording(seg)
+            }
             if let form = visibleFormCue {
                 CoachingCueCard(title: form.title, detail: form.detail)
             } else if let start {
@@ -4160,6 +4155,7 @@ private struct PlayerExerciseHeading: View {
     @State private var pendingVariant: Exercise?
     @State private var expandedTargetGroup: String?
     @Environment(DataStore.self) private var data
+    @Environment(\.cameraCoachingGlass) private var cameraCoachingGlass
     let exercise: Exercise
     var compact = false
     let onDetail: () -> Void
@@ -4200,13 +4196,7 @@ private struct PlayerExerciseHeading: View {
             .accessibilityLabel(Text(exercise.displayName))
             .accessibilityHint("Exercise details")
             .accessibilityIdentifier("workout.current.info")
-            Button {
-                variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 16, height: 16)
-            }
+            variantSwitchButton
             .sheet(item: $variantPicker, onDismiss: {
                 if pendingOtherExercise { pendingOtherExercise = false; onRequestReplace?() }
                 if let variant = pendingVariant { pendingVariant = nil; onSelectVariant?(variant) }
@@ -4247,16 +4237,37 @@ private struct PlayerExerciseHeading: View {
                 }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
                     .accessibilityIdentifier("workout.variant.list")
             }
-            .nativeGlassButtonStyle()
-            .buttonBorderShape(.circle)
-            .controlSize(.regular)
-            .frame(minWidth: 44, minHeight: 44)
-            .offset(x: 2)
-            .accessibilityLabel("Variants")
-            .accessibilityIdentifier("workout.variants")
         }
         .foregroundStyle(MasoColor.text)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var variantSwitchButton: some View {
+        let button = Button {
+            variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 16, height: 16)
+        }
+        return Group {
+            if cameraCoachingGlass {
+                button
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .glassCircleButtonBackground()
+                    .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+            } else {
+                button
+                    .nativeGlassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .offset(x: 2)
+        .accessibilityLabel("Variants")
+        .accessibilityIdentifier("workout.variants")
     }
 
     private func targetGroupRow(_ item: Exercise, group: ExerciseGroup, isVariant: Bool, selectedID: String) -> some View {
@@ -4364,10 +4375,14 @@ private struct PlayerParameterPanel<Content: View>: View {
             .frame(maxWidth: .infinity, minHeight: 84)
             .background {
                 Button(action: onEdit) {
-                    shape
-                        .fill(cameraCoachingGlass ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.white.opacity(0.06)))
-                        .overlay { if cameraCoachingGlass { shape.fill(Color.black.opacity(0.38)) } }
-                        .contentShape(shape)
+                    Group {
+                        if cameraCoachingGlass {
+                            Color.clear.glassCardBackground(cornerRadius: 14)
+                        } else {
+                            shape.fill(Color.white.opacity(0.06))
+                        }
+                    }
+                    .contentShape(shape)
                 }
                 .buttonStyle(.plain)
                 .zIndex(0)
