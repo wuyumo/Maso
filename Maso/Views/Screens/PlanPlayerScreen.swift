@@ -1197,9 +1197,9 @@ struct PlanPlayerScreen: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
+                    .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
             }
-            .nativeGlassButtonStyle()
-            .buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
             .overlay {
                 if emphasizeFlip {
@@ -1277,13 +1277,33 @@ struct PlanPlayerScreen: View {
     @ViewBuilder
     private func cameraDemo(_ seg: Segment) -> some View {
         if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind {
+            let playback = !coachingCamera.isRecording
             FullBleedExerciseImage(
                 exercise: exercise,
-                playbackEnabled: !coachingCamera.isRecording,
-                contentMode: .fit
+                playbackEnabled: playback,
+                contentMode: CameraSessionLayout.cameraDemoFillsWidth ? .fill : .fit
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+            .overlay {
+                if CameraSessionLayout.demoChromeUsesBottomGradient {
+                    FullBleedExerciseImage(exercise: exercise, playbackEnabled: playback, contentMode: .fill)
+                        .blur(radius: 18)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.42),
+                                    .init(color: .black, location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .allowsHitTesting(false)
+                    LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .bottom) { cameraDemoChrome(exercise, seg: seg) }
             .clipShape(UnevenRoundedRectangle(
                 topLeadingRadius: CameraSessionLayout.cornerRadius,
@@ -1335,7 +1355,6 @@ struct PlanPlayerScreen: View {
         .padding(.top, 10)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workout.camera.intro")
     }

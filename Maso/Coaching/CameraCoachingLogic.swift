@@ -452,11 +452,15 @@ enum CameraSessionLayout {
     static let bottomInset: CGFloat = 6
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
-    /// Pre-glass camera flip control. Glass changes the material, not this side.
+    /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.
     static let flipButtonSide: CGFloat = 44
-    /// Setup cue and heart rate, then the exercise name row. No scrim behind them.
+    static let recordCircleSide: CGFloat = 44
+    /// Camera-card demo fills its frame. The camera-off player stays `.fit`.
+    static let cameraDemoFillsWidth = true
+    /// Setup cue and heart rate, then the exercise name row.
     static let demoChromeOrder = ["setupCue", "heartRate", "exerciseHeading"]
-    static let demoChromeUsesBottomGradient = false
+    /// Bottom of the camera demo blurs into the chrome. Not a solid scrim.
+    static let demoChromeUsesBottomGradient = true
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }
