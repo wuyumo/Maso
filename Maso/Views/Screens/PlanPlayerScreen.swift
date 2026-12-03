@@ -609,13 +609,6 @@ struct PlanPlayerScreen: View {
     private func activePlayer(seg: Segment) -> some View {
         let cameraOn = cameraCoachingStageOn(seg)
         return ZStack {
-            if !cameraOn {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
             if cameraOn {
                 CoachingCameraPreview(session: coachingCamera.session, mirrored: coachingCamera.facing == .front)
                     .ignoresSafeArea()
@@ -803,6 +796,9 @@ struct PlanPlayerScreen: View {
             .padding(.bottom, max(12, bottomSafeArea) + 20)
             .background(MasoColor.background)
             }
+            }
+            .applyIf(CameraStageSwitch.usesSharedStageSheet && !cameraOn) {
+                $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
             }
             if CameraCoachingPolicy.showsCameraFallback(
                 enabled: cameraStageEnabled,
@@ -1260,9 +1256,6 @@ struct PlanPlayerScreen: View {
                 )
                 .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: width))
                 .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
-                .applyIf(CameraStageSwitch.morphsMinimizedBar) {
-                    $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
-                }
                 .accessibilityIdentifier("workout.camera.card.minimized")
             } else {
                 cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: width))
@@ -1272,6 +1265,9 @@ struct PlanPlayerScreen: View {
         }
         .padding(.horizontal, CameraSessionLayout.horizontalInset)
         .padding(.bottom, store.cameraCardMinimized ? CameraSessionLayout.minimizedBarBottomInset : CameraSessionLayout.bottomInset)
+        .applyIf(CameraStageSwitch.usesSharedStageSheet) {
+            $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+        }
     }
 
     private func setCameraCardMinimized(_ minimized: Bool) {
@@ -1308,29 +1304,10 @@ struct PlanPlayerScreen: View {
                         .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
                         restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
-                            .padding(.horizontal, 8)
-                        if let next = nextExerciseSeg(), let stepId = nextExerciseStepId() {
-                            cameraRestChrome(seg, exercise: next, stepId: stepId)
-                        }
-                        VStack(spacing: CameraSessionLayout.compactSpacing) {
-                            if let clip = playableCoachingClip {
-                                Button { clipToPlay = clip } label: {
-                                    Label("Play clip", systemImage: "play.fill")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("workout.camera.play")
-                            }
-                            cameraParameterHeartRow { cameraRestParameterChip() }
-                            controlsBar(seg: seg, compact: true)
-                            if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
-                                sessionTransportRow(compact: true)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, CameraSessionLayout.compactSpacing)
+                        restNextExerciseHint(seg: seg)
+                        controlsBar(seg: seg, compact: false)
                     }
+                    .padding(.bottom, CameraSessionLayout.cameraCardContentBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                     .zIndex(1)
                 }
@@ -1341,20 +1318,17 @@ struct PlanPlayerScreen: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
-                        cameraDemoChromeIfExercise(seg)
-                        VStack(spacing: CameraSessionLayout.compactSpacing) {
-                            cameraParameterHeartRow {
-                                infoSection(seg: seg, compactParameterEntry: true)
-                            }
-                            exerciseProgress.frame(height: 28)
-                            controlsBar(seg: seg, compact: true)
-                            if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
-                                sessionTransportRow(compact: true)
-                            }
+                        HStack {
+                            Spacer(minLength: 0)
+                            WorkoutHeartRateButton()
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, CameraSessionLayout.compactSpacing)
+                        .padding(.horizontal, MasoMetrics.cardPadding)
+                        infoSection(seg: seg, showsHeading: true)
+                        exerciseProgress.frame(height: 28)
+                            .padding(.horizontal, MasoMetrics.cardPadding)
+                        controlsBar(seg: seg, compact: false)
                     }
+                    .padding(.bottom, CameraSessionLayout.cameraCardContentBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                     .zIndex(1)
                 }
@@ -1364,8 +1338,6 @@ struct PlanPlayerScreen: View {
         .frame(height: height)
         .glassCardBackground(cornerRadius: radius)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .opacity(CameraSessionLayout.cameraCardOpacity)
-        .matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
         .accessibilityIdentifier("workout.camera.card")
     }
 
@@ -1426,7 +1398,8 @@ struct PlanPlayerScreen: View {
                 exercise: exercise,
                 playbackEnabled: !coachingCamera.isRecording,
                 contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
-                mediaOpacity: CameraSessionLayout.cameraDemoFollowsCardOpacity ? CGFloat(CameraSessionLayout.cameraCardOpacity) : 1
+                mediaOpacity: CGFloat(CameraSessionLayout.cameraDemoOpacity),
+                segmentPeople: true
             )
             .frame(width: side, height: side)
             .clipShape(UnevenRoundedRectangle(
@@ -1714,7 +1687,7 @@ struct PlanPlayerScreen: View {
 
     /// 信息区 — 仅 exercise 段调. rest 段走 restCountdownRing + restNextExerciseHint 各自渲染.
     @ViewBuilder
-    private func infoSection(seg: Segment, compactParameterEntry: Bool = false) -> some View {
+    private func infoSection(seg: Segment, compactParameterEntry: Bool = false, showsHeading: Bool = false) -> some View {
         switch seg.kind {
         case .exercise(let ex, let setN, let total, let reps, let weight, let dur, let countdown):
             ExerciseInfo(
@@ -1725,7 +1698,7 @@ struct PlanPlayerScreen: View {
                 isCountdown: countdown,
                 remaining: store.remainingSeconds,
                 compact: false,
-                hideHeading: cameraCoachingStageOn(seg),
+                hideHeading: showsHeading ? false : cameraCoachingStageOn(seg),
                 compactParameterEntry: compactParameterEntry,
                 onRequestReplace: { replacingStepId = seg.stepId },
                 onRequestOtherExercise: {

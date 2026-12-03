@@ -225,6 +225,7 @@ struct GeneratedExerciseVideo: View {
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
     var mediaOpacity: CGFloat = 1
+    var segmentPeople = false
     @State private var pair: [UIImage] = []
     @State private var interval: TimeInterval = 0.9
     @State private var started = Date()
@@ -236,7 +237,13 @@ struct GeneratedExerciseVideo: View {
                     let step = max(interval, 0.1)
                     let raw = Int((context.date.timeIntervalSince(started) / step).rounded(.down))
                     let index = playbackEnabled ? ((raw % pair.count) + pair.count) % pair.count : 0
-                    ExerciseAspectFillPhoto(image: pair[index], contentMode: contentMode)
+                    Group {
+                        if segmentPeople {
+                            SegmentedExercisePhoto(image: pair[index], contentMode: contentMode)
+                        } else {
+                            ExerciseAspectFillPhoto(image: pair[index], contentMode: contentMode)
+                        }
+                    }
                 }
             } else {
                 GeneratedExercisePlayer(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)

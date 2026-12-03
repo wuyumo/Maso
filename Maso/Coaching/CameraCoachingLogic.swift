@@ -42,7 +42,7 @@ enum CameraCoachingPolicy {
 /// Mid-session camera stage switch. It does not write Settings.
 enum CameraStageSwitch {
     static let expandSymbol = "arrow.up.left.and.arrow.down.right"
-    static let shrinkSymbol = "camera.fill"
+    static let shrinkSymbol = "camcorder.fill"
     static let expandPlacement = "card.topTrailing"
     static let shrinkPlacement = "player.topTrailing"
     static let cardMorphID = "workout.stage.card"
@@ -75,6 +75,8 @@ enum CameraStageSwitch {
     static let transitionDamping: Double = 0.86
     /// The minimized bar shares the card's geometry id so the two morph.
     static let morphsMinimizedBar = true
+    /// Camera-off player and camera card are one sheet identity, not two containers.
+    static let usesSharedStageSheet = true
     /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
     static let keepsChromeWhileMinimizing = true
 }
@@ -510,10 +512,15 @@ enum CameraSessionLayout {
     static let demoChromeOrder = ["exerciseHeading", "parameters", "heartRate"]
     /// No blur or dark scrim on the camera demo.
     static let demoChromeUsesBottomGradient = false
-    /// Expanded camera glass card only. The camera-off player and the minimized bar stay opaque.
-    static let cameraCardOpacity: Double = 0.6
-    /// Demo video layers opt into this same opacity. AVPlayerLayer otherwise ignores the card's `.opacity`.
-    static let cameraDemoFollowsCardOpacity = true
+    /// Camera-card chrome stays fully opaque. The demo is faded on its own.
+    static let cameraCardOpacity: Double = 1
+    static let cameraDemoOpacity: Double = 0.7
+    static let cameraDemoPersonOpacity: Double = 0.9
+    static let cameraDemoBackgroundOpacity: Double = 0.3
+    /// The demo no longer copies `cameraCardOpacity`.
+    static let cameraDemoFollowsCardOpacity = false
+    /// Extra space under the expanded card's controls. The card's screen inset stays `bottomInset`.
+    static let cameraCardContentBottomInset: CGFloat = 16
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
     static func showsTransportRow(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     /// Session elapsed time sits in the center of the camera top bar. Camera-off keeps it in the transport row.

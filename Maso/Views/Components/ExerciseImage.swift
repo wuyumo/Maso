@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import ImageIO
+import Vision
 
 /// Rendering ownership is independent of historical image-folder aliases.
 /// A legacy two-frame asset belongs to one exact exercise; variants use their
@@ -165,8 +166,10 @@ struct FullBleedExerciseImage: View {
     let exercise: Exercise
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
-    /// 1 everywhere except the camera card, whose video layer ignores the card's SwiftUI opacity.
+    /// 1 everywhere except the camera card, whose video layer ignores a parent SwiftUI opacity.
     var mediaOpacity: CGFloat = 1
+    /// Camera card only. Stills try a person mask; video and GIF stay at `mediaOpacity`.
+    var segmentPeople = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -188,23 +191,23 @@ struct FullBleedExerciseImage: View {
                 switch source {
                 case .customImage:
                     if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {
-                        ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+                        demoPhoto(image)
                     }
                 case .approvedStill:
                     if let image = CoreExerciseDemos.approvedStill(exercise.id) {
-                        ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+                        demoPhoto(image)
                     }
                 case .approvedMotion:
                     if let url = motionURL {
                         if url.pathExtension.lowercased() == "gif" {
                             GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
                         } else {
-                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
+                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity, segmentPeople: segmentPeople)
                         }
                     }
                 case .approvedPoster:
                     if let thumbnail = CoreExerciseDemos.thumbnail(exercise.id) {
-                        ExerciseAspectFillPhoto(image: thumbnail, contentMode: contentMode)
+                        demoPhoto(thumbnail)
                     }
                 case .legacyFrames:
                     if let folder = exercise.imageFolder {
@@ -247,6 +250,131 @@ struct FullBleedExerciseImage: View {
                 guard !Task.isCancelled, ExerciseDemoService.shared.files[exercise.id] == nil else { return }
                 await ExerciseDemoService.shared.loadMedia(exercise.id, force: true)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func demoPhoto(_ image: UIImage) -> some View {
+        if segmentPeople {
+            SegmentedExercisePhoto(image: image, contentMode: contentMode)
+        } else {
+            ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+        }
+    }
+}
+
+enum CameraDemoPersonSplit {
+    static let cache = NSCache<NSString, UIImage>()
+
+    static func maskIsUsable(personFraction: Double) -> Bool {
+        personFraction >= 0.02 && personFraction <= 0.98
+    }
+
+    static func cacheKey(_ image: UIImage) -> String {
+        guard let cg = image.cgImage else { return "none" }
+        return "\(Unmanaged.passUnretained(cg).toOpaque())-\(cg.width)x\(cg.height)"
+    }
+
+    static func composite(_ image: UIImage, person: CGFloat, background: CGFloat) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = .fast
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let handler = VNImageRequestHandler(cgImage: cg, orientation: image.cgImagePropertyOrientation, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let buffer = (request.results?.first as? VNPixelBufferObservation)?.pixelBuffer,
+              let fraction = personFraction(of: buffer),
+              maskIsUsable(personFraction: fraction) else { return nil }
+        return render(image: image, mask: buffer, person: person, background: background)
+    }
+
+    private static func personFraction(of buffer: CVPixelBuffer) -> Double? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        var person = 0
+        var samples = 0
+        var y = 0
+        while y < height {
+            let row = ptr.advanced(by: y * rowBytes)
+            var x = 0
+            while x < width {
+                if row[x] > 128 { person += 1 }
+                samples += 1
+                x += 4
+            }
+            y += 4
+        }
+        guard samples > 0 else { return nil }
+        return Double(person) / Double(samples)
+    }
+
+    private static func render(image: UIImage, mask: CVPixelBuffer, person: CGFloat, background: CGFloat) -> UIImage? {
+        let ci = CIImage(cvPixelBuffer: mask)
+        guard let maskCG = CIContext().createCGImage(ci, from: ci.extent) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = false
+        let size = image.size
+        let scaled = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: maskCG).draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let scaledCG = scaled.cgImage else { return nil }
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let rect = CGRect(origin: .zero, size: size)
+            image.draw(in: rect, blendMode: .normal, alpha: background)
+            let cg = renderer.cgContext
+            cg.saveGState()
+            cg.clip(to: rect, mask: scaledCG)
+            cg.clear(rect)
+            image.draw(in: rect, blendMode: .normal, alpha: person)
+            cg.restoreGState()
+        }
+    }
+}
+
+private struct SegmentedExercisePhoto: View {
+    let image: UIImage
+    var contentMode: ContentMode = .fill
+    @State private var split: UIImage?
+    private var key: String { CameraDemoPersonSplit.cacheKey(image) }
+
+    var body: some View {
+        ExerciseAspectFillPhoto(image: split ?? image, contentMode: contentMode)
+            .opacity(split == nil ? CGFloat(CameraSessionLayout.cameraDemoOpacity) : 1)
+            .task(id: key) {
+                if let cached = CameraDemoPersonSplit.cache.object(forKey: key as NSString) {
+                    split = cached
+                    return
+                }
+                let rendered = CameraDemoPersonSplit.composite(
+                    image,
+                    person: CGFloat(CameraSessionLayout.cameraDemoPersonOpacity),
+                    background: CGFloat(CameraSessionLayout.cameraDemoBackgroundOpacity))
+                if let rendered {
+                    CameraDemoPersonSplit.cache.setObject(rendered, forKey: key as NSString)
+                    split = rendered
+                }
+            }
+    }
+}
+
+extension UIImage {
+    var cgImagePropertyOrientation: CGImagePropertyOrientation {
+        switch imageOrientation {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
         }
     }
 }
