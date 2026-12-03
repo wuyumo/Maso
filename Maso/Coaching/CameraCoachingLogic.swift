@@ -536,9 +536,11 @@ enum CameraSessionLayout {
     static let demoChromeUsesBottomGradient = false
     /// Camera-card chrome stays fully opaque. The demo is faded on its own.
     static let cameraCardOpacity: Double = 1
-    /// Camera-on card background material only. Not applied to buttons or text.
-    static let cameraCardSheetMaterialOpacity: Double = 0.5
-    /// Camera-on exercise video and demo, separate from the card background.
+    /// The camera-on card uses system Liquid Glass on the card view, not a faded shape.
+    static let cameraCardUsesSystemGlass = true
+    /// Camera-on top time and live reps, including colon, slash, and the second number.
+    static let cameraOnTopReadoutColorName = "MasoColor.text"
+    /// Camera-on exercise video and demo. The glass card is separate.
     static let cameraDemoOpacity: Double = 0.5
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity

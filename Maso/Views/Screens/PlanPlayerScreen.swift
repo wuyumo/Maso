@@ -1144,6 +1144,10 @@ struct PlanPlayerScreen: View {
         )
     }
 
+    private static var cameraOnTopReadoutColor: Color {
+        CameraSessionLayout.cameraOnTopReadoutColorName == "MasoColor.text" ? MasoColor.text : MasoColor.text
+    }
+
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
@@ -1155,7 +1159,7 @@ struct PlanPlayerScreen: View {
                         Group {
                             if let target = rep.target {
                                 ProgressFractionText(numerator: String(rep.count), denominator: String(target), separator: "/",
-                                                     numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
+                                                     numeratorColor: cameraOnTopReadoutColor, denominatorColor: cameraOnTopReadoutColor)
                             } else {
                                 Text(verbatim: String(rep.count)).foregroundStyle(MasoColor.text)
                             }
@@ -1198,7 +1202,7 @@ struct PlanPlayerScreen: View {
             Group {
                 if parts.count == 2 {
                     ProgressFractionText(numerator: parts[0], denominator: parts[1], separator: ":",
-                                         numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
+                                         numeratorColor: PlanPlayerScreen.cameraOnTopReadoutColor, denominatorColor: PlanPlayerScreen.cameraOnTopReadoutColor)
                 } else if parts.count > 2 {
                     multiColon(parts)
                 } else {
@@ -1216,11 +1220,11 @@ struct PlanPlayerScreen: View {
                 if index == 0 {
                     text = number
                 } else {
-                    let colon = Text(verbatim: ":").fontWeight(.regular).foregroundColor(MasoColor.textDim)
+                    let colon = Text(verbatim: ":").fontWeight(.regular).foregroundColor(PlanPlayerScreen.cameraOnTopReadoutColor)
                     text = Text("\(text)\(colon)\(number)")
                 }
             }
-            let tail = Text(verbatim: ":" + seconds).fontWeight(.regular).foregroundColor(MasoColor.textDim)
+            let tail = Text(verbatim: ":" + seconds).fontWeight(.regular).foregroundColor(PlanPlayerScreen.cameraOnTopReadoutColor)
             return Text("\(text)\(tail)").monospacedDigit()
         }
     }
@@ -1388,10 +1392,8 @@ struct PlanPlayerScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: height)
-        .background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .glassCardBackground(cornerRadius: radius)
-                .opacity(CameraSessionLayout.cameraCardSheetMaterialOpacity)
+        .applyIf(CameraSessionLayout.cameraCardUsesSystemGlass) {
+            $0.glassCardBackground(cornerRadius: radius)
         }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .accessibilityIdentifier("workout.camera.card")
