@@ -425,3 +425,39 @@ struct CoachingClipLink: Identifiable, Equatable, Sendable {
     let url: URL
     var id: String { url.path }
 }
+
+enum CoachingTimelapseExporter {
+    /// Playback length after speeding the clip up. 8 seconds at 2× is 4 seconds; at 8× is 1 second.
+    static func scaledSeconds(_ seconds: Double, speed: Double) -> Double {
+        guard speed > 0, seconds.isFinite else { return seconds }
+        return seconds / speed
+    }
+
+    /// Rewrites the movie so it plays `speed` times faster. A failed export leaves the original file in place.
+    static func exportInPlace(url: URL, speed: Double) async -> Bool {
+        guard speed > 0 else { return false }
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maso-timelapse-\(UUID().uuidString).mov")
+        do {
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            guard CMTimeGetSeconds(duration) > 0,
+                  let source = try await asset.loadTracks(withMediaType: .video).first else { return false }
+            let transform = try await source.load(.preferredTransform)
+            let composition = AVMutableComposition()
+            guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return false }
+            let range = CMTimeRange(start: .zero, duration: duration)
+            try track.insertTimeRange(range, of: source, at: .zero)
+            track.preferredTransform = transform
+            let shortened = CMTime(seconds: scaledSeconds(CMTimeGetSeconds(duration), speed: speed), preferredTimescale: 600)
+            composition.scaleTimeRange(range, toDuration: shortened)
+            guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return false }
+            try await session.export(to: temp, as: .mov)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            return false
+        }
+    }
+}

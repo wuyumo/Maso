@@ -167,6 +167,11 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(filled.y, 422, accuracy: 0.5)
     }
 
+    func testTimelapseScalingShortensDurationByTheChosenSpeed() {
+        XCTAssertEqual(CoachingTimelapseExporter.scaledSeconds(8, speed: 2), 4)
+        XCTAssertEqual(CoachingTimelapseExporter.scaledSeconds(8, speed: 8), 1)
+    }
+
     private func point(_ x: Double, _ y: Double, _ confidence: Double = 0.92) -> CoachingJointPoint {
         CoachingJointPoint(x: x, y: y, confidence: confidence)
     }

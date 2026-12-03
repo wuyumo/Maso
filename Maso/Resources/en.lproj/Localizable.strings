@@ -3147,3 +3147,10 @@
 "Record set" = "Record set";
 "Stop recording" = "Stop recording";
 "Play clip" = "Play clip";
+"Original speed" = "Original speed";
+"2× time-lapse" = "2× time-lapse";
+"4× time-lapse" = "4× time-lapse";
+"8× time-lapse" = "8× time-lapse";
+"Save as time-lapse?" = "Save as time-lapse?";
+"Speed up this clip as a time-lapse, or keep the original speed." = "Speed up this clip as a time-lapse, or keep the original speed.";
+"Preparing time-lapse…" = "Preparing time-lapse…";

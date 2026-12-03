@@ -338,16 +338,19 @@ struct CoachingRecordButton: View {
         VStack(spacing: 6) {
             Button(action: action) {
                 ZStack {
-                    Circle().stroke(Color.white, lineWidth: 4).frame(width: 68, height: 68)
+                    Circle()
+                        .stroke(Color.white, lineWidth: 2.5)
+                        .frame(width: 44, height: 44)
                     if isRecording {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(Color.red)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 16, height: 16)
                     } else {
-                        Circle().fill(Color.red).frame(width: 54, height: 54)
+                        Circle().fill(Color.red).frame(width: 34, height: 34)
                     }
                 }
-                .shadow(color: isRecording ? Color.red.opacity(0.55) : .clear, radius: 12)
+                .frame(width: 44, height: 44)
+                .shadow(color: isRecording ? Color.red.opacity(0.35) : .clear, radius: 8)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isRecording ? Text("Stop recording") : Text("Record set"))

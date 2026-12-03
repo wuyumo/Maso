@@ -104,6 +104,10 @@ struct PlanPlayerScreen: View {
     @State private var spokenCueKey: String?
     @State private var cameraNoticeDismissed = false
     @State private var clipToPlay: CoachingClipLink?
+    /// Kept separate from the dialog flag so dismissing the dialog cannot clear the file before the button reads it.
+    @State private var timelapseOfferURL: URL?
+    @State private var timelapseDialogPresented = false
+    @State private var timelapseExporting = false
     /// P0#5-①: 休息屏"刚才: 8 × 55 kg · 调整"入口 — 存正在修正的那条 SetRecord, 弹 AdjustLastSetSheet.
     @State private var adjustingRecord: SetRecord? = nil
     // ("已记录 · 撤销" toast 已整体移除 — owner 反馈气泡干扰; 误记补救走休息屏"刚才 · Adjust".)
@@ -832,6 +836,16 @@ struct PlanPlayerScreen: View {
                 }
                 .allowsHitTesting(true)
             }
+            if timelapseExporting {
+                Text("Preparing time-lapse…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("workout.camera.timelapse")
+            }
         }
         .environment(\.cameraCoachingGlass, cameraOn)
         .preferredColorScheme(cameraOn ? .dark : nil)
@@ -889,6 +903,14 @@ struct PlanPlayerScreen: View {
             visibleFormCue = nil
         }
         .sheet(item: $clipToPlay) { CoachingClipPlayer(url: $0.url) }
+        .confirmationDialog("Save as time-lapse?", isPresented: $timelapseDialogPresented, titleVisibility: .visible) {
+            Button("Original speed") {}
+            Button("2× time-lapse") { startTimelapse(speed: 2) }
+            Button("4× time-lapse") { startTimelapse(speed: 4) }
+            Button("8× time-lapse") { startTimelapse(speed: 8) }
+        } message: {
+            Text("Speed up this clip as a time-lapse, or keep the original speed.")
+        }
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
                 if inlineYouTubeActive, !playlistExpanded,
@@ -1017,12 +1039,31 @@ struct PlanPlayerScreen: View {
     }
 
     private func handleClipFinished(_ succeeded: Bool) {
-        guard !succeeded, let path = coachingCamera.activeRelativePath else { return }
-        CoachingRecordingStore.delete(relativePath: path)
-        if coachingClip.relativePath == path { coachingClip.clear() }
-        if let index = data.sets.firstIndex(where: { $0.coachingVideoRelativePath == path }) {
-            data.sets[index].coachingVideoRelativePath = nil
-            data.save()
+        guard succeeded else {
+            guard let path = coachingCamera.activeRelativePath else { return }
+            CoachingRecordingStore.delete(relativePath: path)
+            if coachingClip.relativePath == path { coachingClip.clear() }
+            if let index = data.sets.firstIndex(where: { $0.coachingVideoRelativePath == path }) {
+                data.sets[index].coachingVideoRelativePath = nil
+                data.save()
+            }
+            return
+        }
+        guard let path = coachingCamera.activeRelativePath,
+              let url = CoachingRecordingStore.fileURL(relativePath: path),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        timelapseOfferURL = url
+        timelapseDialogPresented = true
+    }
+
+    /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.
+    private func startTimelapse(speed: Double) {
+        let fileURL = timelapseOfferURL
+        guard let fileURL else { return }
+        timelapseExporting = true
+        Task {
+            _ = await CoachingTimelapseExporter.exportInPlace(url: fileURL, speed: speed)
+            timelapseExporting = false
         }
     }
 
@@ -1040,6 +1081,7 @@ struct PlanPlayerScreen: View {
             CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
                 toggleCoachingRecording(seg)
             }
+            .disabled(timelapseExporting)
             if let form = visibleFormCue {
                 CoachingCueCard(title: form.title, detail: form.detail)
             } else if let start {
@@ -1060,7 +1102,7 @@ struct PlanPlayerScreen: View {
                     }
             }
             .buttonStyle(.plain)
-            .disabled(coachingCamera.isRecording)
+            .disabled(coachingCamera.isRecording || timelapseExporting)
             .accessibilityLabel("Flip camera")
             .accessibilityIdentifier("workout.camera.flip")
         }
@@ -4254,7 +4296,7 @@ private struct PlayerExerciseHeading: View {
             if cameraCoachingGlass {
                 button
                     .buttonStyle(.plain)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 44, height: 44)
                     .glassCircleButtonBackground()
                     .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
             } else {
