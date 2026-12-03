@@ -616,11 +616,14 @@ struct PlanPlayerScreen: View {
             VStack(spacing: 0) {
             GeometryReader { geo in
                 let headerTop = topSafeArea + Self.handleClearance + 8
-                let infoHeight = min(playerInfoHeight, 300)
+                let headingInInfo = !(cameraOn && !seg.isRest)
+                let headingBlock = headingInInfo ? (playerTitleHeight + PlayerExerciseInfoMetrics.spacing) : 0
+                let infoHeight = min(playerInfoHeight, 300) - (headingInInfo ? 0 : (playerTitleHeight + PlayerExerciseInfoMetrics.spacing))
                 let infoTop = max(headerTop, geo.size.height - infoHeight)
                 // The media stage ends at the bottom of the title row, including that row.
                 // Match PlayerExerciseInfoLayout's centered title / spacing / parameter slots.
-                let titleBottom = infoTop + (infoHeight - (playerTitleHeight + PlayerExerciseInfoMetrics.spacing + PlayerExerciseInfoMetrics.parameterHeight)) / 2 + playerTitleHeight
+                let stackedInfo = headingBlock + PlayerExerciseInfoMetrics.parameterHeight
+                let titleBottom = infoTop + (infoHeight - stackedInfo) / 2 + (headingInInfo ? playerTitleHeight : 0)
                 let mediaAreaHeight = max(0, min(geo.size.height, titleBottom))
                 // Wide or short windows must keep the square inside the available stage.
                 let mediaSide = min(geo.size.width, mediaAreaHeight)
@@ -1202,7 +1205,20 @@ struct PlanPlayerScreen: View {
                     title: cue?.title,
                     detail: cue?.detail,
                     playbackEnabled: !coachingCamera.isRecording
-                )
+                ) {
+                    WorkoutHeartRateButton(embedded: true)
+                } chrome: {
+                    PlayerExerciseHeading(
+                        exercise: exercise,
+                        compact: true,
+                        onDetail: { detailExercise = exercise },
+                        onSelectVariant: { selectVariant($0, stepId: seg.stepId) },
+                        onRequestReplace: {
+                            replacementUsesAllMuscles = true
+                            replacingStepId = seg.stepId
+                        }
+                    )
+                }
             }
             Spacer(minLength: 8)
             Button { coachingCamera.flip() } label: {
@@ -1366,6 +1382,7 @@ struct PlanPlayerScreen: View {
                 remaining: store.remainingSeconds,
                 compact: false,
                 // tap "Replace exercise" 入口 → 通过共享 replacingStepId 状态拉 ExercisePickerSheet.
+                hideHeading: cameraCoachingStageOn(seg),
                 onRequestReplace: { replacingStepId = seg.stepId },
                 onRequestOtherExercise: {
                     replacementUsesAllMuscles = true
@@ -1864,6 +1881,8 @@ private struct ExerciseInfo: View {
     let isCountdown: Bool
     let remaining: Int?
     var compact = false
+    /// Camera coaching shows the heading in the top intro card instead.
+    var hideHeading = false
     /// "替换动作" 回调 — 通过 EditCurrentStepSheet 的 onReplace 触发. parent 用它弹 ExercisePickerSheet.
     var onRequestReplace: (() -> Void)? = nil
     var onRequestOtherExercise: (() -> Void)? = nil
@@ -1904,9 +1923,13 @@ private struct ExerciseInfo: View {
     }
 
     var body: some View {
-        PlayerExerciseInfoLayout(compact: compact) {
-            PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
-                                  onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
+        PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading) {
+            if hideHeading {
+                EmptyView()
+            } else {
+                PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                                      onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
+            }
         } status: {
             EmptyView()
         } parameters: {
@@ -4243,6 +4266,7 @@ private enum PlayerExerciseInfoMetrics {
 /// Fixed slots prevent optional history/status text and rest transitions from moving the rows.
 private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters: View>: View {
     let compact: Bool
+    var showsHeading = true
     @ViewBuilder let heading: () -> Heading
     @ViewBuilder let status: () -> Status
     @ViewBuilder let parameters: () -> Parameters
@@ -4251,8 +4275,10 @@ private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters:
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 0 : PlayerExerciseInfoMetrics.spacing) {
-            heading().frame(height: titleHeight)
-                .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["heading": $0] }
+            if showsHeading {
+                heading().frame(height: titleHeight)
+                    .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["heading": $0] }
+            }
             if !compact {
                 parameters().frame(height: PlayerExerciseInfoMetrics.parameterHeight)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["parameters": $0] }
@@ -4671,12 +4697,14 @@ struct WorkoutHeartRateButton: View {
     @Environment(DataStore.self) private var data
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    var embedded = false
     @State private var settingsPresented = false
     @State private var expanded = false
     @State private var expandedByWarning = false
     @State private var now = Date()
 
     private func toggleCard() {
+        if embedded { return }
         expanded.toggle()
         expandedByWarning = false
         data.settings.workoutHeartRateShowCard = expanded
@@ -4775,14 +4803,20 @@ struct WorkoutHeartRateButton: View {
     var body: some View {
         heartControl(bpm: store.heartRate.freshBPM(at: now))
         .onAppear {
+            if embedded {
+                expanded = false
+                return
+            }
             expanded = data.settings.workoutHeartRateShowCard == true
             if store.heartRate.warningPending { expanded = true; expandedByWarning = true }
         }
         .onChange(of: data.settings.workoutHeartRateShowCard) { _, value in
+            if embedded { expanded = false; return }
             expanded = value == true
             expandedByWarning = false
         }
         .onChange(of: store.heartRate.warningPending) { _, pending in
+            if embedded { expanded = false; return }
             if pending && !expanded { expanded = true; expandedByWarning = true }
             else if !pending && expandedByWarning { expanded = data.settings.workoutHeartRateShowCard == true; expandedByWarning = false }
         }

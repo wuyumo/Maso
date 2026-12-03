@@ -3,6 +3,18 @@ import XCTest
 @testable import Maso
 
 final class CameraCoachingTests: XCTestCase {
+    @discardableResult
+    private func evaluateCue(
+        movement: CoachingMovement,
+        facing: CoachingCameraFacing,
+        frame: CoachingPoseFrame,
+        now: Date,
+        languageCode: String
+    ) -> FormCue? {
+        var engine = FormCueEngine()
+        return engine.evaluate(movement: movement, facing: facing, frame: frame, now: now, languageCode: languageCode)
+    }
+
     func testCameraCoachingIsOffUntilTheUserTurnsItOnAndSurvivesRelaunch() throws {
         let fresh = UserSettings()
         XCTAssertFalse(fresh.isCameraCoachingEnabled)
@@ -82,23 +94,23 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(personCount: 2), now: now.addingTimeInterval(20), languageCode: "en"))
         XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(ankleY: 0.02), now: now.addingTimeInterval(20), languageCode: "en"))
         XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(personCount: 0), now: now.addingTimeInterval(20), languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .squat, facing: .front, frame: squatStanding(), now: now, languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .squat, facing: .rear, frame: squatGood(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .squat, facing: .front, frame: squatStanding(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .squat, facing: .rear, frame: squatGood(), now: now, languageCode: "en"))
     }
 
     func testLungePressAndCurlCuesAndNoLiveCorrectionForHingeOrRow() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        XCTAssertEqual(FormCueEngine().evaluate(movement: .lunge, facing: .front, frame: lungeCave(), now: now, languageCode: "en")?.id, "front-knee-track")
-        XCTAssertNil(FormCueEngine().evaluate(movement: .lunge, facing: .front, frame: squatCave(), now: now, languageCode: "en"),
+        XCTAssertEqual(evaluateCue(movement: .lunge, facing: .front, frame: lungeCave(), now: now, languageCode: "en")?.id, "front-knee-track")
+        XCTAssertNil(evaluateCue(movement: .lunge, facing: .front, frame: squatCave(), now: now, languageCode: "en"),
                      "Two similarly bent knees are not a lunge")
-        XCTAssertEqual(FormCueEngine().evaluate(movement: .press, facing: .front, frame: pressFlare(), now: now, languageCode: "en")?.id, "elbows-in")
-        XCTAssertEqual(FormCueEngine().evaluate(movement: .press, facing: .rear, frame: pressUneven(), now: now, languageCode: "en")?.id, "press-level")
-        XCTAssertEqual(FormCueEngine().evaluate(movement: .curl, facing: .front, frame: curlFlare(), now: now, languageCode: "en")?.id, "curl-elbows")
-        XCTAssertNil(FormCueEngine().evaluate(movement: .hinge, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .hinge, facing: .rear, frame: squatCave(), now: now, languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .row, facing: .front, frame: pressFlare(), now: now, languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .row, facing: .rear, frame: pressFlare(), now: now, languageCode: "en"))
-        XCTAssertNil(FormCueEngine().evaluate(movement: .other, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
+        XCTAssertEqual(evaluateCue(movement: .press, facing: .front, frame: pressFlare(), now: now, languageCode: "en")?.id, "elbows-in")
+        XCTAssertEqual(evaluateCue(movement: .press, facing: .rear, frame: pressUneven(), now: now, languageCode: "en")?.id, "press-level")
+        XCTAssertEqual(evaluateCue(movement: .curl, facing: .front, frame: curlFlare(), now: now, languageCode: "en")?.id, "curl-elbows")
+        XCTAssertNil(evaluateCue(movement: .hinge, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .hinge, facing: .rear, frame: squatCave(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .row, facing: .front, frame: pressFlare(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .row, facing: .rear, frame: pressFlare(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .other, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
     }
 
     func testTextAlwaysShowsAndSpeechRequiresARoutedOutput() {
@@ -235,6 +247,22 @@ final class CameraCoachingTests: XCTestCase {
         var timed = CoachingAutoCompletePolicy()
         XCTAssertFalse(timed.evaluate(count: 5, signal: .lockout, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
         XCTAssertFalse(timed.evaluate(count: 5, signal: .lost, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
+    }
+
+    func testPausedSquatBottomIsNotTreatedAsSittingDown() {
+        var counter = CoachingRepCounter()
+        var policy = CoachingAutoCompletePolicy()
+        let start = Date(timeIntervalSince1970: 8_000)
+        counter.observe(movement: .squat, frame: squatStanding(), now: start)
+        counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.4))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.9)).count, 1)
+
+        let bottom = counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(1.2))
+        XCTAssertEqual(bottom.signal, .working)
+        XCTAssertFalse(policy.evaluate(count: bottom.count, signal: bottom.signal, now: start.addingTimeInterval(1.2), enabled: true).shouldComplete)
+        let held = counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(3.5))
+        XCTAssertEqual(held.signal, .working)
+        XCTAssertFalse(policy.evaluate(count: held.count, signal: held.signal, now: start.addingTimeInterval(3.5), enabled: true).shouldComplete)
     }
 
     private func point(_ x: Double, _ y: Double, _ confidence: Double = 0.92) -> CoachingJointPoint {

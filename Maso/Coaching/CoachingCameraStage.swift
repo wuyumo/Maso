@@ -329,33 +329,60 @@ struct CoachingCueCard: View {
     }
 }
 
-struct CoachingIntroCard: View {
+struct CoachingIntroCard<Accessory: View, Chrome: View>: View {
     let exercise: Exercise
     var title: String?
     var detail: String?
-    var playbackEnabled: Bool
+    var playbackEnabled = true
+    var accessory: Accessory
+    var chrome: Chrome
+
+    init(
+        exercise: Exercise,
+        title: String? = nil,
+        detail: String? = nil,
+        playbackEnabled: Bool = true,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() },
+        @ViewBuilder chrome: () -> Chrome = { EmptyView() }
+    ) {
+        self.exercise = exercise
+        self.title = title
+        self.detail = detail
+        self.playbackEnabled = playbackEnabled
+        self.accessory = accessory()
+        self.chrome = chrome()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            FullBleedExerciseImage(exercise: exercise, playbackEnabled: playbackEnabled, contentMode: .fill)
-                .frame(width: 152, height: 152)
-                .clipped()
+            HStack(alignment: .top, spacing: 8) {
+                FullBleedExerciseImage(exercise: exercise, playbackEnabled: playbackEnabled, contentMode: .fit)
+                    .frame(width: 120, height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+                accessory
+                    .frame(maxWidth: .infinity, alignment: .topTrailing)
+            }
+            chrome
             if let title, !title.isEmpty {
-                Text(title)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(MasoColor.accent)
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(MasoColor.accent)
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(10)
-        .frame(maxWidth: 220)
+        .frame(maxWidth: .infinity)
         .glassCardBackground(cornerRadius: 16)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workout.camera.intro")
     }
 }

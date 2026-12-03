@@ -513,7 +513,9 @@ struct CoachingRepCounter: Sendable {
         case .hinge: updateHinge(frame, now: now)
         case .row, .other: break
         }
-        if seated { return CoachingRepObservation(count: count, signal: .seated) }
+        // A squat or hinge held at the bottom also bends the hips and knees.
+        // Only call that seated rest after the lifter has stood back up.
+        if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated) }
         return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working)
     }
 

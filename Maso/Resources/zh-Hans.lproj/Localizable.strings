@@ -3151,10 +3151,10 @@
 "Record set" = "录下这一组";
 "Stop recording" = "停止录像";
 "Play clip" = "播放这段录像";
-"Original speed" = "原速";
-"2× time-lapse" = "2 倍速延时";
-"4× time-lapse" = "4 倍速延时";
-"8× time-lapse" = "8 倍速延时";
-"Save as time-lapse?" = "存成延时摄影？";
-"Speed up this clip as a time-lapse, or keep the original speed." = "把这段录像加快成延时摄影，或保留原来的速度。";
-"Preparing time-lapse…" = "正在生成延时摄影…";
+"Save as time-lapse?" = "用延时摄影加快这段录像？";
+"Speed up this clip as a time-lapse, or keep the original speed." = "可以选择更快的倍速，或保留原来的速度。";
+"Original speed" = "保留原速";
+"2× time-lapse" = "2× 延时";
+"4× time-lapse" = "4× 延时";
+"8× time-lapse" = "8× 延时";
+"Preparing time-lapse…" = "正在生成延时录像…";
