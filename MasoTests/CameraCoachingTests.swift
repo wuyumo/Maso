@@ -438,6 +438,20 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
     }
 
+    func testCameraChromeStaysUpWhenCaptureBlipsDuringExpand() {
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: true))
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: true, unavailable: false, alreadyShowing: false))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: false))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: false, sessionRunning: false, unavailable: false, alreadyShowing: true))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: true, unavailable: true, alreadyShowing: true))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
     func testSwipeDownCollapsesOnlyTheExpandedCameraCard() {
         XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64, horizontalTravel: 8))

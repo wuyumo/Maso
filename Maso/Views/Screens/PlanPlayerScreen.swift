@@ -74,6 +74,8 @@ struct PlanPlayerScreen: View {
     @State private var playlistExpanded = false
     /// Camera-on session card only. Stays for this visit to the player, not in settings.
     @State private var cameraCardMinimized = false
+    /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
+    @State private var cameraChromeHeld = false
     @State private var restEditorPresented = false
     @State private var editingRestSeconds = 90
     @State private var editingSwitchSeconds = 120
@@ -794,7 +796,7 @@ struct PlanPlayerScreen: View {
                                     remaining: store.remainingSeconds,
                                     nextExercise: nextExerciseSeg(),
                                     isCrossExercise: isCrossExerciseRest(currentSegment: seg),
-                                    onTap: { cameraCardMinimized = false },
+                                    onTap: { setCameraCardMinimized(false) },
                                     onAdvance: { handlePrimary(seg: seg) },
                                     onTogglePlay: { store.togglePlay() },
                                     controlHeight: CameraSessionLayout.minimizedBarHeight
@@ -806,7 +808,7 @@ struct PlanPlayerScreen: View {
                                 let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
                                     .overlay(alignment: .top) {
                                         Button {
-                                            cameraCardMinimized = true
+                                            setCameraCardMinimized(true)
                                         } label: {
                                             Image(systemName: "chevron.down")
                                                 .font(.system(size: 12, weight: .bold))
@@ -891,6 +893,7 @@ struct PlanPlayerScreen: View {
         }
         .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
         .onChange(of: coachingCamera.isSessionRunning) { _, running in
+            updateCameraChromeHold()
             if running { speakCoachingStart() }
         }
         .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
@@ -993,25 +996,42 @@ struct PlanPlayerScreen: View {
         }
     }
 
-    private func cameraCoachingStageOn(_ seg: Segment) -> Bool {
+    private func cameraStagePolicyAllows(_ seg: Segment) -> Bool {
         CameraCoachingPolicy.showsCameraStage(
             enabled: data.settings.isCameraCoachingEnabled,
             authorization: coachingCamera.authorization,
             exerciseInProgress: seg.isExercise,
             resting: seg.isRest,
             sessionCompleted: store.session?.completed == true,
-            inlineVideo: inlineYouTubeActive
-        ) && coachingCamera.isSessionRunning && !coachingCamera.unavailable
+            inlineVideo: inlineYouTubeActive)
+    }
+
+    private func cameraCoachingStageOn(_ seg: Segment) -> Bool {
+        CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: cameraStagePolicyAllows(seg),
+            sessionRunning: coachingCamera.isSessionRunning,
+            unavailable: coachingCamera.unavailable,
+            alreadyShowing: cameraChromeHeld)
+    }
+
+    private func updateCameraChromeHold() {
+        guard let seg = store.currentSegment, cameraStagePolicyAllows(seg), !coachingCamera.unavailable else {
+            cameraChromeHeld = false
+            return
+        }
+        if coachingCamera.isSessionRunning { cameraChromeHeld = true }
     }
 
     private func syncCoachingCamera() {
         guard data.settings.isCameraCoachingEnabled, store.session != nil, store.session?.completed != true else {
+            cameraChromeHeld = false
             coachingCamera.stop()
             return
         }
         coachingCamera.prepare()
         let segment = store.currentSegment
         let show = (segment?.isExercise == true || segment?.isRest == true) && !inlineYouTubeActive
+        updateCameraChromeHold()
         coachingCamera.setRunning(show)
     }
 
@@ -1231,8 +1251,14 @@ struct PlanPlayerScreen: View {
                     downwardTravel: value.translation.height,
                     horizontalTravel: value.translation.width
                 ) else { return }
-                cameraCardMinimized = true
+                setCameraCardMinimized(true)
             }
+    }
+
+    private func setCameraCardMinimized(_ minimized: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { cameraCardMinimized = minimized }
     }
 
     private var cameraStageActive: Bool {

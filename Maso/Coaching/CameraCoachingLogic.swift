@@ -503,6 +503,10 @@ enum CameraSessionLayout {
     static func showsExpandedCard(cameraStageOn: Bool, minimized: Bool) -> Bool {
         cameraStageOn && !minimized
     }
+    /// A one-frame capture blip must not swap in the camera-off player.
+    static func showsCameraChrome(policyAllowsStage: Bool, sessionRunning: Bool, unavailable: Bool, alreadyShowing: Bool) -> Bool {
+        policyAllowsStage && !unavailable && (sessionRunning || alreadyShowing)
+    }
     /// Downward travel, in points, that collapses the expanded camera card.
     static let collapseSwipeDistance: CGFloat = 48
     /// Playlist scrolling keeps the drag. The swipe is only for the expanded card.
