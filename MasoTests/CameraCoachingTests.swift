@@ -417,7 +417,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: false, countsReps: true, countdown: false, timed: false))
         XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: true, timed: false))
         XCTAssertTrue(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: false, timed: false))
-        XCTAssertEqual(CameraSessionLayout.demoChromeOrder, ["setupCue", "heartRate", "exerciseHeading"])
+        XCTAssertEqual(CameraSessionLayout.demoChromeOrder, ["heartRate", "exerciseHeading"])
         XCTAssertFalse(CameraSessionLayout.demoChromeUsesBottomGradient)
         XCTAssertFalse(CameraSessionLayout.cameraDemoFillsWidth)
         XCTAssertTrue(CameraSessionLayout.cameraDemoUsesFit)

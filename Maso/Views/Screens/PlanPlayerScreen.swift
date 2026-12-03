@@ -1369,9 +1369,7 @@ struct PlanPlayerScreen: View {
     }
 
     private func cameraDemoChrome(_ exercise: Exercise, seg: Segment) -> some View {
-        let start = coachingStartCue(seg)
         let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
-            ?? start.map { (title: $0.title, detail: $0.detail) }
         return cameraHeadingChrome(exercise: exercise, stepId: seg.stepId) {
             if let cue, !cue.title.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
