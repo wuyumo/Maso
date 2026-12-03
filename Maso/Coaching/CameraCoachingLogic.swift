@@ -465,8 +465,8 @@ enum CameraSessionLayout {
     /// Camera-card demo shows the whole frame with `.fit`. The camera-off player is separate.
     static let cameraDemoFillsWidth = false
     static let cameraDemoUsesFit = true
-    /// Heart rate, then the exercise name row. The setup cue is not shown on the card.
-    static let demoChromeOrder = ["heartRate", "exerciseHeading"]
+    /// Exercise name, then the parameter chip and heart rate on one row.
+    static let demoChromeOrder = ["exerciseHeading", "parameters", "heartRate"]
     /// No blur or dark scrim on the camera demo.
     static let demoChromeUsesBottomGradient = false
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {

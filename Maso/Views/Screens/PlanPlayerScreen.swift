@@ -1296,7 +1296,7 @@ struct PlanPlayerScreen: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("workout.camera.play")
                             }
-                            cameraRestParameterChip()
+                            cameraParameterHeartRow { cameraRestParameterChip() }
                             restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
                             controlsBar(seg: seg, compact: true)
                             sessionTransportRow(compact: true)
@@ -1316,7 +1316,9 @@ struct PlanPlayerScreen: View {
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
                         cameraDemoChromeIfExercise(seg)
                         VStack(spacing: CameraSessionLayout.compactSpacing) {
-                            infoSection(seg: seg, compactParameterEntry: true)
+                            cameraParameterHeartRow {
+                                infoSection(seg: seg, compactParameterEntry: true)
+                            }
                             exerciseProgress.frame(height: 28)
                             controlsBar(seg: seg, compact: true)
                             sessionTransportRow(compact: true)
@@ -1384,8 +1386,6 @@ struct PlanPlayerScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Spacer(minLength: 0)
             }
         }
     }
@@ -1405,12 +1405,17 @@ struct PlanPlayerScreen: View {
         }
     }
 
+    private func cameraParameterHeartRow<Chip: View>(@ViewBuilder chip: () -> Chip) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            chip()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            WorkoutHeartRateButton(embedded: true)
+        }
+    }
+
     private func cameraHeadingChrome<Status: View>(exercise: Exercise, stepId: String, @ViewBuilder status: () -> Status) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 8) {
-                status()
-                WorkoutHeartRateButton(embedded: true)
-            }
+            status()
             PlayerExerciseHeading(
                 exercise: exercise,
                 compact: true,
