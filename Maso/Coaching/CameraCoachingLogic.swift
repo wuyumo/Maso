@@ -538,6 +538,10 @@ enum CameraSessionLayout {
     static let cameraCardOpacity: Double = 1
     /// The camera-on card uses system Liquid Glass on the card view, not a faded shape.
     static let cameraCardUsesSystemGlass = true
+    /// iOS 26 camera card only. `.clear` is the transmissive system glass; other cards stay `.regular`.
+    static let cameraCardGlassStyle = "clear"
+    /// Pre-iOS 26 camera card only. No extra black scrim.
+    static let cameraCardGlassFallback = "ultraThinMaterial"
     /// Camera-on top time and live reps, including colon, slash, and the second number.
     static let cameraOnTopReadoutColorName = "MasoColor.text"
     /// Camera-on exercise video and demo. The glass card is separate.

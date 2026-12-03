@@ -10,6 +10,25 @@ private struct PlayerLayoutBoundsKey: PreferenceKey {
 }
 
 // Training player: one media stage, a top queue, and fixed transport controls.
+private extension View {
+    /// Camera-on sheet only. Glass stays on this view so the continuous corners refract.
+    @ViewBuilder
+    func cameraStageCardGlass(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            if CameraSessionLayout.cameraCardGlassStyle == "clear" {
+                self.glassEffect(.clear, in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        } else if CameraSessionLayout.cameraCardGlassFallback == "ultraThinMaterial" {
+            self.background { shape.fill(.ultraThinMaterial) }
+        } else {
+            self
+        }
+    }
+}
+
 struct PlanPlayerScreen: View {
     @Environment(TrainingSessionStore.self) private var store
     @Environment(DataStore.self) private var data
@@ -1393,7 +1412,7 @@ struct PlanPlayerScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: height)
         .applyIf(CameraSessionLayout.cameraCardUsesSystemGlass) {
-            $0.glassCardBackground(cornerRadius: radius)
+            $0.cameraStageCardGlass(cornerRadius: radius)
         }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .accessibilityIdentifier("workout.camera.card")

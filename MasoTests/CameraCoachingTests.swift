@@ -516,6 +516,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(fresh.isCameraCoachingEnabled)
         XCTAssertEqual(CameraSessionLayout.cameraCardOpacity, 1)
         XCTAssertTrue(CameraSessionLayout.cameraCardUsesSystemGlass)
+        XCTAssertEqual(CameraSessionLayout.cameraCardGlassStyle, "clear")
+        XCTAssertEqual(CameraSessionLayout.cameraCardGlassFallback, "ultraThinMaterial")
         XCTAssertEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.text")
         XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
         XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.5)
