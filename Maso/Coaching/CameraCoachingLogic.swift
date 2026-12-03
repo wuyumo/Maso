@@ -20,8 +20,17 @@ enum CameraCoachingAuthorization: Equatable, Sendable {
 
 enum CameraCoachingPolicy {
     /// The camera stage stays off until the user opts in and the camera is allowed.
-    static func showsCameraStage(enabled: Bool, authorization: CameraCoachingAuthorization, exerciseInProgress: Bool) -> Bool {
-        enabled && authorization == .authorized && exerciseInProgress
+    /// Rest keeps the same stage. A finished session or an inline video does not.
+    static func showsCameraStage(
+        enabled: Bool,
+        authorization: CameraCoachingAuthorization,
+        exerciseInProgress: Bool,
+        resting: Bool = false,
+        sessionCompleted: Bool = false,
+        inlineVideo: Bool = false
+    ) -> Bool {
+        enabled && authorization == .authorized && !sessionCompleted && !inlineVideo
+            && (exerciseInProgress || resting)
     }
 
     /// Permission or hardware failure keeps the normal session and explains why.
@@ -443,6 +452,11 @@ enum CameraSessionLayout {
     static let bottomInset: CGFloat = 6
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
+    /// Pre-glass camera flip control. Glass changes the material, not this side.
+    static let flipButtonSide: CGFloat = 44
+    /// Setup cue and heart rate, then the exercise name row. No scrim behind them.
+    static let demoChromeOrder = ["setupCue", "heartRate", "exerciseHeading"]
+    static let demoChromeUsesBottomGradient = false
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }
@@ -452,6 +466,16 @@ enum CameraSessionLayout {
     static func mediaHeight(cardHeight: CGFloat) -> CGFloat { max(0, cardHeight / 2) }
     /// Camera-off keeps the full parameter bar and the original footer.
     static func keepsCameraOffLayout(cameraStageOn: Bool) -> Bool { !cameraStageOn }
+    static func showsRestCard(cameraStageOn: Bool, segmentIsRest: Bool) -> Bool {
+        cameraStageOn && segmentIsRest
+    }
+    static func showsLiveRepBadge(isExercise: Bool, countsReps: Bool, countdown: Bool, timed: Bool) -> Bool {
+        isExercise && countsReps && !countdown && !timed
+    }
+    /// Expanded camera playlist can be closed from the preview, and the toggle stays.
+    static func playlistCanDismiss(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
+        !cameraStageOn || playlistExpanded
+    }
 }
 
 enum CameraSessionParameterSummary {

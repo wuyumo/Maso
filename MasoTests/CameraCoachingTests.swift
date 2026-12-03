@@ -394,4 +394,43 @@ final class CameraCoachingTests: XCTestCase {
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45"),
             "2/4 · 45")
     }
+
+    func testCameraStageStaysUpDuringRestAndDropsWhenTheSessionEnds() {
+        XCTAssertTrue(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: false, resting: true))
+        XCTAssertTrue(CameraSessionLayout.showsRestCard(cameraStageOn: true, segmentIsRest: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: false, resting: true, sessionCompleted: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: true, resting: false, inlineVideo: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: false, authorization: .authorized, exerciseInProgress: false, resting: true))
+        XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: false, countsReps: true, countdown: false, timed: false))
+        XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: true, timed: false))
+        XCTAssertTrue(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: false, timed: false))
+        XCTAssertEqual(CameraSessionLayout.demoChromeOrder, ["setupCue", "heartRate", "exerciseHeading"])
+        XCTAssertFalse(CameraSessionLayout.demoChromeUsesBottomGradient)
+        XCTAssertTrue(CameraSessionLayout.playlistCanDismiss(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertEqual(CameraSessionLayout.flipButtonSide, 44)
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
+    func testCameraDemoUsesTheSameSourceOrderAsThePlayer() {
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .approvedMotion, stillReady: false,
+            motionFileReady: true, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .approvedMotion)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .approvedMotion, stillReady: false,
+            motionFileReady: false, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .approvedPoster)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .placeholder, stillReady: false,
+            motionFileReady: false, posterReady: false, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .legacyFrames)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: true, presentation: .approvedMotion, stillReady: true,
+            motionFileReady: true, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .customImage)
+    }
 }

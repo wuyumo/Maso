@@ -134,6 +134,31 @@ func demoPresentation(_ id: String) -> CoreExerciseDemos.DemoPresentation {
     ExerciseDemoService.shared.presentation(for: id)
 }
 
+/// One source order for the camera-off player and the camera-on card.
+enum WorkoutDemoSource: Equatable {
+    case customImage, approvedStill, approvedMotion, approvedPoster, legacyFrames, youtubeThumbnail, photo, none
+
+    static func select(
+        hasCustomImage: Bool,
+        presentation: CoreExerciseDemos.DemoPresentation,
+        stillReady: Bool,
+        motionFileReady: Bool,
+        posterReady: Bool,
+        legacyOwned: Bool,
+        youTubeReady: Bool,
+        photoReady: Bool
+    ) -> WorkoutDemoSource {
+        if hasCustomImage { return .customImage }
+        if presentation == .approvedStill, stillReady { return .approvedStill }
+        if presentation == .approvedMotion, motionFileReady { return .approvedMotion }
+        if presentation == .approvedMotion, posterReady { return .approvedPoster }
+        if legacyOwned { return .legacyFrames }
+        if youTubeReady { return .youtubeThumbnail }
+        if photoReady { return .photo }
+        return .none
+    }
+}
+
 /// The player and both exercise-detail heroes share measured bounds, centered
 /// aspect-fill cropping, and media loading. Screen-specific fades stay outside.
 struct FullBleedExerciseImage: View {
@@ -143,27 +168,56 @@ struct FullBleedExerciseImage: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let presentation = demoPresentation(exercise.id)
+            let motionURL = ExerciseDemoService.shared.files[exercise.id]
+            let source = WorkoutDemoSource.select(
+                hasCustomImage: exercise.customImageData != nil,
+                presentation: presentation,
+                stillReady: CoreExerciseDemos.approvedStill(exercise.id) != nil,
+                motionFileReady: motionURL != nil,
+                posterReady: CoreExerciseDemos.thumbnail(exercise.id) != nil,
+                legacyOwned: exercise.imageFolder.map { ExerciseMediaPolicy.ownsLegacy(exercise.id, folder: $0) } ?? false,
+                youTubeReady: ExerciseMediaPolicy.youtubeThumbnail(for: exercise) != nil,
+                photoReady: exercise.photoURL != nil
+            )
             ZStack {
                 LinearGradient(colors: [Color(white: 0.18), MasoColor.background],
                                startPoint: .top, endPoint: .bottom)
-                if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {
-                    ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
-                } else if demoPresentation(exercise.id) == .approvedStill, let image = CoreExerciseDemos.approvedStill(exercise.id) {
-                    ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
-                } else if demoPresentation(exercise.id) == .approvedMotion, let url = ExerciseDemoService.shared.files[exercise.id] {
-                    if url.pathExtension.lowercased() == "gif" {
-                        GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
-                    } else {
-                        GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                switch source {
+                case .customImage:
+                    if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {
+                        ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
                     }
-                } else if demoPresentation(exercise.id) == .approvedMotion, let thumbnail = CoreExerciseDemos.thumbnail(exercise.id) {
-                    ExerciseAspectFillPhoto(image: thumbnail, contentMode: contentMode)
-                } else if let folder = exercise.imageFolder, ExerciseMediaPolicy.ownsLegacy(exercise.id, folder: folder) {
-                    CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
-                } else if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
-                    CachedPhotoImage(urlString: thumbnail.absoluteString, contentMode: contentMode)
-                } else if let photoURL = exercise.photoURL {
-                    CachedPhotoImage(urlString: photoURL, contentMode: contentMode)
+                case .approvedStill:
+                    if let image = CoreExerciseDemos.approvedStill(exercise.id) {
+                        ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+                    }
+                case .approvedMotion:
+                    if let url = motionURL {
+                        if url.pathExtension.lowercased() == "gif" {
+                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                        } else {
+                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                        }
+                    }
+                case .approvedPoster:
+                    if let thumbnail = CoreExerciseDemos.thumbnail(exercise.id) {
+                        ExerciseAspectFillPhoto(image: thumbnail, contentMode: contentMode)
+                    }
+                case .legacyFrames:
+                    if let folder = exercise.imageFolder {
+                        CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
+                    }
+                case .youtubeThumbnail:
+                    if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
+                        CachedPhotoImage(urlString: thumbnail.absoluteString, contentMode: contentMode)
+                    }
+                case .photo:
+                    if let photoURL = exercise.photoURL {
+                        CachedPhotoImage(urlString: photoURL, contentMode: contentMode)
+                    }
+                case .none:
+                    EmptyView()
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

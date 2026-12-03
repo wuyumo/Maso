@@ -754,6 +754,19 @@ struct PlanPlayerScreen: View {
                 }
                 .clipped()
                 .overlay(alignment: .top) {
+                    if cameraOn && playlistExpanded {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(0, geo.size.height - CameraSessionLayout.cardHeight(containerHeight: geo.size.height) - CameraSessionLayout.bottomInset))
+                            .onTapGesture {
+                                playlistExpanded = false
+                            }
+                            .accessibilityLabel("Close exercise list")
+                            .accessibilityIdentifier("workout.camera.playlist.dismiss")
+                    }
+                }
+                .overlay(alignment: .top) {
                     if cameraOn {
                         coachingCameraTopBar(seg)
                             .padding(.top, headerTop)
@@ -946,7 +959,10 @@ struct PlanPlayerScreen: View {
         CameraCoachingPolicy.showsCameraStage(
             enabled: data.settings.isCameraCoachingEnabled,
             authorization: coachingCamera.authorization,
-            exerciseInProgress: seg.isExercise && !inlineYouTubeActive && store.session?.completed != true
+            exerciseInProgress: seg.isExercise,
+            resting: seg.isRest,
+            sessionCompleted: store.session?.completed == true,
+            inlineVideo: inlineYouTubeActive
         ) && coachingCamera.isSessionRunning && !coachingCamera.unavailable
     }
 
@@ -956,7 +972,8 @@ struct PlanPlayerScreen: View {
             return
         }
         coachingCamera.prepare()
-        let show = store.currentSegment?.isExercise == true && !inlineYouTubeActive
+        let segment = store.currentSegment
+        let show = (segment?.isExercise == true || segment?.isRest == true) && !inlineYouTubeActive
         coachingCamera.setRunning(show)
     }
 
@@ -978,7 +995,10 @@ struct PlanPlayerScreen: View {
 
     private func evaluateFormCue() {
         guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
-              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else { return }
+              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else {
+            if store.currentSegment?.isExercise != true { visibleFormCue = nil }
+            return
+        }
         let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
         let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
         guard let cue = formEngine.evaluate(
@@ -1062,10 +1082,10 @@ struct PlanPlayerScreen: View {
     }
 
     private func cameraRepLabel(_ seg: Segment) -> String? {
-        guard case .exercise(let exercise, _, _, let target, _, let duration, let countdown) = seg.kind,
-              !countdown, duration == nil else { return nil }
+        guard case .exercise(let exercise, _, _, let target, _, let duration, let countdown) = seg.kind else { return nil }
         let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
-        guard movement.countsCameraReps else { return nil }
+        guard CameraSessionLayout.showsLiveRepBadge(
+            isExercise: true, countsReps: movement.countsCameraReps, countdown: countdown, timed: duration != nil) else { return nil }
         if let target { return "\(liveRepCount) / \(target)" }
         return "\(liveRepCount)"
     }
@@ -1143,18 +1163,20 @@ struct PlanPlayerScreen: View {
             Spacer(minLength: 8)
             Button { coachingCamera.flip() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
             }
             .nativeGlassButtonStyle()
             .buttonBorderShape(.circle)
-            .controlSize(.regular)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
             .overlay {
                 if emphasizeFlip {
                     Circle().stroke(MasoColor.accent, lineWidth: 2)
                         .allowsHitTesting(false)
                 }
             }
+            .frame(width: CameraSessionLayout.flipButtonSide, alignment: .top)
             .disabled(coachingCamera.isRecording || timelapseExporting)
             .accessibilityLabel("Flip camera")
             .accessibilityIdentifier("workout.camera.flip")
@@ -1170,8 +1192,11 @@ struct PlanPlayerScreen: View {
         let radius = CameraSessionLayout.cornerRadius
         return Group {
             if playlistExpanded {
-                playlistContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    playlistContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    sessionTransportRow(compact: true)
+                }
             } else if seg.isRest {
                 VStack(spacing: CameraSessionLayout.compactSpacing) {
                     if let clip = playableCoachingClip {
@@ -1191,6 +1216,9 @@ struct PlanPlayerScreen: View {
                 }
                 .padding(CameraSessionLayout.compactSpacing + 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .topTrailing) {
+                    WorkoutHeartRateButton(embedded: true)
+                }
             } else {
                 VStack(spacing: 0) {
                     cameraDemo(seg)
@@ -1221,7 +1249,7 @@ struct PlanPlayerScreen: View {
             FullBleedExerciseImage(
                 exercise: exercise,
                 playbackEnabled: !coachingCamera.isRecording,
-                contentMode: .fill
+                contentMode: .fit
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -1242,16 +1270,6 @@ struct PlanPlayerScreen: View {
         let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
             ?? start.map { (title: $0.title, detail: $0.detail) }
         return VStack(alignment: .leading, spacing: 2) {
-            PlayerExerciseHeading(
-                exercise: exercise,
-                compact: true,
-                onDetail: { detailExercise = exercise },
-                onSelectVariant: { selectVariant($0, stepId: seg.stepId) },
-                onRequestReplace: {
-                    replacementUsesAllMuscles = true
-                    replacingStepId = seg.stepId
-                }
-            )
             HStack(alignment: .top, spacing: 8) {
                 if let cue, !cue.title.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1271,14 +1289,22 @@ struct PlanPlayerScreen: View {
                 }
                 WorkoutHeartRateButton(embedded: true)
             }
+            PlayerExerciseHeading(
+                exercise: exercise,
+                compact: true,
+                onDetail: { detailExercise = exercise },
+                onSelectVariant: { selectVariant($0, stepId: seg.stepId) },
+                onRequestReplace: {
+                    replacementUsesAllMuscles = true
+                    replacingStepId = seg.stepId
+                }
+            )
         }
         .padding(.horizontal, 8)
         .padding(.top, 10)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
-        )
+        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workout.camera.intro")
     }
