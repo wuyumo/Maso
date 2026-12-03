@@ -563,8 +563,9 @@ enum CameraSessionLayout {
     static func playlistCanDismiss(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         !cameraStageOn || playlistExpanded
     }
-    /// Same height as `TrainingMiniBar`'s default bar. Camera-off never uses it.
-    static let minimizedBarHeight: CGFloat = 56
+    /// Same height the home `TrainingMiniBar` uses. Width stays separate.
+    static var minimizedBarHeight: CGFloat { TrainingMiniBar.barHeight }
+    static let collapsedBarUsesTrainingMiniBar = true
     /// Home bar's trailing inset. Wider than the expanded card so the capsule stays inside the display corners.
     static let minimizedBarHorizontalInset: CGFloat = 32
     /// Extra clearance under the collapsed camera bar. The expanded card keeps `bottomInset`.

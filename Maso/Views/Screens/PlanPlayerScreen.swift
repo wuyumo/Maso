@@ -1277,9 +1277,8 @@ struct PlanPlayerScreen: View {
                     onTap: { setCameraCardMinimized(false) },
                     onAdvance: { handlePrimary(seg: seg) },
                     onTogglePlay: { store.togglePlay() },
-                    controlHeight: CameraSessionLayout.minimizedBarHeight
+                    maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: width)
                 )
-                .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: width))
                 .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
                 .accessibilityIdentifier("workout.camera.card.minimized")
             } else {

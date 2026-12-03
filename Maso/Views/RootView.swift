@@ -932,7 +932,10 @@ struct RootView: View {
             navigationPath.append(.coach)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            if height > 0 { homeFooterControlHeight = height }
+            if height > 0 {
+                homeFooterControlHeight = height
+                TrainingMiniBar.barHeight = height
+            }
         }
         .accessibilityLabel("AI Coach")
         .accessibilityIdentifier("home.coach")
@@ -1041,8 +1044,7 @@ struct RootView: View {
                 isCrossExercise: isCrossExerciseRest(seg),
                 onTap: { playerPresented = true },
                 onAdvance: { session.advance { rec in data.recordSet(rec) } },
-                onTogglePlay: { session.togglePlay() },
-                controlHeight: homeFooterControlHeight
+                onTogglePlay: { session.togglePlay() }
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
