@@ -134,7 +134,7 @@ enum CoachingAudioRoute {
     }
 
     static func hasExternalOutput(ports: [AVAudioSession.Port]) -> Bool {
-        ports.contains(isExternal)
+        ports.contains(where: isExternal)
     }
 
     static var currentHasExternalOutput: Bool {
