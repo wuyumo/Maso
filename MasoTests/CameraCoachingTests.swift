@@ -503,7 +503,7 @@ final class CameraCoachingTests: XCTestCase {
             .customImage)
     }
 
-    func testSessionCameraSwitchDoesNotChangeTheSettingsDefault() {
+    func testSessionCameraSwitchDoesNotChangeTheSettingsDefault() throws {
         let fresh = UserSettings()
         XCTAssertFalse(fresh.isCameraCoachingEnabled)
         XCTAssertFalse(CameraStageSwitch.sessionEnabled(settingsEnabled: fresh.isCameraCoachingEnabled, override: nil))
@@ -532,9 +532,23 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: false))
         XCTAssertFalse(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: true))
         XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextStyle, "headline")
-        XCTAssertEqual(ExerciseTutorialControl.symbol, "play.rectangle.fill")
+        XCTAssertEqual(ExerciseTutorialControl.symbol, "YouTubeIcon")
+        XCTAssertNotEqual(ExerciseTutorialControl.symbol, "play.rectangle.fill")
         XCTAssertEqual(ExerciseTutorialControl.placement, "hero.bottomTrailing")
         XCTAssertEqual(ExerciseTutorialControl.iconSize, 22)
+        XCTAssertTrue(ExerciseTutorialControl.playsInHero)
+        XCTAssertEqual(ExerciseTutorialControl.letterboxFill, "MasoColor.background")
+        let svg = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Maso/Assets.xcassets/YouTubeIcon.imageset/youtube-icon.svg"), encoding: .utf8)
+        XCTAssertTrue(svg.contains("fill=\"#f00\""))
+        XCTAssertTrue(svg.contains("fill=\"#fff\""))
+        XCTAssertFalse(svg.contains("play.rectangle"))
+        let full = CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 10, weight: "40 kg", duration: "0:45")
+        XCTAssertEqual(full, "2/4 · ×10 · 40 kg · 0:45")
+        XCTAssertFalse(full.contains("…"))
+        XCTAssertTrue(CameraSessionLayout.cameraParameterEntryShowsFullText)
+        XCTAssertTrue(CameraSessionLayout.cameraParameterEntryPresentsExistingSheet)
         XCTAssertEqual(CameraStageSwitch.shrinkPlacement, "player.topTrailing")
         XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: false))
         XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: true))

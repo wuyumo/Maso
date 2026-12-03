@@ -527,6 +527,10 @@ enum CameraSessionLayout {
     static let cameraDemoFollowsCardOpacity = false
     /// Extra space under the expanded card's controls. The card's screen inset stays `bottomInset`.
     static let cameraCardContentBottomInset: CGFloat = 16
+    /// Camera-on parameter entry shows the full summary, including every part, with no truncation.
+    static let cameraParameterEntryShowsFullText = true
+    /// The entry opens the existing exercise-parameter sheet (`EditCurrentStepSheet`).
+    static let cameraParameterEntryPresentsExistingSheet = true
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
     static func showsTransportRow(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     /// Session elapsed time sits in the center of the camera top bar. Camera-off keeps it in the transport row.

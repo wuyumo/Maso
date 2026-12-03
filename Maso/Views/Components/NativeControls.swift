@@ -315,8 +315,26 @@ struct ExerciseMediaHero: View {
     let width: CGFloat
     var allowsYouTubePlayback = true
     var showsTutorial = true
+    @State private var inlinePlayback: WorkoutYouTubePlayback?
+
+    private var showsYouTubeButton: Bool {
+        showsTutorial && allowsYouTubePlayback && ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil
+    }
+
     var body: some View {
-        FullBleedExerciseImage(exercise: exercise)
+        ZStack {
+            if ExerciseTutorialControl.playsInHero, let inlinePlayback {
+                MasoColor.background
+                PlayerInlineYouTubeView(videoID: inlinePlayback.videoID ?? "",
+                                         sourceURL: exercise.videoURL ?? URL(string: "https://www.youtube.com")!,
+                                         playback: inlinePlayback)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("exercise.youtube.player")
+            } else {
+                FullBleedExerciseImage(exercise: exercise)
+            }
+        }
             .frame(width: width, height: Self.height(for: exercise, width: width))
             .clipped()
             #if DEBUG
@@ -327,9 +345,29 @@ struct ExerciseMediaHero: View {
             .accessibilityIdentifier("exercise.media.hero")
             .detailHeroFade()
             .overlay(alignment: .bottomTrailing) {
-                if showsTutorial, allowsYouTubePlayback, ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil, let url = exercise.videoURL {
-                    ExerciseYouTubeLink(url: url, exercise: exercise, iconOnly: true, iconSize: ExerciseTutorialControl.iconSize)
-                        .padding(16)
+                if showsYouTubeButton {
+                    Button {
+                        if inlinePlayback != nil {
+                            inlinePlayback?.stop()
+                            inlinePlayback = nil
+                        } else {
+                            let playback = WorkoutYouTubePlayback()
+                            playback.select(exercise: exercise)
+                            inlinePlayback = playback
+                        }
+                    } label: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: ExerciseTutorialControl.iconSize, height: ExerciseTutorialControl.iconSize)
+                            .frame(width: 44, height: 44)
+                            .glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(16)
+                    .accessibilityLabel(Text(inlinePlayback == nil
+                        ? NSLocalizedString("Watch tutorial", comment: "")
+                        : NSLocalizedString("Close", comment: "")))
                     .accessibilityIdentifier("exercise.youtube")
                 }
             }
@@ -576,9 +614,15 @@ struct PreferenceDismissalObserver: UIViewControllerRepresentable {
 
 /// Shared direct demonstration link used in the exercise hero and active player.
 enum ExerciseTutorialControl {
-    static let symbol = "play.rectangle.fill"
+    /// Asset catalog name of the official YouTube full-color icon (`video-youtube-red`).
+    static let symbol = "YouTubeIcon"
     static let placement = "hero.bottomTrailing"
     static let iconSize: CGFloat = 22
+    /// Tapping the hero control replaces the hero media with the existing inline player.
+    static let playsInHero = true
+    /// Landscape letterbox uses the design-system stage background (`#121212`), the same
+    /// fill active training and media fades already use. Not a third color.
+    static let letterboxFill = "MasoColor.background"
 }
 
 struct ExerciseYouTubeLink: View {
@@ -612,15 +656,31 @@ struct ExerciseYouTubeLink: View {
         } label: {
             Group {
                 if iconOnly {
-                    Image(systemName: ExerciseTutorialControl.symbol)
-                        .font(.system(size: iconSize, weight: .semibold))
+                    Image(ExerciseTutorialControl.symbol)
+                        .resizable()
+                        .renderingMode(.original)
+                        .frame(width: iconSize, height: iconSize)
                         .frame(width: 44, height: 44)
                         .glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
                 } else if compact {
-                    Label("Watch tutorial", systemImage: "play.rectangle.fill")
-                        .fixedSize(horizontal: true, vertical: false)
+                    Label {
+                        Text("Watch tutorial")
+                    } icon: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: iconSize, height: iconSize)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 } else {
-                    Label("Watch tutorial", systemImage: "play.rectangle.fill")
+                    Label {
+                        Text("Watch tutorial")
+                    } icon: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: iconSize, height: iconSize)
+                    }
                         .font(Font.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .glassCapsuleButtonBackground(tint: .white.opacity(0.12), fallback: MasoColor.surfaceHi)

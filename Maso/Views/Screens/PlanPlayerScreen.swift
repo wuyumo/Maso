@@ -1347,7 +1347,7 @@ struct PlanPlayerScreen: View {
                             WorkoutHeartRateButton()
                         }
                         .padding(.horizontal, MasoMetrics.cardPadding)
-                        infoSection(seg: seg, showsHeading: true)
+                        infoSection(seg: seg, compactParameterEntry: true, showsHeading: true)
                         exerciseProgress.frame(height: 28)
                             .padding(.horizontal, MasoMetrics.cardPadding)
                         controlsBar(seg: seg, compact: false)
@@ -2224,7 +2224,8 @@ private struct CameraParameterChip: View {
             HStack(spacing: 6) {
                 Text(summary)
                     .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
             }
@@ -2234,7 +2235,6 @@ private struct CameraParameterChip: View {
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("workout.camera.parameters")
     }
@@ -2308,7 +2308,18 @@ private struct ExerciseInfo: View {
     var body: some View {
         Group {
             if compactParameterEntry {
-                CameraParameterChip(summary: compactSummary) { editOpen = true }
+                PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading, expandsParameters: true) {
+                    if hideHeading {
+                        EmptyView()
+                    } else {
+                        PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                                              onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
+                    }
+                } status: {
+                    EmptyView()
+                } parameters: {
+                    CameraParameterChip(summary: compactSummary) { editOpen = true }
+                }
             } else {
                 PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading) {
                     if hideHeading {
@@ -4660,6 +4671,8 @@ private enum PlayerExerciseInfoMetrics {
 private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters: View>: View {
     let compact: Bool
     var showsHeading = true
+    /// Camera-on parameter entry: keep the full summary visible instead of the fixed metric row.
+    var expandsParameters = false
     @ViewBuilder let heading: () -> Heading
     @ViewBuilder let status: () -> Status
     @ViewBuilder let parameters: () -> Parameters
@@ -4673,7 +4686,8 @@ private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters:
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["heading": $0] }
             }
             if !compact {
-                parameters().frame(height: PlayerExerciseInfoMetrics.parameterHeight)
+                parameters()
+                    .frame(height: expandsParameters ? nil : PlayerExerciseInfoMetrics.parameterHeight)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["parameters": $0] }
             }
         }
