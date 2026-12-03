@@ -61,7 +61,7 @@
 	<key>MasoClientToken</key>
 	<string>$(MASO_CLIENT_TOKEN)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Masso uses the camera for workout sharing, body photos for AI training suggestions, and meal photos you choose to analyze for nutrition tracking.</string>
+	<string>Masso uses the camera for workout sharing, body photos for AI training suggestions, and meal photos you choose to analyze for nutrition tracking. You can also turn on an on-device camera view during a workout. That video stays on this iPhone.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Masso reads weight, height, steps, energy, sleep, workouts and workout heart rate from Apple Health for your profile, local reports and personal rest reminders.</string>
 	<key>NSHealthUpdateUsageDescription</key>

@@ -447,6 +447,11 @@ struct UserSettings: Codable, Sendable {
     /// (退后台也复位, 防 isIdleTimerDisabled 泄漏耗电).
     var keepScreenAwakeDuringWorkout: Bool = true
 
+    /// Optional camera stage for the set in progress. Missing on older profiles, and off
+    /// until the user turns it on, so an existing workout looks the same.
+    var cameraCoachingEnabled: Bool? = nil
+    var isCameraCoachingEnabled: Bool { cameraCoachingEnabled ?? false }
+
     /// Explicit same-family variant choices, local to this settings snapshot.
     /// Key: programming-group ID (flat bench is not incline or close-grip).
     /// Value: the variant exercise ID the user confirmed.

@@ -1,5 +1,5 @@
 /* 权限弹窗 purpose strings — 中文 (审核与中文用户可见) */
-"NSCameraUsageDescription" = "Masso 使用相机拍摄训练分享照片，或拍摄你主动发送给 AI 的身体照片以获取训练建议。";
+"NSCameraUsageDescription" = "Masso 使用相机拍摄训练分享照片，或拍摄你主动发送给 AI 的身体照片以获取训练建议。你也可以在训练时打开机内相机画面，录像只保存在这台 iPhone 上。";
 "NSHealthUpdateUsageDescription" = "Masso 将你完成的训练保存到 Apple 健身，显示在你的活动圆环和健康时间线中。";
 "NSPhotoLibraryUsageDescription" = "Masso 使用你选择的照片进行训练分享或提供 AI 训练建议。";
 

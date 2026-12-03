@@ -219,6 +219,9 @@ struct SetRecord: Identifiable, Hashable, Codable, Sendable {
     var sixRMReference: SixRMReference? = nil
     /// True only when this completed load was a real entry, not an unconfirmed estimate.
     var manualLoad: Bool? = nil
+    /// Camera-coaching clip for this set, relative to Documents. Nil when the set was not recorded.
+    /// The file is the camera only; the player UI is not burned in. Missing on older records.
+    var coachingVideoRelativePath: String? = nil
     var hasConfirmedSixRM: Bool {
         sixRMReference?.protocolID == "bench-press-6rm-2013-v1" && reps == 6
             && weight == sixRMReference?.kilograms && (weight ?? 0) > 0

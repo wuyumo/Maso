@@ -1,5 +1,5 @@
 /* Localized iOS permission descriptions. */
-"NSCameraUsageDescription" = "Masso usa la cámara para compartir entrenamientos, tomar fotos del cuerpo para sugerencias de entrenamiento con IA y fotografiar comidas para analizar su nutrición.";
+"NSCameraUsageDescription" = "Masso usa la cámara para compartir entrenamientos, tomar fotos del cuerpo para sugerencias de entrenamiento con IA y fotografiar comidas para analizar su nutrición. Durante el entrenamiento también puedes mostrar la cámara en el iPhone. El vídeo permanece en este iPhone.";
 "NSHealthShareUsageDescription" = "Masso lee peso, altura, pasos, energía, sueño, entrenamientos y pulso del ejercicio de Apple Health para tu perfil, informes locales y avisos personales de descanso.";
 "NSHealthUpdateUsageDescription" = "Masso guarda tus entrenamientos completados en Apple Fitness para que aparezcan en tus anillos de Actividad y en la cronología de Salud.";
 "NSPhotoLibraryUsageDescription" = "Masso usa las fotos que eliges para compartir entrenamientos y recibir sugerencias de entrenamiento con IA.";

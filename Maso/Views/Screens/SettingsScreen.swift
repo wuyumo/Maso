@@ -97,10 +97,23 @@ struct SettingsScreen: View {
                         get: { data.settings.showCalendarRecovery ?? false },
                         set: { data.settings.showCalendarRecovery = $0; data.save() }
                     )).toggleStyle(.switch).tint(MasoColor.toggleAccent)
+                    Toggle("Camera coaching", isOn: Binding(
+                        get: { data.settings.isCameraCoachingEnabled },
+                        set: { on in
+                            data.settings.cameraCoachingEnabled = on
+                            data.save()
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .tint(MasoColor.toggleAccent)
+                    .accessibilityIdentifier("settings.cameraCoaching")
                 } header: {
                     Text("Training")
                 } footer: {
-                    Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
+                        Text("Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. Cues are spoken only when headphones or another audio device is connected.")
+                    }
                 }
 
                 .onChange(of: data.settings.globalExerciseParamSyncEnabled) { _, on in

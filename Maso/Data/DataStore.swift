@@ -51,6 +51,9 @@ final class DataStore {
     var aiTodayPlanEditedAt: Date? = nil
     /// 最近一次今日 AI 生成是否失败 (网络/服务) — TodayScreen 据此露出"够不到 AI,已用推荐·重试"提示.
     var aiTodayFailed: Bool = false
+    /// Clip armed by the camera stage for the set currently being filmed.
+    /// recordSet stamps it onto the matching SetRecord, including watch and timer advances.
+    var pendingCoachingClip: PendingCoachingClip?
     /// 引导首次 AI 生成 (generateFirstPlanViaAI) 的 in-flight 标记 — 弱网下过渡页 9s 兜底先落地,
     /// 首次调用 (timeout 45s) 仍在飞时 RootView 的 refreshAIWorkoutIfNeeded (启动 task / 回前台)
     /// 会并发双跑, 后者的普通结果覆盖带 focusNote 的首次结果. 起飞置位 / 落地复位 (defer 保证),
@@ -1305,6 +1308,7 @@ final class DataStore {
 
     /// A plan may be used repeatedly on the same day. Never discard by plan/day or elapsed time.
     func discardWorkout(_ session: TrainingSessionStore.Session, recordIDs: Set<String>) {
+        sets.filter { recordIDs.contains($0.id) }.forEach(deleteCoachingVideo)
         sets.removeAll { recordIDs.contains($0.id) }
         reconcileFullBodyLoadAnchor()
         let completionID = "\(session.planId)|\(session.startedAt.timeIntervalSince1970)"
@@ -1316,6 +1320,7 @@ final class DataStore {
     /// Playback undo removes only the record created by that transition.
     func removeSetRecord(id: String) {
         guard let index = sets.firstIndex(where: { $0.id == id }) else { return }
+        deleteCoachingVideo(sets[index])
         sets.remove(at: index)
         reconcileFullBodyLoadAnchor()
         save()
@@ -1326,6 +1331,7 @@ final class DataStore {
         if let idx = sets.firstIndex(where: {
             $0.exerciseId == exerciseId && $0.planId == planId && $0.performedAt >= since
         }) {
+            deleteCoachingVideo(sets[idx])
             sets.remove(at: idx)
             reconcileFullBodyLoadAnchor()
             save()
@@ -1342,6 +1348,7 @@ final class DataStore {
         while removed < count, idx < sets.count {
             let r = sets[idx]
             if r.exerciseId == exerciseId && r.planId == planId && r.performedAt >= since {
+                deleteCoachingVideo(r)
                 sets.remove(at: idx)
                 removed += 1
             } else {
@@ -1354,10 +1361,21 @@ final class DataStore {
         }
     }
 
+    private func deleteCoachingVideo(_ record: SetRecord) {
+        guard let path = record.coachingVideoRelativePath else { return }
+        CoachingRecordingStore.delete(relativePath: path)
+    }
+
     /// 记录新的一组 — 同时:
     ///   1. 把 plan.lastUsedAt 推进到这次的时间 (用于 pickTodayPlan 的 LRU 排序)
     ///   2. 更新 plan.updatedAt
     func recordSet(_ record: SetRecord) {
+        var record = record
+        if let pending = pendingCoachingClip,
+           pending.stepID == record.stepID, pending.setNumber == record.setNumber {
+            record.coachingVideoRelativePath = pending.path
+            pendingCoachingClip = nil
+        }
         // workout_day_first: 当这条 set 让"有训练记录的日历日"集合首次新增这一天时, 报一次
         // (drives 留存"returned" 信号). 用插入前后的 distinct-day count 判断, 无 PII.
         let beforeDays = completedWorkoutCount

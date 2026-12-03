@@ -96,6 +96,14 @@ struct PlanPlayerScreen: View {
     @State private var pendingReplacement: (stepId: String, exerciseId: String)? = nil
     /// "+ Add exercise" footer (在 playlist 末尾) → 弹 ExercisePickerSheet, 选完调 store.appendStep.
     @State private var addStepPickerOpen: Bool = false
+    @StateObject private var coachingCamera = CoachingCameraController()
+    @State private var formEngine = FormCueEngine()
+    @State private var coachingClip = CoachingClipLedger()
+    @State private var visibleFormCue: FormCue?
+    @State private var formCueToken = 0
+    @State private var spokenCueKey: String?
+    @State private var cameraNoticeDismissed = false
+    @State private var clipToPlay: CoachingClipLink?
     /// P0#5-①: 休息屏"刚才: 8 × 55 kg · 调整"入口 — 存正在修正的那条 SetRecord, 弹 AdjustLastSetSheet.
     @State private var adjustingRecord: SetRecord? = nil
     // ("已记录 · 撤销" toast 已整体移除 — owner 反馈气泡干扰; 误记补救走休息屏"刚才 · Adjust".)
@@ -587,7 +595,17 @@ struct PlanPlayerScreen: View {
     }
 
     private func activePlayer(seg: Segment) -> some View {
-        VStack(spacing: 0) {
+        let cameraOn = cameraCoachingStageOn(seg)
+        return ZStack {
+            if cameraOn {
+                CoachingCameraPreview(session: coachingCamera.session, mirrored: coachingCamera.facing == .front)
+                    .ignoresSafeArea()
+                    .accessibilityIdentifier("workout.camera.preview")
+                CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+            VStack(spacing: 0) {
             GeometryReader { geo in
                 let headerTop = topSafeArea + Self.handleClearance + 8
                 let infoHeight = min(playerInfoHeight, 300)
@@ -610,6 +628,15 @@ struct PlanPlayerScreen: View {
                 let needsSideFade = (geo.size.width - mediaSide) > 1
                 let sideFadeEnd: CGFloat = 0.18
                 ZStack(alignment: .topLeading) {
+                    if cameraOn {
+                        Color.clear
+                            .frame(width: mediaSide, height: mediaSide)
+                            .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["media": $0] }
+                            .position(x: geo.size.width / 2, y: mediaTop + mediaSide / 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    if !cameraOn {
                     trainingMediaBackdrop
                         .frame(width: geo.size.width, height: backdropHeight)
                         .clipped()
@@ -654,6 +681,7 @@ struct PlanPlayerScreen: View {
                         .accessibilityHidden(playlistExpanded || inlineYouTubeActive)
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("workout.media.square")
+                    }
 
                     if !playlistExpanded {
                         Color.clear.contentShape(Rectangle())
@@ -670,11 +698,30 @@ struct PlanPlayerScreen: View {
                                 Color.clear
                             }
                         } else if seg.isRest {
+                            if let clip = playableCoachingClip {
+                                Button { clipToPlay = clip } label: {
+                                    Label("Play clip", systemImage: "play.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background {
+                                            ZStack {
+                                                Capsule().fill(.ultraThinMaterial)
+                                                Capsule().fill(Color.black.opacity(0.28))
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.bottom, 8)
+                                .accessibilityIdentifier("workout.camera.play")
+                            }
                             restNextExerciseHint(seg: seg)
                         } else {
                             infoSection(seg: seg)
                         }
                     }
+                    .shadow(color: cameraOn ? .black.opacity(0.85) : .clear, radius: 12, y: 2)
                     .frame(width: geo.size.width, height: infoHeight)
                     .offset(y: max(headerTop, geo.size.height - infoHeight))
                     // Preserve parameter anchors so the overlaid progress never changes position.
@@ -693,9 +740,24 @@ struct PlanPlayerScreen: View {
 
                 }
                 .clipped()
+                .overlay(alignment: .top) {
+                    if cameraOn {
+                        coachingCameraTopBar(seg)
+                            .padding(.top, headerTop)
+                            .padding(.horizontal, 16)
+                    }
+                }
             }
             VStack(spacing: 0) {
-                Color.clear.frame(height: 26).allowsHitTesting(false)
+                if cameraOn {
+                    CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
+                        toggleCoachingRecording(seg)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+                } else {
+                    Color.clear.frame(height: 26).allowsHitTesting(false)
+                }
                 controlsBar(seg: seg)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["controls": $0] }
                     .accessibilityElement(children: .contain)
@@ -760,8 +822,81 @@ struct PlanPlayerScreen: View {
             }
             .padding(.top, 8)
             .padding(.bottom, max(12, bottomSafeArea) + 20)
-            .background(MasoColor.background)
+            .background {
+                if cameraOn {
+                    LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                } else {
+                    MasoColor.background
+                }
+            }
+            }
+            if CameraCoachingPolicy.showsCameraFallback(
+                enabled: data.settings.isCameraCoachingEnabled,
+                authorization: coachingCamera.authorization,
+                unavailable: coachingCamera.unavailable), !cameraNoticeDismissed {
+                VStack {
+                    cameraCoachingNotice
+                    Spacer()
+                }
+                .allowsHitTesting(true)
+            }
         }
+        .environment(\.cameraCoachingGlass, cameraOn)
+        .preferredColorScheme(cameraOn ? .dark : nil)
+        .onAppear {
+            syncCoachingCamera()
+            speakCoachingStart()
+        }
+        .onDisappear {
+            if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
+                data.pendingCoachingClip = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    CoachingRecordingStore.delete(relativePath: path)
+                }
+            } else {
+                coachingClip.clear()
+            }
+            coachingCamera.stopRecording()
+            coachingCamera.stop()
+            SpeechManager.shared.stop()
+        }
+        .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
+            cameraNoticeDismissed = false
+            spokenCueKey = nil
+            syncCoachingCamera()
+        }
+        .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
+        .onChange(of: coachingCamera.isSessionRunning) { _, running in
+            if running { speakCoachingStart() }
+        }
+        .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
+        .onChange(of: store.currentSegment?.id) { _, _ in
+            if data.pendingCoachingClip == nil {
+                coachingClip.clear()
+            } else {
+                abandonUnconsumedClip()
+                data.pendingCoachingClip = nil
+            }
+            visibleFormCue = nil
+            syncCoachingCamera()
+            if store.currentSegment?.isExercise == true {
+                speakCoachingStart()
+            } else {
+                SpeechManager.shared.stop()
+            }
+        }
+        .onChange(of: playlistExpanded) { _, _ in syncCoachingCamera() }
+        .onChange(of: youtubeExerciseID) { _, _ in syncCoachingCamera() }
+        .onChange(of: coachingCamera.joints) { _, _ in evaluateFormCue() }
+        .onChange(of: coachingCamera.clipFinishToken) { _, _ in
+            handleClipFinished(coachingCamera.lastClipSucceeded)
+        }
+        .task(id: formCueToken) {
+            guard formCueToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(4))
+            visibleFormCue = nil
+        }
+        .sheet(item: $clipToPlay) { CoachingClipPlayer(url: $0.url) }
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
                 if inlineYouTubeActive, !playlistExpanded,
@@ -812,6 +947,174 @@ struct PlanPlayerScreen: View {
             }
             .zIndex(20)
         }
+    }
+
+    private func cameraCoachingStageOn(_ seg: Segment) -> Bool {
+        CameraCoachingPolicy.showsCameraStage(
+            enabled: data.settings.isCameraCoachingEnabled,
+            authorization: coachingCamera.authorization,
+            exerciseInProgress: seg.isExercise && !playlistExpanded && !inlineYouTubeActive && store.session?.completed != true
+        ) && coachingCamera.isSessionRunning && !coachingCamera.unavailable
+    }
+
+    private func syncCoachingCamera() {
+        guard data.settings.isCameraCoachingEnabled, store.session != nil, store.session?.completed != true else {
+            coachingCamera.stop()
+            return
+        }
+        coachingCamera.prepare()
+        let show = store.currentSegment?.isExercise == true && !playlistExpanded && !inlineYouTubeActive
+        coachingCamera.setRunning(show)
+    }
+
+    private func speakCoachingStart() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
+              case .exercise(let exercise, let setNumber, _, _, _, _, _) = seg.kind else { return }
+        let key = "\(seg.id)#\(setNumber)"
+        guard spokenCueKey != key else { return }
+        spokenCueKey = key
+        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput).speak else { return }
+        let cue = CoachingCueCatalog.startCue(
+            exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
+            languageCode: LanguageManager.currentLanguageCode)
+        SpeechManager.shared.speak(
+            steps: [cue.title, cue.detail],
+            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
+            source: "camera-coaching-\(key)")
+    }
+
+    private func evaluateFormCue() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
+              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else { return }
+        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
+        guard let cue = formEngine.evaluate(
+            movement: movement, facing: coachingCamera.facing, frame: frame,
+            now: Date(), languageCode: LanguageManager.currentLanguageCode) else { return }
+        visibleFormCue = cue
+        formCueToken += 1
+        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput).speak else { return }
+        SpeechManager.shared.speak(
+            steps: [cue.title, cue.detail],
+            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
+            source: "camera-form-\(cue.id)")
+    }
+
+    private func toggleCoachingRecording(_ seg: Segment) {
+        guard case .exercise(_, let setNumber, _, _, _, _, _) = seg.kind else { return }
+        if coachingCamera.isRecording {
+            coachingCamera.stopRecording()
+            return
+        }
+        let relative = CoachingRecordingStore.relativePath(setKey: "\(seg.stepId)-\(setNumber)-\(UUID().uuidString)")
+        guard let url = try? CoachingRecordingStore.prepareFile(relativePath: relative) else { return }
+        if let previous = coachingClip.takeUnconsumed() {
+            CoachingRecordingStore.delete(relativePath: previous)
+        }
+        coachingClip.arm(stepID: seg.stepId, setNumber: setNumber, relativePath: relative)
+        data.pendingCoachingClip = PendingCoachingClip(stepID: seg.stepId, setNumber: setNumber, path: relative)
+        coachingCamera.startRecording(to: url, relativePath: relative)
+    }
+
+    private func abandonUnconsumedClip() {
+        guard let path = coachingClip.takeUnconsumed() else { return }
+        coachingCamera.stopRecording()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            CoachingRecordingStore.delete(relativePath: path)
+        }
+    }
+
+    private func handleClipFinished(_ succeeded: Bool) {
+        guard !succeeded, let path = coachingCamera.activeRelativePath else { return }
+        CoachingRecordingStore.delete(relativePath: path)
+        if coachingClip.relativePath == path { coachingClip.clear() }
+        if let index = data.sets.firstIndex(where: { $0.coachingVideoRelativePath == path }) {
+            data.sets[index].coachingVideoRelativePath = nil
+            data.save()
+        }
+    }
+
+    private func coachingStartCue(_ seg: Segment) -> CoachingCue? {
+        guard case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else { return nil }
+        return CoachingCueCatalog.startCue(
+            exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
+            languageCode: LanguageManager.currentLanguageCode)
+    }
+
+    private func coachingCameraTopBar(_ seg: Segment) -> some View {
+        let start = coachingStartCue(seg)
+        let emphasizeFlip = (start?.movement == .hinge || start?.movement == .row) && coachingCamera.facing == .front
+        return HStack(alignment: .top, spacing: 12) {
+            if let form = visibleFormCue {
+                CoachingCueCard(title: form.title, detail: form.detail)
+            } else if let start {
+                CoachingCueCard(title: start.title, detail: start.detail)
+            }
+            Spacer(minLength: 8)
+            Button { coachingCamera.flip() } label: {
+                Image(systemName: "arrow.triangle.2.circlepath.camera")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        ZStack {
+                            Circle().fill(.ultraThinMaterial)
+                            Circle().fill(Color.black.opacity(0.28))
+                            if emphasizeFlip { Circle().stroke(MasoColor.accent, lineWidth: 2) }
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .disabled(coachingCamera.isRecording)
+            .accessibilityLabel("Flip camera")
+            .accessibilityIdentifier("workout.camera.flip")
+        }
+    }
+
+    private var cameraCoachingNotice: some View {
+        let denied = coachingCamera.authorization == .denied
+        return HStack(alignment: .top, spacing: 10) {
+            Group {
+                if denied {
+                    Text("Camera coaching needs the camera. This workout continues without it.")
+                } else {
+                    Text("The camera isn't available, so this workout continues without it.")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if denied {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            Button { cameraNoticeDismissed = true } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        }
+        .padding(12)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.35))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, topSafeArea + 12)
+        .accessibilityIdentifier("workout.camera.unavailable")
+    }
+
+    private var playableCoachingClip: CoachingClipLink? {
+        guard let path = completedSessionSets.last(where: { $0.coachingVideoRelativePath != nil })?.coachingVideoRelativePath,
+              let url = CoachingRecordingStore.fileURL(relativePath: path),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return CoachingClipLink(url: url)
     }
 
     /// Equal-width segments follow action occurrences, never muscle or exercise IDs.
@@ -1063,6 +1366,8 @@ struct PlanPlayerScreen: View {
             store.togglePlay()
         case .exercise(_, _, _, _, _, _, false):
             // ✓ 记组. (撤销 toast 已移除 — owner 反馈气泡干扰; 误记走休息屏"刚才 · Adjust" 修正.)
+            // The armed clip is stamped in recordSet so a watch tap or countdown uses the same file.
+            if coachingCamera.isRecording { coachingCamera.stopRecording() }
             store.advance { rec in data.recordSet(rec) }
         default:
             store.advance { rec in data.recordSet(rec) }
@@ -4048,7 +4353,9 @@ private struct PlayerParameterPanel<Content: View>: View {
     let title: LocalizedStringKey
     let onEdit: () -> Void
     @ViewBuilder let content: () -> Content
+    @Environment(\.cameraCoachingGlass) private var cameraCoachingGlass
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content()
             .zIndex(1)
             .foregroundStyle(MasoColor.text)
@@ -4057,9 +4364,10 @@ private struct PlayerParameterPanel<Content: View>: View {
             .frame(maxWidth: .infinity, minHeight: 84)
             .background {
                 Button(action: onEdit) {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(.white.opacity(0.06))
-                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                    shape
+                        .fill(cameraCoachingGlass ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.white.opacity(0.06)))
+                        .overlay { if cameraCoachingGlass { shape.fill(Color.black.opacity(0.38)) } }
+                        .contentShape(shape)
                 }
                 .buttonStyle(.plain)
                 .zIndex(0)
