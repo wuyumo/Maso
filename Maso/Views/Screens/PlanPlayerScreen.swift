@@ -2155,7 +2155,7 @@ private struct ExerciseInfo: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(compactSummary)
-                            .font(.callout.weight(.semibold).monospacedDigit())
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
                             .lineLimit(1)
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
