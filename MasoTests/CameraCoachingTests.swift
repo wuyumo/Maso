@@ -415,6 +415,19 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
     }
 
+    func testCameraCardCanMinimizeWithoutChangingTheCameraOffPlayer() {
+        XCTAssertTrue(CameraSessionLayout.showsExpandedCard(cameraStageOn: true, minimized: false))
+        XCTAssertFalse(CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: false))
+        XCTAssertTrue(CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: true))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: true, minimized: true))
+        XCTAssertEqual(CameraSessionLayout.minimizedBarHeight, 56)
+        XCTAssertEqual(CameraSessionLayout.cardHeight(containerHeight: 844), 422)
+        XCTAssertFalse(CameraSessionLayout.showsMinimizedBar(cameraStageOn: false, minimized: true))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: false, minimized: false))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: false, minimized: true))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
     func testCameraDemoUsesTheSameSourceOrderAsThePlayer() {
         XCTAssertEqual(WorkoutDemoSource.select(
             hasCustomImage: false, presentation: .approvedMotion, stillReady: false,

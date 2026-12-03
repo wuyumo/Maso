@@ -72,6 +72,8 @@ struct PlanPlayerScreen: View {
     @ScaledMetric(relativeTo: .body) private var playerInfoHeight: CGFloat = 260
     @ScaledMetric(relativeTo: .title2) private var playerTitleHeight: CGFloat = 44
     @State private var playlistExpanded = false
+    /// Camera-on session card only. Stays for this visit to the player, not in settings.
+    @State private var cameraCardMinimized = false
     @State private var restEditorPresented = false
     @State private var editingRestSeconds = 90
     @State private var editingSwitchSeconds = 120
@@ -754,7 +756,7 @@ struct PlanPlayerScreen: View {
                 }
                 .clipped()
                 .overlay(alignment: .top) {
-                    if cameraOn && playlistExpanded {
+                    if cameraOn && playlistExpanded && !cameraCardMinimized {
                         Color.clear
                             .contentShape(Rectangle())
                             .frame(maxWidth: .infinity)
@@ -785,7 +787,36 @@ struct PlanPlayerScreen: View {
                                     .background(Capsule().fill(Color.black.opacity(0.45)))
                                     .accessibilityIdentifier("workout.camera.reps")
                             }
-                            cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerHeight: geo.size.height))
+                            if CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: cameraCardMinimized) {
+                                TrainingMiniBar(
+                                    segment: seg,
+                                    playing: store.session?.playing ?? true,
+                                    remaining: store.remainingSeconds,
+                                    nextExercise: nextExerciseSeg(),
+                                    isCrossExercise: isCrossExerciseRest(currentSegment: seg),
+                                    onTap: { cameraCardMinimized = false },
+                                    onAdvance: { handlePrimary(seg: seg) },
+                                    onTogglePlay: { store.togglePlay() },
+                                    controlHeight: CameraSessionLayout.minimizedBarHeight
+                                )
+                                .accessibilityIdentifier("workout.camera.card.minimized")
+                            } else {
+                                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerHeight: geo.size.height))
+                                    .overlay(alignment: .top) {
+                                        Button {
+                                            cameraCardMinimized = true
+                                        } label: {
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .frame(minWidth: 44, minHeight: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Minimize")
+                                        .accessibilityIdentifier("workout.camera.card.minimize")
+                                    }
+                            }
                         }
                         .padding(.horizontal, CameraSessionLayout.horizontalInset)
                         .padding(.bottom, CameraSessionLayout.bottomInset)

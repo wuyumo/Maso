@@ -476,6 +476,14 @@ enum CameraSessionLayout {
     static func playlistCanDismiss(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         !cameraStageOn || playlistExpanded
     }
+    /// Same height as `TrainingMiniBar`'s default bar. Camera-off never uses it.
+    static let minimizedBarHeight: CGFloat = 56
+    static func showsMinimizedBar(cameraStageOn: Bool, minimized: Bool) -> Bool {
+        cameraStageOn && minimized
+    }
+    static func showsExpandedCard(cameraStageOn: Bool, minimized: Bool) -> Bool {
+        cameraStageOn && !minimized
+    }
 }
 
 enum CameraSessionParameterSummary {
