@@ -1203,7 +1203,7 @@ struct PlanPlayerScreen: View {
     }
 
     private var cameraCardHandleDrag: some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
                 cameraCardDragOffset = value.translation.height
             }

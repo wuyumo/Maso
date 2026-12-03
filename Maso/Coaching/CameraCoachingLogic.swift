@@ -611,6 +611,8 @@ enum CameraSessionLayout {
     }
     /// Downward travel, in points, that collapses the expanded camera card.
     static let collapseSwipeDistance: CGFloat = 48
+    /// Upward travel, in points, that leaves camera mode. Shorter than the minimize swipe.
+    static let exitCameraSwipeDistance: CGFloat = 32
     /// The expanded card body takes the same up/down drag as the handle. The playlist keeps its own scroll.
     static func cardBodyAcceptsDrag(playlistExpanded: Bool) -> Bool { !playlistExpanded }
     static let cardDragIsHandleOnly = false
@@ -624,7 +626,7 @@ enum CameraSessionLayout {
         case springBack
     }
 
-    /// Down past the threshold minimizes the card. Up past the same threshold leaves camera mode.
+    /// Down past the minimize threshold collapses the card. Up past the shorter exit distance leaves camera mode.
     /// A short release springs back. Playlist scrolling does not count as a card drag.
     static func handleDragResult(downwardTravel: CGFloat, horizontalTravel: CGFloat, playlistExpanded: Bool) -> HandleDrag {
         if swipeCollapsesExpandedCard(
@@ -632,7 +634,7 @@ enum CameraSessionLayout {
             downwardTravel: downwardTravel, horizontalTravel: horizontalTravel) {
             return .collapse
         }
-        if !playlistExpanded && downwardTravel <= -collapseSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
+        if !playlistExpanded && downwardTravel <= -exitCameraSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
             return .cameraOff
         }
         return .springBack
