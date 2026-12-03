@@ -39,6 +39,53 @@ func weightLabel(_ kg: Double) -> String {
     weightLabel(kg, WeightUnitProvider.current)
 }
 
+/// One prescribed line for a plan step: weight, then reps or duration, then total sets.
+func prescribedStepLine(_ step: PlanStep, languageCode: String = LanguageManager.currentLanguageCode) -> String {
+    let count = max(step.sets, 0)
+    let limit = min(max(count, 1), 100)
+    var weightNumbers: [String] = []
+    var repNumbers: [String] = []
+    var durationLabels: [String] = []
+    var anyWeight = false
+    var anyReps = false
+    var anyDuration = false
+    if count > 0 {
+        for n in 1...limit {
+            if let weight = step.weightForSet(n), weight > 0 {
+                anyWeight = true
+                weightNumbers.append(formatWeight(WeightUnitProvider.current.fromKg(weight)))
+            } else {
+                weightNumbers.append("?")
+            }
+            if let reps = step.repsForSet(n) {
+                anyReps = true
+                repNumbers.append(String(reps))
+            } else {
+                repNumbers.append("?")
+            }
+            if let duration = step.durationForSet(n), duration > 0 {
+                anyDuration = true
+                durationLabels.append(PrescribedParameters.durationLabel(duration))
+            } else {
+                durationLabels.append("?")
+            }
+        }
+    }
+    let unit = WeightUnitProvider.current.label
+    let weight = anyWeight ? PrescribedParameters.weightSlot(numbers: weightNumbers, unit: unit) : nil
+    let work: String?
+    if anyReps, let joined = PrescribedParameters.slash(repNumbers) {
+        work = PrescribedParameters.repsPhrase(joined, languageCode: languageCode)
+    } else if anyDuration {
+        work = PrescribedParameters.slash(durationLabels.filter { $0 != "?" })
+    } else {
+        work = nil
+    }
+    var line = PrescribedParameters.text(weight: weight, work: work, sets: count > 0 ? count : nil, languageCode: languageCode)
+    if step.sets > 100 { line += "…" }
+    return line
+}
+
 /// session 真实训练时长 (分钟) — 首末 SetRecord.performedAt 差, 下限 5 分钟兜底
 /// (单组 session 首末同一时刻, "0m" 无意义). 跟完成屏 (PlanPlayerScreen.completedDurationSeconds)
 /// 同一路"取真实时间戳"; History 卡片 / 详情 / 分享卡统一走它, 不再用"组数×2 分钟"的编造值 (P1#17).

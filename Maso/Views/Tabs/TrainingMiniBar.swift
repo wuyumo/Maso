@@ -68,7 +68,7 @@ struct TrainingMiniBar: View {
                                 .lineLimit(1)
                         }
                     }
-                case .exercise(let ex, let setN, let total, let reps, _, _, let countdown):
+                case .exercise(let ex, let setN, let total, let reps, let weight, let duration, let countdown):
                     Text(ex.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(MasoColor.text)
@@ -77,12 +77,13 @@ struct TrainingMiniBar: View {
                         ProgressFractionText(numerator: String(setN), denominator: String(total), separator: "/",
                                              numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
                             .font(.system(size: 11).monospacedDigit())
-                        if let reps {
-                            Text("× \(reps)").font(.system(size: 11).monospacedDigit())
-                        }
-                        if countdown, let remaining {
-                            Text("· \(formatRemaining(remaining))").font(.system(size: 11).monospacedDigit())
-                        }
+                        Text(PrescribedParameters.text(
+                            weight: (weight ?? 0) > 0 ? weightLabel(weight ?? 0) : nil,
+                            work: reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: LanguageManager.currentLanguageCode) }
+                                ?? (countdown ? duration.map(PrescribedParameters.durationLabel) : nil),
+                            sets: total,
+                            languageCode: LanguageManager.currentLanguageCode))
+                            .font(.system(size: 11).monospacedDigit())
                     }
                     .foregroundStyle(MasoColor.textDim)
                     .lineLimit(1)

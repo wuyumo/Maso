@@ -391,7 +391,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).height, CGFloat(386) * 0.28)
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 8, weight: "60 kg", duration: nil, languageCode: "en"),
-            "4 sets, 8 reps, 60 kg")
+            "60 kg, 8 reps, 4 sets")
         XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
         XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
         XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
@@ -402,10 +402,28 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.compactPrimarySide, 56)
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil, languageCode: "zh-Hans"),
-            "3 个 sets、8 个 reps、60 kg")
+            "60 kg、8 个 reps、3 个 sets")
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45", languageCode: "en"),
-            "4 sets, 45")
+            "45s, 4 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: "38/40 kg", work: PrescribedParameters.repsPhrase("12/10", languageCode: "en"), sets: 3, languageCode: "en"),
+            "38/40 kg, 12/10 reps, 3 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: "38/40 kg", work: PrescribedParameters.repsPhrase("12/10", languageCode: "zh-Hans"), sets: 3, languageCode: "zh-Hans"),
+            "38/40 kg、12/10 个 reps、3 个 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: nil, work: "8 reps", sets: nil, languageCode: "en"),
+            "8 reps")
+        let previousUnit = WeightUnitProvider.current
+        WeightUnitProvider.current = .kg
+        defer { WeightUnitProvider.current = previousUnit }
+        var varied = PlanStep(id: "varied", exerciseId: "squat", sets: 2, reps: 12, weight: 38)
+        varied.setReps = [12, 10]
+        varied.setWeights = [38, 40]
+        XCTAssertEqual(prescribedStepLine(varied, languageCode: "en"), "38/40 kg, 12/10 reps, 2 sets")
+        let timed = PlanStep(id: "plank", exerciseId: "plank", sets: 4, duration: 45)
+        XCTAssertEqual(prescribedStepLine(timed, languageCode: "zh-Hans"), "45s、4 个 sets")
     }
 
     func testCameraStageStaysUpDuringRestAndDropsWhenTheSessionEnds() {
@@ -568,7 +586,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(svg.contains("fill=\"#fff\""))
         XCTAssertFalse(svg.contains("play.rectangle"))
         let full = CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 10, weight: "40 kg", duration: "0:45", languageCode: "en")
-        XCTAssertEqual(full, "4 sets, 10 reps, 40 kg, 0:45")
+        XCTAssertEqual(full, "40 kg, 10 reps, 4 sets")
         XCTAssertEqual(CameraTopClockParts.components("12:05"), ["12", "05"])
         XCTAssertEqual(CameraTopClockParts.components("1:02:05"), ["1", "02", "05"])
         XCTAssertFalse(full.contains("…"))

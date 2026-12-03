@@ -669,17 +669,19 @@ enum CameraSessionLayout {
 }
 
 enum CameraSessionParameterSummary {
-    /// Plain camera-on parameter entry. Chinese uses `、`; English uses commas.
-    /// Timed sets omit reps. `setNumber` stays in the signature for the current set index.
+    /// Camera-on entry. Total sets only. Duration fills the reps slot when reps are absent.
     static func text(setNumber: Int, totalSets: Int, reps: Int?, weight: String?, duration: String?, languageCode: String = LanguageManager.currentLanguageCode) -> String {
         _ = setNumber
-        let sets = max(totalSets, 1)
-        let chinese = languageCode.hasPrefix("zh")
-        var parts = [chinese ? "\(sets) 个 sets" : "\(sets) sets"]
-        if let reps { parts.append(chinese ? "\(reps) 个 reps" : "\(reps) reps") }
-        if let weight, !weight.isEmpty { parts.append(weight) }
-        if let duration, !duration.isEmpty { parts.append(duration) }
-        return parts.joined(separator: chinese ? "、" : ", ")
+        let work: String?
+        if let reps {
+            work = PrescribedParameters.repsPhrase(String(reps), languageCode: languageCode)
+        } else if let duration, !duration.isEmpty {
+            work = duration.allSatisfy(\.isNumber) ? PrescribedParameters.durationLabel(Int(duration) ?? 0) : duration
+        } else {
+            work = nil
+        }
+        let shownWeight = (weight?.isEmpty == false) ? weight : nil
+        return PrescribedParameters.text(weight: shownWeight, work: work, sets: max(totalSets, 1), languageCode: languageCode)
     }
 }
 

@@ -216,19 +216,14 @@ struct RoutineReviewSheet: View {
     /// 诚实显示: 只展示从图里真正识别出的数字; 一项都没有 → 标注"默认 3 组" (commit 时的兜底值),
     /// 不冒充识别结果. 有次数没组数时只写 "10 reps", 不编造组数.
     private func metricText(_ c: ImportCandidate) -> String {
-        var parts: [String] = []
-        if let s = c.sets {
-            if let r = c.reps { parts.append("\(s) × \(r)") }
-            else { parts.append(String(format: NSLocalizedString("%lld sets", comment: ""), s)) }
-        } else if let r = c.reps {
-            parts.append(String(format: NSLocalizedString("%lld reps", comment: ""), r))
+        let language = LanguageManager.currentLanguageCode
+        let weight = c.weight.flatMap { $0 > 0 ? weightLabel($0) : nil }
+        let work = c.reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: language) }
+        let sets = c.sets.map { Int($0) }
+        if weight == nil && work == nil && sets == nil {
+            return NSLocalizedString("3 sets · default", comment: "no metrics recognized")
         }
-        if let w = c.weight, w > 0 {
-            // 识别值按 kg 落库 (OCR 里的 lb/磅 已在 PlanShareCodec 换算), 显示走用户单位
-            parts.append(weightLabel(w))
-        }
-        if parts.isEmpty { return NSLocalizedString("3 sets · default", comment: "no metrics recognized") }
-        return parts.joined(separator: " · ")
+        return PrescribedParameters.text(weight: weight, work: work, sets: sets, languageCode: language)
     }
 
     // MARK: mutations

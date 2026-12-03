@@ -1881,19 +1881,11 @@ final class TrainingSessionStore {
             st.setN = setN
             st.setTotal = total
             st.manualConfirm = !countdown
-            var parts: [String] = []
-            if let reps {
-                parts.append(String(format: NSLocalizedString("%d reps", comment: "watch detail"), reps))
-            }
-            if let weight, weight > 0 {
-                let num = weight.truncatingRemainder(dividingBy: 1) == 0
-                    ? String(format: "%.0f", weight) : String(format: "%.1f", weight)
-                parts.append("\(num) kg")
-            }
-            if countdown, let dur, dur > 0 {
-                parts.append(String(format: "%d:%02d", dur / 60, dur % 60))
-            }
-            st.detail = parts.joined(separator: " · ")
+            let language = LanguageManager.currentLanguageCode
+            let weightText = weight.flatMap { $0 > 0 ? weightLabel($0) : nil }
+            let work = reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: language) }
+                ?? ((countdown && (dur ?? 0) > 0) ? dur.map(PrescribedParameters.durationLabel) : nil)
+            st.detail = PrescribedParameters.text(weight: weightText, work: work, sets: total, languageCode: language)
             st.nextExercise = nextDistinctExerciseName(after: seg)
         }
         // Fingerprint excludes wall-clock sentAt; edits and playback transitions invalidate old commands.

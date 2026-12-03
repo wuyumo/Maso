@@ -284,15 +284,7 @@ struct RoutineShareCard: View {
     /// 配重走 weightLabel (kg → 用户单位) — 跟上方 Volume 同一单位, 不再同卡双单位;
     /// OCR 导入侧 (PlanShareCodec) 认得 kg/lb 且会把 lb 换算回 kg, 单位互通.
     private func stepSummary(_ s: PlanStep) -> String {
-        if s.reps == nil, let d = s.duration, d > 0 {
-            let dur = d >= 60 ? "\(d / 60)m\(d % 60 == 0 ? "" : " \(d % 60)s")" : "\(d)s"
-            return "\(s.sets) × \(dur)"
-        }
-        var out = "\(s.sets) × \(s.reps ?? 0)"
-        if let w = s.weight, w > 0 {
-            out += " · \(weightLabel(w))"
-        }
-        return out
+        prescribedStepLine(s)
     }
 }
 

@@ -2333,19 +2333,23 @@ private struct ExerciseInfo: View {
 
     private var metricsRow: some View {
         HStack(alignment: .center, spacing: 0) {
-            metric(value: "\(setNumber)/\(totalSets)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets)
-            if let r = reps {
-                parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps")
-                metric(value: "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
-            }
             if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
-                parameterDivider.accessibilityIdentifier("workout.parameter.divider.weight")
                 metric(value: weight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight)
+            }
+            if let r = reps {
+                if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
+                    parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps")
+                }
+                metric(value: "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
             }
             if isCountdown, let remaining {
                 parameterDivider
                 metric(value: formatRemaining(remaining), label: NSLocalizedString("Time", comment: ""), parameter: .duration)
             }
+            if weight != nil || ExerciseWeightReference.expectsLoad(exercise) || reps != nil || isCountdown {
+                parameterDivider.accessibilityIdentifier("workout.parameter.divider.sets")
+            }
+            metric(value: "\(setNumber)/\(totalSets)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets)
         }
     }
 
@@ -2629,16 +2633,20 @@ private struct RestNextHint: View {
             if let onEdit {
                 PlayerParameterPanel(title: "Edit next exercise", onEdit: { Haptics.tap(); onEdit() }) {
                     HStack(alignment: .center, spacing: 0) {
-                        if let number = nextSetNumber, let total = nextTotalSets {
-                            PlayerParameterValue(value: "\(number)/\(total)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets, onAdjust: onAdjustParameter, isSuggested: suggested("sets"))
+                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
+                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next))
                         }
                         if let reps = nextReps {
-                            if nextTotalSets != nil { PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.reps") }
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
+                                PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.reps")
+                            }
                             PlayerParameterValue(value: "\(reps)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps, onAdjust: onAdjustParameter, isSuggested: suggested("reps"))
                         }
-                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
-                            if nextTotalSets != nil || nextReps != nil { PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.weight") }
-                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next))
+                        if let number = nextSetNumber, let total = nextTotalSets {
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) || nextReps != nil {
+                                PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.sets")
+                            }
+                            PlayerParameterValue(value: "\(number)/\(total)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets, onAdjust: onAdjustParameter, isSuggested: suggested("sets"))
                         }
                     }
                 }
@@ -3226,17 +3234,9 @@ private struct InlinePlaylist: View {
                             .strikethrough(isCompleted, color: MasoColor.textDim)
                     }
                     HStack(spacing: 5) {
-                        // 显示进度环的行 (当前 / 练过的) 组数由环展示, 这里不重复;
-                        // 只有显缩略图的行 (没碰过的) 才直接显示总组数.
-                        if !showsRing {
-                            Text(String(format: NSLocalizedString("%d sets", comment: "total sets"), step.sets))
-                                .font(.system(size: 12).monospacedDigit())
-                                .foregroundStyle(step.isSuggested("sets") ? MasoColor.parameterSuggestion : MasoColor.textDim)
-                        }
-                        if let r = step.reps { Text("× \(r)").font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(step.isSuggested("reps") ? MasoColor.parameterSuggestion : MasoColor.textDim) }
-                        if let w = step.weight, w > 0 { Text("· \(weightLabel(w))").font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(step.isSuggested("weight") ? MasoColor.parameterSuggestion : MasoColor.textDim) }
+                        Text(prescribedStepLine(step))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(MasoColor.textDim)
                     }
                     .foregroundStyle(MasoColor.textDim)
                     .lineLimit(1)
@@ -3704,40 +3704,7 @@ private enum RoutineDiff {
     /// 一个 step 的参数概要 — "3 × 12 · 38 kg" / 逐组不同 "3 × 12/12/10 · 38/38/40 kg" /
     /// 计时段 "3 × 30s". includeRest 时附 "· rest 90s" (只在 rest 被改时开, 避免常态噪音).
     static func stepSummary(_ step: PlanStep, includeRest: Bool = false) -> String {
-        var out: String
-        if let d = step.duration, d > 0, step.reps == nil, step.setReps == nil {
-            // 逐组不同时长 (60s/45s/30s) → 列出每组; 全组同时长 → 统一 "3 × 30s".
-            if step.setDurations?.contains(where: { $0 != nil }) == true {
-                let ds = (1...max(step.sets, 1)).map { n in step.durationForSet(n).map { durationLabel($0) } ?? "–" }
-                out = "\(step.sets) × " + ds.joined(separator: "/")
-            } else {
-                out = "\(step.sets) × " + durationLabel(d)
-            }
-        } else {
-            out = "\(step.sets)"
-            if step.setReps?.contains(where: { $0 != nil }) == true {
-                let reps = (1...max(step.sets, 1)).map { n in step.repsForSet(n).map(String.init) ?? "–" }
-                out += " × " + reps.joined(separator: "/")
-            } else if let r = step.reps {
-                out += " × \(r)"
-            } else {
-                out = String(format: NSLocalizedString("%d sets", comment: ""), step.sets)
-            }
-            if step.setWeights?.contains(where: { $0 != nil }) == true {
-                let ws = (1...max(step.sets, 1)).map { n in step.weightForSet(n).map { formatWeight($0) } ?? "–" }
-                out += " · " + ws.joined(separator: "/") + " kg"
-            } else if let w = step.weight, w > 0 {
-                out += " · \(weightLabel(w))"
-            }
-            // 罕见的 reps + duration 并存 (e.g. 计时辅助的力量段) — duration 也得进概要,
-            // 否则"只改了 duration"会被上面的 oldS == newS 降级藏掉.
-            if step.setDurations?.contains(where: { $0 != nil }) == true {
-                let ds = (1...max(step.sets, 1)).map { n in step.durationForSet(n).map { durationLabel($0) } ?? "–" }
-                out += " · " + ds.joined(separator: "/")
-            } else if let d = step.duration, d > 0 {
-                out += " · " + durationLabel(d)
-            }
-        }
+        var out = prescribedStepLine(step)
         if includeRest {
             out += " · " + String(format: NSLocalizedString("rest %@", comment: "rest suffix in diff summary"),
                                   durationLabel(step.restBetweenSets))
@@ -4361,12 +4328,6 @@ struct EditCurrentStepSheet: View {
                         .listRowBackground(MasoColor.surface)
                     }
 
-                    // Sets — 始终显示. 用 Stepper 风格 — label + 大字号 value, 自带 -/+
-                    Section {
-                        intStepperRow(field: "sets", label: "Sets", value: input("sets", $sets), range: 1...30)
-                    }
-                    .listRowBackground(MasoColor.surface)
-
                     if showsRepsWeight {
                         if !uniformParameters {
                             Section {
@@ -4384,14 +4345,14 @@ struct EditCurrentStepSheet: View {
                                 ForEach(perSetReps.indices, id: \.self) { i in
                                     VStack(alignment: .leading, spacing: 12) {
                                         Text("Set \(i + 1)").font(.subheadline).foregroundStyle(.secondary)
-                                        intStepperRow(field: "reps", label: "Reps", value: Binding(
-                                            get: { perSetReps.indices.contains(i) ? perSetReps[i] : reps },
-                                            set: { if perSetReps.indices.contains(i) { editedParameters.insert("reps"); perSetReps[i] = $0 } }
-                                        ), range: 1...50)
                                         weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: Binding(
                                             get: { perSetWeights.indices.contains(i) ? perSetWeights[i] : weight },
                                             set: { if perSetWeights.indices.contains(i) { editedParameters.insert("weight"); perSetWeights[i] = $0 } }
                                         ))
+                                        intStepperRow(field: "reps", label: "Reps", value: Binding(
+                                            get: { perSetReps.indices.contains(i) ? perSetReps[i] : reps },
+                                            set: { if perSetReps.indices.contains(i) { editedParameters.insert("reps"); perSetReps[i] = $0 } }
+                                        ), range: 1...50)
                                     }
                                 }
                             } header: {
@@ -4400,8 +4361,8 @@ struct EditCurrentStepSheet: View {
                             .listRowBackground(MasoColor.surface)
                         } else {
                             Section {
-                                intStepperRow(field: "reps", label: "Reps", value: input("reps", $reps), range: 1...50)
                                 weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: input("weight", $weight))
+                                intStepperRow(field: "reps", label: "Reps", value: input("reps", $reps), range: 1...50)
                             }
                             .listRowBackground(MasoColor.surface)
                         }
@@ -4413,6 +4374,11 @@ struct EditCurrentStepSheet: View {
                         }
                         .listRowBackground(MasoColor.surface)
                     }
+
+                    Section {
+                        intStepperRow(field: "sets", label: "Sets", value: input("sets", $sets), range: 1...30)
+                    }
+                    .listRowBackground(MasoColor.surface)
 
                     if ExerciseWeightReference.expectsLoad(exercise) {
                         Section {

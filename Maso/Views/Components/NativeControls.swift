@@ -458,31 +458,7 @@ struct PlanParameterSummary: View {
         Text(text).foregroundColor(step.isSuggested(field) ? MasoColor.parameterSuggestion : MasoColor.textDim)
     }
     private var summary: Text {
-        if step.hasPerSetOverrides {
-            let groups = planStepSummaryGroups(step)
-            guard !groups.isEmpty else { return number(pluralizedSets(0), field: "sets") }
-            var result = Text("")
-            for (index, group) in groups.enumerated() {
-                if index > 0 { result = result + Text(" · ") }
-                result = result + number(pluralizedSets(group.count), field: "sets")
-                if let duration = group.duration {
-                    result = result + Text(" · ") + number("\(duration)s", field: "duration")
-                } else {
-                    if let weight = group.weight {
-                        result = result + Text(" · ") + number(weightLabel(weight), field: "weight") + Text(" × ")
-                    } else { result = result + Text(" × ") }
-                    result = result + number(group.reps.map(String.init) ?? "?", field: "reps")
-                }
-            }
-            return step.sets > 100 ? result + Text(" · …") : result
-        }
-        let sets = number(pluralizedSets(step.sets), field: "sets")
-        if let duration = step.duration { return sets + Text(" · ") + number("\(duration)s", field: "duration") }
-        let reps = number(step.reps.map(String.init) ?? "?", field: "reps")
-        if let weight = step.weight, weight > 0 {
-            return sets + Text(" · ") + number(weightLabel(weight), field: "weight") + Text(" × ") + reps
-        }
-        return sets + Text(" × ") + reps
+        number(prescribedStepLine(step), field: "sets")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -519,26 +495,7 @@ private func planStepSummaryGroups(_ step: PlanStep) -> [PlanStepSummaryGroup] {
 }
 
 func planStepDetailLine(_ step: PlanStep) -> String {
-    if step.hasPerSetOverrides {
-        let groups = planStepSummaryGroups(step)
-        guard !groups.isEmpty else { return pluralizedSets(0) }
-        let summary = groups.map { group in
-            let sets = pluralizedSets(group.count)
-            if let duration = group.duration { return "\(sets) · \(duration)s" }
-            let reps = group.reps.map(String.init) ?? "?"
-            if let weight = group.weight { return "\(sets) · \(weightLabel(weight)) × \(reps)" }
-            return "\(sets) × \(reps)"
-        }.joined(separator: " · ")
-        return step.sets > 100 ? summary + " · …" : summary
-    }
-    if let d = step.duration {
-        return "\(pluralizedSets(step.sets)) · \(d)s"
-    }
-    let reps = step.reps.map { "\($0)" } ?? "?"
-    if let w = step.weight, w > 0 {
-        return "\(pluralizedSets(step.sets)) · \(weightLabel(w)) × \(reps)"
-    }
-    return "\(pluralizedSets(step.sets)) × \(reps)"
+    prescribedStepLine(step)
 }
 
 

@@ -224,19 +224,15 @@ struct WorkoutDetailShareCard: View {
     /// 一个动作的本次概要 — OCR 友好: "N × M" (组 × 次), 配重加 "· W kg", 计时类 "N × 30s".
     /// 用众数 (最常见的 reps/weight) 当代表值 (各组若有出入, 取做得最多的那档), 单行可被 OCR 解析还原.
     private func exSummary(_ sets: [WorkoutExerciseDetail.PerformedSet]) -> String {
-        let n = sets.count
-        // 计时类 (全部组都无 reps, 有 duration)
-        if sets.allSatisfy({ $0.reps == nil }), let d = mode(sets.compactMap { $0.duration }), d > 0 {
-            let dur = d >= 60 ? "\(d / 60)m\(d % 60 == 0 ? "" : " \(d % 60)s")" : "\(d)s"
-            return "\(n) × \(dur)"
-        }
-        let reps = mode(sets.compactMap { $0.reps }) ?? 0
-        var out = "\(n) × \(reps)"
-        if let w = mode(sets.compactMap { $0.weight }.filter { $0 > 0 }), w > 0 {
-            let wStr = w.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f", w) : String(format: "%.1f", w)
-            out += " · \(wStr) kg"
-        }
-        return out
+        let language = LanguageManager.currentLanguageCode
+        let weights = sets.compactMap { $0.weight }.filter { $0 > 0 }.map { formatWeight($0) }
+        let reps = sets.compactMap { $0.reps }.map(String.init)
+        let durations = sets.compactMap { $0.duration }.filter { $0 > 0 }.map(PrescribedParameters.durationLabel)
+        let work = reps.isEmpty
+            ? PrescribedParameters.slash(durations)
+            : PrescribedParameters.slash(reps).map { PrescribedParameters.repsPhrase($0, languageCode: language) }
+        let weight = weights.isEmpty ? nil : PrescribedParameters.weightSlot(numbers: weights, unit: "kg")
+        return PrescribedParameters.text(weight: weight, work: work, sets: sets.count, languageCode: language)
     }
 
     /// 众数 (出现次数最多的值); 平局取任一; 空 → nil.
