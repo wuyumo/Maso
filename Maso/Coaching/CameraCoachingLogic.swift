@@ -426,6 +426,29 @@ struct CoachingClipLink: Identifiable, Equatable, Sendable {
     var id: String { url.path }
 }
 
+enum CameraSessionLayout {
+    /// Camera coaching replaces the playback footer with one card on the lower half.
+    static func usesHalfScreenCard(cameraStageOn: Bool) -> Bool { cameraStageOn }
+    static func hidesPlaybackFooter(cameraStageOn: Bool) -> Bool { cameraStageOn }
+    static func cardHeight(containerHeight: CGFloat) -> CGFloat { max(0, containerHeight / 2) }
+    static let compactPrimarySide: CGFloat = 56
+    static let compactSpacing: CGFloat = 6
+    static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
+        cameraStageOn && playlistExpanded
+    }
+}
+
+enum CameraSessionParameterSummary {
+    /// Compact stand-in for the full parameter panel, e.g. "1/3 · ×8 · 60 kg".
+    static func text(setNumber: Int, totalSets: Int, reps: Int?, weight: String?, duration: String?) -> String {
+        var parts = ["\(setNumber)/\(max(totalSets, 1))"]
+        if let reps { parts.append("×\(reps)") }
+        if let weight, !weight.isEmpty { parts.append(weight) }
+        if let duration, !duration.isEmpty { parts.append(duration) }
+        return parts.joined(separator: " · ")
+    }
+}
+
 enum CoachingRestSignal: Equatable, Sendable {
     /// Still moving through a rep, so this is not a rest yet.
     case working

@@ -369,4 +369,21 @@ final class CameraCoachingTests: XCTestCase {
             .leftWrist: point(0.36, 0.50), .rightWrist: point(0.64, 0.50),
         ])
     }
+
+    func testCameraOnLayoutUsesHalfScreenCardAndCompactParameters() {
+        XCTAssertTrue(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: false, playlistExpanded: true))
+        XCTAssertEqual(CameraSessionLayout.cardHeight(containerHeight: 844), 422)
+        XCTAssertEqual(CameraSessionLayout.compactPrimarySide, 56)
+        XCTAssertEqual(
+            CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil),
+            "1/3 · ×8 · 60 kg")
+        XCTAssertEqual(
+            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45"),
+            "2/4 · 45")
+    }
 }

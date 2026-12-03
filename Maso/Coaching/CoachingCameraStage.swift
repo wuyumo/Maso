@@ -334,6 +334,7 @@ struct CoachingIntroCard<Accessory: View, Chrome: View>: View {
     var title: String?
     var detail: String?
     var playbackEnabled = true
+    var usesGlass = true
     var accessory: Accessory
     var chrome: Chrome
 
@@ -342,6 +343,7 @@ struct CoachingIntroCard<Accessory: View, Chrome: View>: View {
         title: String? = nil,
         detail: String? = nil,
         playbackEnabled: Bool = true,
+        usesGlass: Bool = true,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() },
         @ViewBuilder chrome: () -> Chrome = { EmptyView() }
     ) {
@@ -349,15 +351,16 @@ struct CoachingIntroCard<Accessory: View, Chrome: View>: View {
         self.title = title
         self.detail = detail
         self.playbackEnabled = playbackEnabled
+        self.usesGlass = usesGlass
         self.accessory = accessory()
         self.chrome = chrome()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: CameraSessionLayout.compactSpacing) {
+            HStack(alignment: .top, spacing: CameraSessionLayout.compactSpacing) {
                 FullBleedExerciseImage(exercise: exercise, playbackEnabled: playbackEnabled, contentMode: .fit)
-                    .frame(width: 120, height: 120)
+                    .frame(width: usesGlass ? 120 : 64, height: usesGlass ? 120 : 64)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
                 accessory
@@ -374,16 +377,29 @@ struct CoachingIntroCard<Accessory: View, Chrome: View>: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity)
-        .glassCardBackground(cornerRadius: 16)
+        .padding(usesGlass ? 10 : 0)
+        .frame(maxWidth: usesGlass ? 220 : .infinity, alignment: .leading)
+        .modifier(CoachingIntroGlass(enabled: usesGlass))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workout.camera.intro")
+    }
+}
+
+private struct CoachingIntroGlass: ViewModifier {
+    var enabled: Bool
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.glassCardBackground(cornerRadius: 16)
+        } else {
+            content
+        }
     }
 }
 
