@@ -1558,7 +1558,7 @@ struct PlanPlayerScreen: View {
                 }
             }
         } center: {
-            sessionElapsedReadout
+            sessionElapsedReadout()
             .frame(height: compact ? 36 : 44)
             .accessibilityIdentifier("workout.elapsed")
         } trailing: {
