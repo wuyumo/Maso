@@ -39,6 +39,39 @@ enum CameraCoachingPolicy {
     }
 }
 
+/// Mid-session camera stage switch. It does not write Settings.
+enum CameraStageSwitch {
+    static let expandSymbol = "arrow.up.left.and.arrow.down.right"
+    static let shrinkSymbol = "arrow.down.right.and.arrow.up.left"
+    static let expandPlacement = "card.topTrailing"
+    static let shrinkPlacement = "player.topTrailing"
+    static let cardMorphID = "workout.stage.card"
+    static let controlsMorphID = "workout.stage.controls"
+    static let transportMorphID = "workout.stage.transport"
+
+    static func sessionEnabled(settingsEnabled: Bool, override: Bool?) -> Bool {
+        override ?? settingsEnabled
+    }
+
+    static func showsExpandButton(cameraStageOn: Bool, cardMinimized: Bool) -> Bool {
+        cameraStageOn && !cardMinimized
+    }
+
+    static func showsShrinkButton(cameraStageOn: Bool) -> Bool {
+        !cameraStageOn
+    }
+
+    /// Compact transport on the camera card opens the camera-off YouTube player.
+    static func youtubeOpensCameraOffPlayer(cameraStageOn: Bool, compactTransport: Bool, alreadyPlaying: Bool) -> Bool {
+        cameraStageOn && compactTransport && !alreadyPlaying
+    }
+
+    /// Compact transport on the camera card opens the camera-off playlist.
+    static func playlistOpensCameraOffPlayer(cameraStageOn: Bool, compactTransport: Bool) -> Bool {
+        cameraStageOn && compactTransport
+    }
+}
+
 struct CoachingCue: Equatable, Sendable {
     var movement: CoachingMovement
     var title: String
@@ -469,6 +502,8 @@ enum CameraSessionLayout {
     static let demoChromeOrder = ["exerciseHeading", "parameters", "heartRate"]
     /// No blur or dark scrim on the camera demo.
     static let demoChromeUsesBottomGradient = false
+    /// Expanded camera glass card only. The camera-off player and the minimized bar stay opaque.
+    static let cameraCardOpacity: Double = 0.8
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }

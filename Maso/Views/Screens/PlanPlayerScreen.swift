@@ -74,6 +74,9 @@ struct PlanPlayerScreen: View {
     @State private var playlistExpanded = false
     /// Camera-on session card only. Stays for this visit to the player, not in settings.
     @State private var cameraCardMinimized = false
+    /// Nil follows Settings. A button sets this for the current player visit only.
+    @State private var cameraStageOverride: Bool? = nil
+    @Namespace private var cameraStageMorph
     /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
     @State private var cameraChromeHeld = false
     @State private var restEditorPresented = false
@@ -609,6 +612,13 @@ struct PlanPlayerScreen: View {
     private func activePlayer(seg: Segment) -> some View {
         let cameraOn = cameraCoachingStageOn(seg)
         return ZStack {
+            if !cameraOn {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if cameraOn {
                 CoachingCameraPreview(session: coachingCamera.session, mirrored: coachingCamera.facing == .front)
                     .ignoresSafeArea()
@@ -842,7 +852,7 @@ struct PlanPlayerScreen: View {
             }
             }
             if CameraCoachingPolicy.showsCameraFallback(
-                enabled: data.settings.isCameraCoachingEnabled,
+                enabled: cameraStageEnabled,
                 authorization: coachingCamera.authorization,
                 unavailable: coachingCamera.unavailable), !cameraNoticeDismissed {
                 VStack {
@@ -860,6 +870,11 @@ struct PlanPlayerScreen: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("workout.camera.timelapse")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if CameraStageSwitch.showsShrinkButton(cameraStageOn: cameraOn) {
+                cameraStageShrinkButton
             }
         }
         .environment(\.cameraCoachingGlass, cameraOn)
@@ -882,6 +897,7 @@ struct PlanPlayerScreen: View {
             SpeechManager.shared.stop()
         }
         .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
+            cameraStageOverride = nil
             cameraNoticeDismissed = false
             spokenCueKey = nil
             syncCoachingCamera()
@@ -993,7 +1009,7 @@ struct PlanPlayerScreen: View {
 
     private func cameraStagePolicyAllows(_ seg: Segment) -> Bool {
         CameraCoachingPolicy.showsCameraStage(
-            enabled: data.settings.isCameraCoachingEnabled,
+            enabled: cameraStageEnabled,
             authorization: coachingCamera.authorization,
             exerciseInProgress: seg.isExercise,
             resting: seg.isRest,
@@ -1018,7 +1034,7 @@ struct PlanPlayerScreen: View {
     }
 
     private func syncCoachingCamera() {
-        guard data.settings.isCameraCoachingEnabled, store.session != nil, store.session?.completed != true else {
+        guard cameraStageEnabled, store.session != nil, store.session?.completed != true else {
             cameraChromeHeld = false
             coachingCamera.stop()
             return
@@ -1340,7 +1356,78 @@ struct PlanPlayerScreen: View {
         .frame(height: height)
         .glassCardBackground(cornerRadius: radius)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            if CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: cameraCardMinimized) {
+                cameraStageExpandButton
+                    .padding(.top, 6)
+                    .padding(.trailing, 8)
+            }
+        }
+        .opacity(CameraSessionLayout.cameraCardOpacity)
+        .matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
         .accessibilityIdentifier("workout.camera.card")
+    }
+
+    private var cameraStageEnabled: Bool {
+        CameraStageSwitch.sessionEnabled(
+            settingsEnabled: data.settings.isCameraCoachingEnabled,
+            override: cameraStageOverride)
+    }
+
+    private var cameraStageAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)
+    }
+
+    private func setCameraStageEnabled(_ enabled: Bool) {
+        withAnimation(cameraStageAnimation) {
+            cameraStageOverride = enabled
+            if enabled {
+                cameraChromeHeld = true
+                cameraCardMinimized = false
+                if inlineYouTubeActive { store.youtubePlayback.stop() }
+            } else {
+                cameraChromeHeld = false
+            }
+        }
+        if enabled { cameraNoticeDismissed = false }
+        syncCoachingCamera()
+    }
+
+    private func leaveCameraStageForPlayer(playlist: Bool) {
+        withAnimation(cameraStageAnimation) {
+            playlistExpanded = playlist
+            cameraStageOverride = false
+            cameraChromeHeld = false
+        }
+        syncCoachingCamera()
+    }
+
+    private var cameraStageExpandButton: some View {
+        Button { setCameraStageEnabled(false) } label: {
+            Image(systemName: CameraStageSwitch.expandSymbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Full screen")
+        .accessibilityIdentifier("workout.camera.expand")
+    }
+
+    private var cameraStageShrinkButton: some View {
+        Button { setCameraStageEnabled(true) } label: {
+            Image(systemName: CameraStageSwitch.shrinkSymbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .padding(.top, topSafeArea)
+        .padding(.trailing, 12)
+        .accessibilityLabel("Camera")
+        .accessibilityIdentifier("workout.camera.shrink")
     }
 
     private func cameraExercise(_ seg: Segment) -> Exercise? {
@@ -1467,9 +1554,17 @@ struct PlanPlayerScreen: View {
                     Button {
                         Haptics.tap()
                         store.noteActivity()
-                        if inlineYouTubeActive { store.youtubePlayback.stop() }
-                        else { store.youtubePlayback.select(exercise: exercise) }
-                        playlistExpanded = false
+                        if inlineYouTubeActive {
+                            store.youtubePlayback.stop()
+                            playlistExpanded = false
+                        } else if CameraStageSwitch.youtubeOpensCameraOffPlayer(
+                            cameraStageOn: cameraStageEnabled, compactTransport: compact, alreadyPlaying: false) {
+                            store.youtubePlayback.select(exercise: exercise)
+                            leaveCameraStageForPlayer(playlist: false)
+                        } else {
+                            store.youtubePlayback.select(exercise: exercise)
+                            playlistExpanded = false
+                        }
                     } label: {
                         Image(systemName: "play.rectangle")
                             .font(.system(size: compact ? 12 : 14, weight: .semibold))
@@ -1500,8 +1595,13 @@ struct PlanPlayerScreen: View {
                 Haptics.tap()
                 store.noteActivity()
                 store.youtubePlayback.stop()
-                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
-                    playlistExpanded.toggle()
+                if CameraStageSwitch.playlistOpensCameraOffPlayer(
+                    cameraStageOn: cameraStageEnabled, compactTransport: compact) {
+                    leaveCameraStageForPlayer(playlist: true)
+                } else {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
+                        playlistExpanded.toggle()
+                    }
                 }
             } label: {
                 Image(systemName: "list.bullet")
@@ -1515,6 +1615,7 @@ struct PlanPlayerScreen: View {
             .accessibilityAddTraits(playlistExpanded ? .isSelected : [])
             .accessibilityIdentifier("workout.playlist.toggle")
         }
+        .matchedGeometryEffect(id: CameraStageSwitch.transportMorphID, in: cameraStageMorph)
     }
 
     private var cameraCoachingNotice: some View {
@@ -2049,6 +2150,7 @@ struct PlanPlayerScreen: View {
                 }
             }.id(seg.id)
         }
+        .matchedGeometryEffect(id: CameraStageSwitch.controlsMorphID, in: cameraStageMorph)
     }
 
     /// Undo the most recent set/rest transition and its exact completion record.

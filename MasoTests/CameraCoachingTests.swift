@@ -498,4 +498,37 @@ final class CameraCoachingTests: XCTestCase {
             motionFileReady: true, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
             .customImage)
     }
+
+    func testSessionCameraSwitchDoesNotChangeTheSettingsDefault() {
+        let fresh = UserSettings()
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertFalse(CameraStageSwitch.sessionEnabled(settingsEnabled: fresh.isCameraCoachingEnabled, override: nil))
+        XCTAssertTrue(CameraStageSwitch.sessionEnabled(settingsEnabled: false, override: true))
+        XCTAssertFalse(CameraStageSwitch.sessionEnabled(settingsEnabled: true, override: false))
+        XCTAssertTrue(CameraStageSwitch.sessionEnabled(settingsEnabled: true, override: nil))
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertEqual(CameraSessionLayout.cameraCardOpacity, 0.8)
+        XCTAssertEqual(CameraStageSwitch.expandSymbol, "arrow.up.left.and.arrow.down.right")
+        XCTAssertEqual(CameraStageSwitch.shrinkSymbol, "arrow.down.right.and.arrow.up.left")
+        XCTAssertEqual(CameraStageSwitch.expandPlacement, "card.topTrailing")
+        XCTAssertEqual(CameraStageSwitch.shrinkPlacement, "player.topTrailing")
+        XCTAssertTrue(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: false))
+        XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: true))
+        XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: false, cardMinimized: false))
+        XCTAssertTrue(CameraStageSwitch.showsShrinkButton(cameraStageOn: false))
+        XCTAssertFalse(CameraStageSwitch.showsShrinkButton(cameraStageOn: true))
+        XCTAssertTrue(CameraStageSwitch.youtubeOpensCameraOffPlayer(
+            cameraStageOn: true, compactTransport: true, alreadyPlaying: false))
+        XCTAssertFalse(CameraStageSwitch.youtubeOpensCameraOffPlayer(
+            cameraStageOn: true, compactTransport: true, alreadyPlaying: true))
+        XCTAssertFalse(CameraStageSwitch.youtubeOpensCameraOffPlayer(
+            cameraStageOn: false, compactTransport: false, alreadyPlaying: false))
+        XCTAssertTrue(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: true, compactTransport: true))
+        XCTAssertFalse(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: false, compactTransport: false))
+        XCTAssertFalse(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: true, compactTransport: false))
+        XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
+    }
 }
