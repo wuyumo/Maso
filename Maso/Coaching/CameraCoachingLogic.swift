@@ -555,6 +555,12 @@ enum CameraSessionLayout {
     static func elapsedPlacement(cameraStageOn: Bool) -> String {
         cameraStageOn ? "topBar.center" : "transport.center"
     }
+    /// Live reps share the camera-on top-bar cluster. Camera-off has no top-bar rep readout.
+    static func liveRepPlacement(cameraStageOn: Bool) -> String {
+        cameraStageOn ? "topBar.center" : "none"
+    }
+    /// Gap between the camera-on elapsed time and the live rep count.
+    static let topBarReadoutSpacing: CGFloat = 16
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }

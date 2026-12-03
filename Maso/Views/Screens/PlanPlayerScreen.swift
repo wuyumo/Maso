@@ -1148,10 +1148,18 @@ struct PlanPlayerScreen: View {
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
-                sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("workout.elapsed")
+                HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
+                    sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
+                        .accessibilityIdentifier("workout.elapsed")
+                    if let label = cameraRepLabel(seg),
+                       CameraSessionLayout.liveRepPlacement(cameraStageOn: true) == "topBar.center" {
+                        Text(label)
+                            .font(.headline)
+                            .foregroundStyle(MasoColor.text)
+                            .accessibilityIdentifier("workout.camera.reps")
+                    }
+                }
+                .allowsHitTesting(false)
             }
             HStack(alignment: .top, spacing: 0) {
             CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
@@ -1236,15 +1244,6 @@ struct PlanPlayerScreen: View {
 
     private func cameraStageBottom(_ seg: Segment, width: CGFloat) -> some View {
         VStack(spacing: CameraSessionLayout.compactSpacing) {
-            if let label = cameraRepLabel(seg) {
-                Text(label)
-                    .font(.system(size: 20, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.black.opacity(0.45)))
-                    .accessibilityIdentifier("workout.camera.reps")
-            }
             if CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: store.cameraCardMinimized) {
                 TrainingMiniBar(
                     segment: seg,
