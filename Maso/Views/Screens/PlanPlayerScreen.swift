@@ -1285,6 +1285,8 @@ struct PlanPlayerScreen: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
+                        restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
+                            .padding(.horizontal, 8)
                         if let next = nextExerciseSeg(), let stepId = nextExerciseStepId() {
                             cameraRestChrome(seg, exercise: next, stepId: stepId)
                         }
@@ -1299,7 +1301,6 @@ struct PlanPlayerScreen: View {
                                 .accessibilityIdentifier("workout.camera.play")
                             }
                             cameraParameterHeartRow { cameraRestParameterChip() }
-                            restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
                             controlsBar(seg: seg, compact: true)
                             sessionTransportRow(compact: true)
                         }
