@@ -393,7 +393,8 @@ final class CameraCoachingTests: XCTestCase {
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 8, weight: "60 kg", duration: nil),
             "2/4 · ×8 · 60 kg")
         XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
-        XCTAssertEqual(CameraSessionLayout.bottomInset, 6)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
         XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: true), .squareAtBottom)
         XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: false), .none)
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
@@ -438,7 +439,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.minimizedBarHeight, 56)
         XCTAssertEqual(CameraSessionLayout.minimizedBarHorizontalInset, 32)
         XCTAssertEqual(CameraSessionLayout.minimizedBarBottomInset, 16)
-        XCTAssertEqual(CameraSessionLayout.bottomInset, 6)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
         XCTAssertTrue(CameraSessionLayout.expandedCardContentAlignsToBottom)
         XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
         XCTAssertEqual(CameraSessionLayout.minimizedBarMaxWidth(containerWidth: 402), 338)
@@ -517,15 +519,10 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: false, cardMinimized: false))
         XCTAssertTrue(CameraStageSwitch.showsShrinkButton(cameraStageOn: false))
         XCTAssertFalse(CameraStageSwitch.showsShrinkButton(cameraStageOn: true))
-        XCTAssertTrue(CameraStageSwitch.youtubeOpensCameraOffPlayer(
-            cameraStageOn: true, compactTransport: true, alreadyPlaying: false))
-        XCTAssertFalse(CameraStageSwitch.youtubeOpensCameraOffPlayer(
-            cameraStageOn: true, compactTransport: true, alreadyPlaying: true))
-        XCTAssertFalse(CameraStageSwitch.youtubeOpensCameraOffPlayer(
-            cameraStageOn: false, compactTransport: false, alreadyPlaying: false))
-        XCTAssertTrue(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: true, compactTransport: true))
-        XCTAssertFalse(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: false, compactTransport: false))
-        XCTAssertFalse(CameraStageSwitch.playlistOpensCameraOffPlayer(cameraStageOn: true, compactTransport: false))
+        XCTAssertFalse(CameraSessionLayout.showsTransportRow(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.showsTransportRow(cameraStageOn: false))
+        XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: true), "topBar.center")
+        XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: false), "transport.center")
         XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64))
         XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(

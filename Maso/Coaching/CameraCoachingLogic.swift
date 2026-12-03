@@ -61,15 +61,6 @@ enum CameraStageSwitch {
         !cameraStageOn
     }
 
-    /// Compact transport on the camera card opens the camera-off YouTube player.
-    static func youtubeOpensCameraOffPlayer(cameraStageOn: Bool, compactTransport: Bool, alreadyPlaying: Bool) -> Bool {
-        cameraStageOn && compactTransport && !alreadyPlaying
-    }
-
-    /// Compact transport on the camera card opens the camera-off playlist.
-    static func playlistOpensCameraOffPlayer(cameraStageOn: Bool, compactTransport: Bool) -> Bool {
-        cameraStageOn && compactTransport
-    }
 }
 
 struct CoachingCue: Equatable, Sendable {
@@ -489,7 +480,8 @@ enum CameraSessionLayout {
     /// Shares the display corner’s center along the 8pt side inset: 62 − 8 = 54.
     static let cornerRadius: CGFloat = displayCornerRadius - horizontalInset
     static let horizontalInset: CGFloat = 8
-    static let bottomInset: CGFloat = 6
+    /// Expanded card only. Matches the side inset so the gap under the card equals the side gaps.
+    static let bottomInset: CGFloat = horizontalInset
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
     /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.
@@ -504,6 +496,12 @@ enum CameraSessionLayout {
     static let demoChromeUsesBottomGradient = false
     /// Expanded camera glass card only. The camera-off player and the minimized bar stay opaque.
     static let cameraCardOpacity: Double = 0.8
+    /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
+    static func showsTransportRow(cameraStageOn: Bool) -> Bool { !cameraStageOn }
+    /// Session elapsed time sits in the center of the camera top bar. Camera-off keeps it in the transport row.
+    static func elapsedPlacement(cameraStageOn: Bool) -> String {
+        cameraStageOn ? "topBar.center" : "transport.center"
+    }
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }

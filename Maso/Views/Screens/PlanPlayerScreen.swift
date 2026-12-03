@@ -1214,7 +1214,14 @@ struct PlanPlayerScreen: View {
     }
 
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
-        HStack(alignment: .top, spacing: 0) {
+        ZStack {
+            if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
+                sessionElapsedReadout
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("workout.elapsed")
+            }
+            HStack(alignment: .top, spacing: 0) {
             CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
                 toggleCoachingRecording(seg)
             }
@@ -1234,6 +1241,15 @@ struct PlanPlayerScreen: View {
             .disabled(coachingCamera.isRecording || timelapseExporting)
             .accessibilityLabel("Flip camera")
             .accessibilityIdentifier("workout.camera.flip")
+            }
+        }
+    }
+
+    private var sessionElapsedReadout: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
+                .foregroundStyle(MasoColor.textDim)
+                .font(.caption.monospacedDigit())
         }
     }
 
@@ -1292,7 +1308,9 @@ struct PlanPlayerScreen: View {
                 VStack(spacing: 0) {
                     playlistContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    sessionTransportRow(compact: true)
+                    if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
+                        sessionTransportRow(compact: true)
+                    }
                 }
             } else if seg.isRest {
                 let videoSide = CameraSessionLayout.videoSide(cardSide: height)
@@ -1318,7 +1336,9 @@ struct PlanPlayerScreen: View {
                             }
                             cameraParameterHeartRow { cameraRestParameterChip() }
                             controlsBar(seg: seg, compact: true)
-                            sessionTransportRow(compact: true)
+                            if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
+                                sessionTransportRow(compact: true)
+                            }
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, CameraSessionLayout.compactSpacing)
@@ -1341,7 +1361,9 @@ struct PlanPlayerScreen: View {
                             }
                             exerciseProgress.frame(height: 28)
                             controlsBar(seg: seg, compact: true)
-                            sessionTransportRow(compact: true)
+                            if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
+                                sessionTransportRow(compact: true)
+                            }
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, CameraSessionLayout.compactSpacing)
@@ -1390,15 +1412,6 @@ struct PlanPlayerScreen: View {
             }
         }
         if enabled { cameraNoticeDismissed = false }
-        syncCoachingCamera()
-    }
-
-    private func leaveCameraStageForPlayer(playlist: Bool) {
-        withAnimation(cameraStageAnimation) {
-            playlistExpanded = playlist
-            cameraStageOverride = false
-            cameraChromeHeld = false
-        }
         syncCoachingCamera()
     }
 
@@ -1554,17 +1567,9 @@ struct PlanPlayerScreen: View {
                     Button {
                         Haptics.tap()
                         store.noteActivity()
-                        if inlineYouTubeActive {
-                            store.youtubePlayback.stop()
-                            playlistExpanded = false
-                        } else if CameraStageSwitch.youtubeOpensCameraOffPlayer(
-                            cameraStageOn: cameraStageEnabled, compactTransport: compact, alreadyPlaying: false) {
-                            store.youtubePlayback.select(exercise: exercise)
-                            leaveCameraStageForPlayer(playlist: false)
-                        } else {
-                            store.youtubePlayback.select(exercise: exercise)
-                            playlistExpanded = false
-                        }
+                        if inlineYouTubeActive { store.youtubePlayback.stop() }
+                        else { store.youtubePlayback.select(exercise: exercise) }
+                        playlistExpanded = false
                     } label: {
                         Image(systemName: "play.rectangle")
                             .font(.system(size: compact ? 12 : 14, weight: .semibold))
@@ -1583,11 +1588,7 @@ struct PlanPlayerScreen: View {
                 }
             }
         } center: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
-                    .foregroundStyle(MasoColor.textDim)
-                    .font(.caption.monospacedDigit())
-            }
+            sessionElapsedReadout
             .frame(height: compact ? 36 : 44)
             .accessibilityIdentifier("workout.elapsed")
         } trailing: {
@@ -1595,13 +1596,8 @@ struct PlanPlayerScreen: View {
                 Haptics.tap()
                 store.noteActivity()
                 store.youtubePlayback.stop()
-                if CameraStageSwitch.playlistOpensCameraOffPlayer(
-                    cameraStageOn: cameraStageEnabled, compactTransport: compact) {
-                    leaveCameraStageForPlayer(playlist: true)
-                } else {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
-                        playlistExpanded.toggle()
-                    }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
+                    playlistExpanded.toggle()
                 }
             } label: {
                 Image(systemName: "list.bullet")
