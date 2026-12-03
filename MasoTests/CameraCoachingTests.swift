@@ -480,6 +480,9 @@ final class CameraCoachingTests: XCTestCase {
             cameraStageOn: true, minimized: true, playlistExpanded: false, downwardTravel: 80))
         XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
+        XCTAssertTrue(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: false, downwardTravel: 120))
+        XCTAssertFalse(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: false, downwardTravel: 40))
+        XCTAssertFalse(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: true, downwardTravel: 120))
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
         XCTAssertEqual(CameraSessionLayout.collapseSwipeDistance, 48)
     }

@@ -556,6 +556,10 @@ enum CameraSessionLayout {
     static let cameraPreviewAllowsHitTesting = false
     /// Pull-to-dismiss covers the media on the normal player. On the camera card it must stop above the card.
     static func dismissGestureCoversCard(cameraStageOn: Bool) -> Bool { !cameraStageOn }
+    /// Camera-off sheet pull enters camera mode instead of minimizing. Camera-on down still minimizes the card.
+    static func cameraOffPullEntersCamera(cameraStageOn: Bool, downwardTravel: CGFloat) -> Bool {
+        !cameraStageOn && downwardTravel > 110
+    }
     /// Rest uses the same square card. Countdown takes a slice so chrome, chip, and controls still fit.
     static func restCountdownAvailable(cardSide: CGFloat) -> CGSize {
         CGSize(width: max(0, cardSide), height: max(72, cardSide * 0.28))

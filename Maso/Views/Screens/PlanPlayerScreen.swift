@@ -61,7 +61,9 @@ struct PlanPlayerScreen: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { v in dragDownOffset = max(0, v.translation.height) }
             .onEnded { v in
-                if v.translation.height > 110 {
+                if CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: cameraStageActive, downwardTravel: v.translation.height) {
+                    setCameraStageEnabled(true)
+                } else if v.translation.height > 110 {
                     dismiss()
                 } else {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { dragDownOffset = 0 }
@@ -1386,6 +1388,7 @@ struct PlanPlayerScreen: View {
     private func setCameraStageEnabled(_ enabled: Bool) {
         withAnimation(cameraStageAnimation) {
             cameraCardDragOffset = 0
+            dragDownOffset = 0
             store.cameraStageOverride = enabled
             if enabled {
                 cameraChromeHeld = true
