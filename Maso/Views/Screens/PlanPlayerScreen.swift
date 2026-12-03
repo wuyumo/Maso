@@ -826,7 +826,7 @@ struct PlanPlayerScreen: View {
                             }
                         }
                         .padding(.horizontal, CameraSessionLayout.horizontalInset)
-                        .padding(.bottom, CameraSessionLayout.bottomInset)
+                        .padding(.bottom, cameraCardMinimized ? CameraSessionLayout.minimizedBarBottomInset : CameraSessionLayout.bottomInset)
                     }
                 }
             }
@@ -1267,7 +1267,7 @@ struct PlanPlayerScreen: View {
                     sessionTransportRow(compact: true)
                 }
                 .padding(CameraSessionLayout.compactSpacing + 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                 .overlay(alignment: .topTrailing) {
                     WorkoutHeartRateButton(embedded: true)
                 }
@@ -1287,7 +1287,7 @@ struct PlanPlayerScreen: View {
                         .padding(.horizontal, 8)
                         .padding(.bottom, CameraSessionLayout.compactSpacing)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                 }
             }
         }
@@ -2129,9 +2129,8 @@ private struct ExerciseInfo: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(compactSummary)
-                            .font(.body.weight(.semibold).monospacedDigit())
+                            .font(.callout.weight(.semibold).monospacedDigit())
                             .lineLimit(1)
-                        Spacer(minLength: 6)
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                     }
@@ -2141,6 +2140,8 @@ private struct ExerciseInfo: View {
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("workout.camera.parameters")
             } else {
                 PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading) {

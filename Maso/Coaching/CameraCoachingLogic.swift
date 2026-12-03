@@ -490,6 +490,10 @@ enum CameraSessionLayout {
     static let minimizedBarHeight: CGFloat = 56
     /// Home bar's trailing inset. Wider than the expanded card so the capsule stays inside the display corners.
     static let minimizedBarHorizontalInset: CGFloat = 32
+    /// Extra clearance under the collapsed camera bar. The expanded card keeps `bottomInset`.
+    static let minimizedBarBottomInset: CGFloat = MasoMetrics.pagePaddingHorizontal
+    /// Expanded-card controls sit on the bottom of the card instead of leaving a gap there.
+    static let expandedCardContentAlignsToBottom = true
     static func minimizedBarMaxWidth(containerWidth: CGFloat) -> CGFloat {
         max(0, containerWidth - minimizedBarHorizontalInset * 2)
     }
