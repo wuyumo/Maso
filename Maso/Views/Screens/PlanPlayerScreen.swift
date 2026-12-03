@@ -1197,17 +1197,8 @@ struct PlanPlayerScreen: View {
         )
     }
 
-    private func coachingStartCue(_ seg: Segment) -> CoachingCue? {
-        guard case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else { return nil }
-        return CoachingCueCatalog.startCue(
-            exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
-            languageCode: LanguageManager.currentLanguageCode)
-    }
-
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
-        let start = coachingStartCue(seg)
-        let emphasizeFlip = (start?.movement == .hinge || start?.movement == .row) && coachingCamera.facing == .front
-        return HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
                 toggleCoachingRecording(seg)
             }
@@ -1223,12 +1214,6 @@ struct PlanPlayerScreen: View {
             }
             .buttonStyle(.plain)
             .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
-            .overlay {
-                if emphasizeFlip {
-                    Circle().stroke(MasoColor.accent, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
             .frame(width: CameraSessionLayout.flipButtonSide, alignment: .top)
             .disabled(coachingCamera.isRecording || timelapseExporting)
             .accessibilityLabel("Flip camera")
