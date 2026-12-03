@@ -1159,7 +1159,7 @@ struct PlanPlayerScreen: View {
                         Group {
                             if let target = rep.target {
                                 ProgressFractionText(numerator: String(rep.count), denominator: String(target), separator: "/",
-                                                     numeratorColor: cameraOnTopReadoutColor, denominatorColor: cameraOnTopReadoutColor)
+                                                     numeratorColor: Self.cameraOnTopReadoutColor, denominatorColor: Self.cameraOnTopReadoutColor)
                             } else {
                                 Text(verbatim: String(rep.count)).foregroundStyle(MasoColor.text)
                             }
