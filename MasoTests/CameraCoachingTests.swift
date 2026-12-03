@@ -390,8 +390,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).width, 386)
         XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).height, CGFloat(386) * 0.28)
         XCTAssertEqual(
-            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 8, weight: "60 kg", duration: nil),
-            "2/4 · ×8 · 60 kg")
+            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 8, weight: "60 kg", duration: nil, languageCode: "en"),
+            "4 sets, 8 reps, 60 kg")
         XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
         XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
         XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
@@ -401,11 +401,11 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: true))
         XCTAssertEqual(CameraSessionLayout.compactPrimarySide, 56)
         XCTAssertEqual(
-            CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil),
-            "1/3 · ×8 · 60 kg")
+            CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil, languageCode: "zh-Hans"),
+            "3 个 sets、8 个 reps、60 kg")
         XCTAssertEqual(
-            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45"),
-            "2/4 · 45")
+            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45", languageCode: "en"),
+            "4 sets, 45")
     }
 
     func testCameraStageStaysUpDuringRestAndDropsWhenTheSessionEnds() {
@@ -515,10 +515,10 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraStageSwitch.sessionEnabled(settingsEnabled: true, override: nil))
         XCTAssertFalse(fresh.isCameraCoachingEnabled)
         XCTAssertEqual(CameraSessionLayout.cameraCardOpacity, 1)
-        XCTAssertEqual(CameraSessionLayout.cameraCardSheetMaterialOpacity, 0.7)
-        XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.7)
-        XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraCardSheetMaterialOpacity)
-        XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraCardSheetMaterialOpacity)
+        XCTAssertEqual(CameraSessionLayout.cameraCardSheetMaterialOpacity, 0.5)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.5)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertNotEqual(CameraSessionLayout.cameraDemoPersonOpacity, 0.9)
         XCTAssertNotEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, 0.3)
         XCTAssertFalse(CameraSessionLayout.cameraDemoFollowsCardOpacity)
@@ -563,8 +563,10 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(svg.contains("fill=\"#f00\""))
         XCTAssertTrue(svg.contains("fill=\"#fff\""))
         XCTAssertFalse(svg.contains("play.rectangle"))
-        let full = CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 10, weight: "40 kg", duration: "0:45")
-        XCTAssertEqual(full, "2/4 · ×10 · 40 kg · 0:45")
+        let full = CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 10, weight: "40 kg", duration: "0:45", languageCode: "en")
+        XCTAssertEqual(full, "4 sets, 10 reps, 40 kg, 0:45")
+        XCTAssertEqual(CameraTopClockParts.components("12:05"), ["12", "05"])
+        XCTAssertEqual(CameraTopClockParts.components("1:02:05"), ["1", "02", "05"])
         XCTAssertFalse(full.contains("…"))
         XCTAssertTrue(CameraSessionLayout.cameraParameterEntryShowsFullText)
         XCTAssertTrue(CameraSessionLayout.cameraParameterEntryPresentsExistingSheet)

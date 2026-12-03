@@ -536,11 +536,12 @@ enum CameraSessionLayout {
     static let demoChromeUsesBottomGradient = false
     /// Camera-card chrome stays fully opaque. The demo is faded on its own.
     static let cameraCardOpacity: Double = 1
-    /// Visible exercise material behind the camera-on card. Uniform 70%, not the old 90/30 split.
-    static let cameraCardSheetMaterialOpacity: Double = 0.7
-    static let cameraDemoOpacity: Double = cameraCardSheetMaterialOpacity
-    static let cameraDemoPersonOpacity: Double = cameraCardSheetMaterialOpacity
-    static let cameraDemoBackgroundOpacity: Double = cameraCardSheetMaterialOpacity
+    /// Camera-on card background material only. Not applied to buttons or text.
+    static let cameraCardSheetMaterialOpacity: Double = 0.5
+    /// Camera-on exercise video and demo, separate from the card background.
+    static let cameraDemoOpacity: Double = 0.5
+    static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
+    static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
     /// The demo no longer copies `cameraCardOpacity`.
     static let cameraDemoFollowsCardOpacity = false
     /// Extra space under the expanded card's controls. The card's screen inset stays `bottomInset`.
@@ -662,13 +663,23 @@ enum CameraSessionLayout {
 }
 
 enum CameraSessionParameterSummary {
-    /// Compact stand-in for the full parameter panel, e.g. "1/3 · ×8 · 60 kg".
-    static func text(setNumber: Int, totalSets: Int, reps: Int?, weight: String?, duration: String?) -> String {
-        var parts = ["\(setNumber)/\(max(totalSets, 1))"]
-        if let reps { parts.append("×\(reps)") }
+    /// Plain camera-on parameter entry. Chinese uses `、`; English uses commas.
+    /// Timed sets omit reps. `setNumber` stays in the signature for the current set index.
+    static func text(setNumber: Int, totalSets: Int, reps: Int?, weight: String?, duration: String?, languageCode: String = LanguageManager.currentLanguageCode) -> String {
+        _ = setNumber
+        let sets = max(totalSets, 1)
+        let chinese = languageCode.hasPrefix("zh")
+        var parts = [chinese ? "\(sets) 个 sets" : "\(sets) sets"]
+        if let reps { parts.append(chinese ? "\(reps) 个 reps" : "\(reps) reps") }
         if let weight, !weight.isEmpty { parts.append(weight) }
         if let duration, !duration.isEmpty { parts.append(duration) }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: chinese ? "、" : ", ")
+    }
+}
+
+enum CameraTopClockParts {
+    static func components(_ formatted: String) -> [String] {
+        formatted.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
     }
 }
 

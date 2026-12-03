@@ -1082,13 +1082,12 @@ struct PlanPlayerScreen: View {
         autoCompletedSetKey = nil
     }
 
-    private func cameraRepLabel(_ seg: Segment) -> String? {
+    private func cameraLiveRep(_ seg: Segment) -> (count: Int, target: Int?)? {
         guard case .exercise(let exercise, _, _, let target, _, let duration, let countdown) = seg.kind else { return nil }
         let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
         guard CameraSessionLayout.showsLiveRepBadge(
             isExercise: true, countsReps: movement.countsCameraReps, countdown: countdown, timed: duration != nil) else { return nil }
-        if let target { return "\(liveRepCount) / \(target)" }
-        return "\(liveRepCount)"
+        return (liveRepCount, target)
     }
 
     private func observeCameraReps() {
@@ -1151,12 +1150,18 @@ struct PlanPlayerScreen: View {
                 HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
                     sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
                         .accessibilityIdentifier("workout.elapsed")
-                    if let label = cameraRepLabel(seg),
+                    if let rep = cameraLiveRep(seg),
                        CameraSessionLayout.liveRepPlacement(cameraStageOn: true) == "topBar.center" {
-                        Text(label)
-                            .font(.headline)
-                            .foregroundStyle(MasoColor.text)
-                            .accessibilityIdentifier("workout.camera.reps")
+                        Group {
+                            if let target = rep.target {
+                                ProgressFractionText(numerator: String(rep.count), denominator: String(target), separator: "/",
+                                                     numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
+                            } else {
+                                Text(verbatim: String(rep.count)).foregroundStyle(MasoColor.text)
+                            }
+                        }
+                        .font(.headline)
+                        .accessibilityIdentifier("workout.camera.reps")
                     }
                 }
                 .allowsHitTesting(false)
@@ -1185,11 +1190,51 @@ struct PlanPlayerScreen: View {
         }
     }
 
+    private struct CameraHeadlineElapsed: View {
+        let seconds: Int
+        var body: some View {
+            let formatted = Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+            let parts = CameraTopClockParts.components(formatted)
+            Group {
+                if parts.count == 2 {
+                    ProgressFractionText(numerator: parts[0], denominator: parts[1], separator: ":",
+                                         numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
+                } else if parts.count > 2 {
+                    multiColon(parts)
+                } else {
+                    Text(verbatim: formatted).foregroundStyle(MasoColor.text)
+                }
+            }
+            .font(.headline)
+        }
+
+        private func multiColon(_ parts: [String]) -> Text {
+            guard let seconds = parts.last else { return Text(verbatim: "") }
+            var text = Text(verbatim: "")
+            for (index, part) in parts.dropLast().enumerated() {
+                let number = Text(verbatim: part).fontWeight(.semibold).foregroundColor(MasoColor.text)
+                if index == 0 {
+                    text = number
+                } else {
+                    let colon = Text(verbatim: ":").fontWeight(.regular).foregroundColor(MasoColor.textDim)
+                    text = Text("\(text)\(colon)\(number)")
+                }
+            }
+            let tail = Text(verbatim: ":" + seconds).fontWeight(.regular).foregroundColor(MasoColor.textDim)
+            return Text("\(text)\(tail)").monospacedDigit()
+        }
+    }
+
     private func sessionElapsedReadout(headerTitle: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
-                .foregroundStyle(headerTitle && CameraStageSwitch.cameraOnElapsedTextColorName == "MasoColor.text" ? MasoColor.text : MasoColor.textDim)
-                .font(headerTitle ? .headline : .caption.monospacedDigit())
+            let seconds = max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))
+            if headerTitle {
+                CameraHeadlineElapsed(seconds: seconds)
+            } else {
+                Text(Duration.seconds(seconds), format: .time(pattern: .minuteSecond))
+                    .foregroundStyle(MasoColor.textDim)
+                    .font(.caption.monospacedDigit())
+            }
         }
     }
 
@@ -1343,7 +1388,11 @@ struct PlanPlayerScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: height)
-        .glassCardBackground(cornerRadius: radius)
+        .background {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .glassCardBackground(cornerRadius: radius)
+                .opacity(CameraSessionLayout.cameraCardSheetMaterialOpacity)
+        }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .accessibilityIdentifier("workout.camera.card")
     }
