@@ -282,8 +282,8 @@ struct PlanPlayerScreen: View {
                     WorkoutHeartRateButton()
                         .environment(\.layoutDirection, layoutDirection)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, topSafeArea)
-                        .padding(.trailing, 12)
+                        .padding(.top, topSafeArea + CameraSessionLayout.heartRateCornerInset)
+                        .padding(.trailing, CameraSessionLayout.heartRateCornerInset)
                         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topTrailing)
                 }
             }
@@ -1269,8 +1269,8 @@ struct PlanPlayerScreen: View {
                     .overlay(alignment: .topTrailing) {
                         if CameraStageSwitch.heartRatePlacement(cameraStageOn: true) == "card.topTrailing" {
                             WorkoutHeartRateButton()
-                                .padding(.top, 12)
-                                .padding(.trailing, 12)
+                                .padding(.top, CameraSessionLayout.heartRateCornerInset)
+                                .padding(.trailing, CameraSessionLayout.heartRateCornerInset)
                         }
                     }
                     .offset(y: cameraCardDragOffset)

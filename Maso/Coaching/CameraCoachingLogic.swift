@@ -520,6 +520,8 @@ enum CameraSessionLayout {
     static let horizontalInset: CGFloat = 8
     /// Expanded card only. Matches the side inset so the gap under the card equals the side gaps.
     static let bottomInset: CGFloat = horizontalInset
+    /// Extra space between the workout heart-rate control and the top-trailing corner.
+    static let heartRateCornerInset: CGFloat = 20
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
     /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.

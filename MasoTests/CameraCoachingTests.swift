@@ -544,6 +544,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraStageSwitch.showsOpenCameraButton(cameraStageOn: false))
         XCTAssertEqual(CameraStageSwitch.heartRatePlacement(cameraStageOn: false), "sheet.topTrailing")
         XCTAssertEqual(CameraStageSwitch.heartRatePlacement(cameraStageOn: true), "card.topTrailing")
+        XCTAssertEqual(CameraSessionLayout.heartRateCornerInset, 20)
         XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextStyle, "headline")
         XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextColorName, "MasoColor.text")
         XCTAssertNotEqual(CameraStageSwitch.cameraOnElapsedTextColorName, "MasoColor.textDim")
