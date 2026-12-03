@@ -98,6 +98,10 @@ struct PlanPlayerScreen: View {
     @State private var addStepPickerOpen: Bool = false
     @StateObject private var coachingCamera = CoachingCameraController()
     @State private var formEngine = FormCueEngine()
+    @State private var repCounter = CoachingRepCounter()
+    @State private var repPolicy = CoachingAutoCompletePolicy()
+    @State private var liveRepCount = 0
+    @State private var autoCompletedSetKey: String?
     @State private var coachingClip = CoachingClipLedger()
     @State private var visibleFormCue: FormCue?
     @State private var formCueToken = 0
@@ -751,6 +755,18 @@ struct PlanPlayerScreen: View {
                             .padding(.horizontal, 16)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if cameraOn, let label = cameraRepLabel(seg) {
+                        Text(label)
+                            .font(.system(size: 20, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.black.opacity(0.45)))
+                            .padding(.bottom, 108)
+                            .accessibilityIdentifier("workout.camera.reps")
+                    }
+                }
             }
             VStack(spacing: 0) {
                 Color.clear.frame(height: 26).allowsHitTesting(false)
@@ -893,7 +909,19 @@ struct PlanPlayerScreen: View {
         }
         .onChange(of: playlistExpanded) { _, _ in syncCoachingCamera() }
         .onChange(of: youtubeExerciseID) { _, _ in syncCoachingCamera() }
-        .onChange(of: coachingCamera.joints) { _, _ in evaluateFormCue() }
+        .onChange(of: coachingCamera.joints) { _, _ in
+            evaluateFormCue()
+            observeCameraReps()
+        }
+        .onChange(of: coachingCamera.personCount) { _, _ in observeCameraReps() }
+        .task(id: cameraSetKey) {
+            resetRepTracking()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+                observeCameraReps()
+            }
+        }
         .onChange(of: coachingCamera.clipFinishToken) { _, _ in
             handleClipFinished(coachingCamera.lastClipSucceeded)
         }
@@ -1065,6 +1093,84 @@ struct PlanPlayerScreen: View {
             _ = await CoachingTimelapseExporter.exportInPlace(url: fileURL, speed: speed)
             timelapseExporting = false
         }
+    }
+
+    private var cameraSetKey: String {
+        guard let seg = store.currentSegment else { return "" }
+        if case .exercise(_, let setNumber, _, _, _, _, _) = seg.kind {
+            return "\(seg.stepId)#\(setNumber)"
+        }
+        return seg.id
+    }
+
+    private func resetRepTracking() {
+        repCounter.reset()
+        repPolicy.reset()
+        liveRepCount = 0
+        autoCompletedSetKey = nil
+    }
+
+    private func cameraRepLabel(_ seg: Segment) -> String? {
+        guard case .exercise(let exercise, _, _, let target, _, let duration, let countdown) = seg.kind,
+              !countdown, duration == nil else { return nil }
+        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+        guard movement.countsCameraReps else { return nil }
+        if let target { return "\(liveRepCount) / \(target)" }
+        return "\(liveRepCount)"
+    }
+
+    private func observeCameraReps() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
+              case .exercise(let exercise, let setNumber, _, let target, _, let duration, let countdown) = seg.kind else { return }
+        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+        let countable = !countdown && duration == nil && movement.countsCameraReps
+        guard countable else { return }
+        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
+        let sample = repCounter.observe(movement: movement, frame: frame, now: Date())
+        liveRepCount = sample.count
+        let decision = repPolicy.evaluate(count: sample.count, signal: sample.signal, now: Date(), enabled: true)
+        guard decision.shouldComplete else { return }
+        autoCompleteCameraSet(stepId: seg.stepId, setNumber: setNumber, counted: decision.reps, target: target)
+    }
+
+    private func autoCompleteCameraSet(stepId: String, setNumber: Int, counted: Int, target: Int?) {
+        let key = "\(stepId)#\(setNumber)"
+        guard autoCompletedSetKey != key, counted >= 1 else { return }
+        autoCompletedSetKey = key
+        if target != counted {
+            writeCountedReps(stepId: stepId, setNumber: setNumber, reps: counted)
+        }
+        guard let current = store.currentSegment else { return }
+        handlePrimary(seg: current)
+    }
+
+    /// Same per-set write the in-workout and watch paths use, before advance logs the target.
+    private func writeCountedReps(stepId: String, setNumber: Int, reps: Int) {
+        guard var step = store.plan?.steps.first(where: { $0.id == stepId }) else { return }
+        if data.settings.forcesUniformSetParameters {
+            step.reps = reps
+            step.setReps = nil
+        } else {
+            var values = (1...max(1, step.sets)).map { step.repsForSet($0) }
+            guard values.indices.contains(setNumber - 1) else { return }
+            values[setNumber - 1] = reps
+            step.setReps = values
+        }
+        store.updateStep(
+            stepId,
+            sets: step.sets,
+            reps: step.reps,
+            weight: step.weight,
+            duration: step.duration,
+            setReps: step.setReps,
+            setWeights: step.setWeights,
+            setDurations: step.setDurations,
+            exById: data.exById,
+            defaultRest: data.settings.defaultRestSeconds,
+            defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds,
+            preserveTiming: true,
+            uniformParameters: data.settings.forcesUniformSetParameters
+        )
     }
 
     private func coachingStartCue(_ seg: Segment) -> CoachingCue? {

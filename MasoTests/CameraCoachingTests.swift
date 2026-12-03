@@ -172,6 +172,71 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CoachingTimelapseExporter.scaledSeconds(8, speed: 8), 1)
     }
 
+    func testSquatAndPressCyclesCountOnlyAfterDepthAndAReturn() {
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 5_000)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.25)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.8)).count, 1)
+
+        counter.reset()
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressLockout(), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressDip(), now: start.addingTimeInterval(0.2)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressLockout(), now: start.addingTimeInterval(0.7)).count, 1)
+
+        counter.reset()
+        counter.observe(movement: .squat, frame: squatStanding(), now: start)
+        counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.2)).count, 0,
+                       "A twitch shorter than the minimum cycle is not a rep")
+    }
+
+    func testRepCountingStaysQuietWhenTheBodyIsNotReadable() {
+        var counter = CoachingRepCounter()
+        let now = Date(timeIntervalSince1970: 6_000)
+        counter.observe(movement: .squat, frame: squatStanding(), now: now)
+        counter.observe(movement: .squat, frame: squatDepth(personCount: 2), now: now.addingTimeInterval(0.3))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: now.addingTimeInterval(0.9)).count, 0)
+        counter.observe(movement: .curl, frame: curlStraight(), now: now)
+        counter.observe(movement: .curl, frame: curlFlexed(elbowConfidence: 0.2), now: now.addingTimeInterval(0.3))
+        XCTAssertEqual(counter.observe(movement: .curl, frame: curlStraight(), now: now.addingTimeInterval(0.9)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .row, frame: squatDepth(), now: now.addingTimeInterval(1.2)).count, 0)
+    }
+
+    func testAutoCompleteWaitsForRestAndKeepsTheCountedReps() {
+        let start = Date(timeIntervalSince1970: 7_000)
+        var idle = CoachingAutoCompletePolicy()
+        XCTAssertFalse(idle.evaluate(count: 0, signal: .lockout, now: start.addingTimeInterval(10), enabled: true).shouldComplete)
+
+        var atTarget = CoachingAutoCompletePolicy()
+        let instant = atTarget.evaluate(count: 8, signal: .lockout, now: start, enabled: true)
+        XCTAssertFalse(instant.shouldComplete, "Reaching the planned reps is not a rest")
+        XCTAssertEqual(instant.reps, 8)
+
+        var seven = CoachingAutoCompletePolicy()
+        XCTAssertFalse(seven.evaluate(count: 7, signal: .lockout, now: start, enabled: true).shouldComplete)
+        let shortSet = seven.evaluate(count: 7, signal: .lockout, now: start.addingTimeInterval(6), enabled: true)
+        XCTAssertTrue(shortSet.shouldComplete)
+        XCTAssertEqual(shortSet.reps, 7)
+        XCTAssertNotEqual(shortSet.reps, 8)
+
+        var ten = CoachingAutoCompletePolicy()
+        XCTAssertFalse(ten.evaluate(count: 10, signal: .lockout, now: start, enabled: true).shouldComplete)
+        let extra = ten.evaluate(count: 10, signal: .lockout, now: start.addingTimeInterval(6), enabled: true)
+        XCTAssertTrue(extra.shouldComplete)
+        XCTAssertEqual(extra.reps, 10)
+
+        var lost = CoachingAutoCompletePolicy()
+        XCTAssertFalse(lost.evaluate(count: 4, signal: .lost, now: start, enabled: true).shouldComplete)
+        let gone = lost.evaluate(count: 4, signal: .lost, now: start.addingTimeInterval(2), enabled: true)
+        XCTAssertTrue(gone.shouldComplete)
+        XCTAssertEqual(gone.reps, 4)
+
+        var timed = CoachingAutoCompletePolicy()
+        XCTAssertFalse(timed.evaluate(count: 5, signal: .lockout, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
+        XCTAssertFalse(timed.evaluate(count: 5, signal: .lost, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
+    }
+
     private func point(_ x: Double, _ y: Double, _ confidence: Double = 0.92) -> CoachingJointPoint {
         CoachingJointPoint(x: x, y: y, confidence: confidence)
     }
@@ -200,6 +265,47 @@ final class CameraCoachingTests: XCTestCase {
             .leftHip: point(0.42, 0.72), .rightHip: point(0.58, 0.72),
             .leftKnee: point(0.40, 0.40), .rightKnee: point(0.60, 0.40),
             .leftAnkle: point(0.39, 0.08), .rightAnkle: point(0.61, 0.08),
+        ])
+    }
+
+    private func squatDepth(personCount: Int = 1, kneeConfidence: Double = 0.92) -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: personCount, joints: [
+            .leftShoulder: point(0.40, 0.72), .rightShoulder: point(0.60, 0.72),
+            .leftHip: point(0.46, 0.40), .rightHip: point(0.54, 0.40),
+            .leftKnee: point(0.30, 0.36, kneeConfidence), .rightKnee: point(0.70, 0.36),
+            .leftAnkle: point(0.42, 0.12), .rightAnkle: point(0.58, 0.12),
+        ])
+    }
+
+    private func pressLockout() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.40, 0.55), .rightShoulder: point(0.60, 0.55),
+            .leftElbow: point(0.38, 0.72), .rightElbow: point(0.62, 0.72),
+            .leftWrist: point(0.37, 0.90), .rightWrist: point(0.63, 0.90),
+        ])
+    }
+
+    private func pressDip() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.58), .rightShoulder: point(0.58, 0.58),
+            .leftElbow: point(0.22, 0.48), .rightElbow: point(0.78, 0.48),
+            .leftWrist: point(0.40, 0.70), .rightWrist: point(0.60, 0.70),
+        ])
+    }
+
+    private func curlStraight() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.72), .rightShoulder: point(0.58, 0.72),
+            .leftElbow: point(0.40, 0.48), .rightElbow: point(0.60, 0.48),
+            .leftWrist: point(0.39, 0.22), .rightWrist: point(0.61, 0.22),
+        ])
+    }
+
+    private func curlFlexed(elbowConfidence: Double = 0.92) -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.70), .rightShoulder: point(0.58, 0.70),
+            .leftElbow: point(0.28, 0.48, elbowConfidence), .rightElbow: point(0.72, 0.48),
+            .leftWrist: point(0.40, 0.66), .rightWrist: point(0.60, 0.66),
         ])
     }
 

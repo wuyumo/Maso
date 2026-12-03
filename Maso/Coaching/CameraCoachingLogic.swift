@@ -426,6 +426,245 @@ struct CoachingClipLink: Identifiable, Equatable, Sendable {
     var id: String { url.path }
 }
 
+enum CoachingRestSignal: Equatable, Sendable {
+    /// Still moving through a rep, so this is not a rest yet.
+    case working
+    /// Standing or locked out, with no descent in progress.
+    case lockout
+    /// The person left the frame or the joints needed to count are gone.
+    case lost
+    /// Hips and knees are bent as if the lifter sat down.
+    case seated
+}
+
+struct CoachingRepObservation: Equatable, Sendable {
+    var count: Int
+    var signal: CoachingRestSignal
+}
+
+struct CoachingAutoCompleteDecision: Equatable, Sendable {
+    var shouldComplete: Bool
+    /// The counted reps to store. This is not clamped to the planned target.
+    var reps: Int
+}
+
+extension CoachingMovement {
+    /// Row and unrecognized movements are not auto-counted in v1.
+    var countsCameraReps: Bool {
+        switch self {
+        case .squat, .lunge, .press, .curl, .hinge: return true
+        case .row, .other: return false
+        }
+    }
+
+    var repJoints: [CoachingJoint] {
+        switch self {
+        case .press, .curl:
+            return [.leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftWrist, .rightWrist]
+        case .squat, .lunge, .hinge:
+            return [.leftShoulder, .rightShoulder, .leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle]
+        case .row, .other:
+            return []
+        }
+    }
+}
+
+enum CoachingPoseFraming {
+    static func isUsable(_ frame: CoachingPoseFrame, required: [CoachingJoint], minimumConfidence: Double = 0.65, edgeMargin: Double = 0.04) -> Bool {
+        guard frame.personCount == 1 else { return false }
+        for joint in required {
+            guard let point = frame.joints[joint], point.confidence >= minimumConfidence else { return false }
+            if point.x < edgeMargin || point.x > 1 - edgeMargin || point.y < edgeMargin || point.y > 1 - edgeMargin {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/// Counts one completed descent-and-return. A twitch faster than `minimumCycle` is ignored.
+struct CoachingRepCounter: Sendable {
+    private(set) var count = 0
+    var minimumConfidence = 0.65
+    var edgeMargin = 0.04
+    var minimumCycle: TimeInterval = 0.4
+    private var phase = Phase.lockout
+    private var cycleStartedAt: Date?
+    private var sawDepth = false
+
+    mutating func reset() {
+        count = 0
+        phase = .lockout
+        cycleStartedAt = nil
+        sawDepth = false
+    }
+
+    mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) -> CoachingRepObservation {
+        guard movement.countsCameraReps,
+              CoachingPoseFraming.isUsable(frame, required: movement.repJoints, minimumConfidence: minimumConfidence, edgeMargin: edgeMargin) else {
+            return CoachingRepObservation(count: count, signal: .lost)
+        }
+        let seated = isSeated(frame)
+        switch movement {
+        case .squat: updateSquat(frame, now: now)
+        case .lunge: updateLunge(frame, now: now)
+        case .press: updatePress(frame, now: now)
+        case .curl: updateCurl(frame, now: now)
+        case .hinge: updateHinge(frame, now: now)
+        case .row, .other: break
+        }
+        if seated { return CoachingRepObservation(count: count, signal: .seated) }
+        return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working)
+    }
+
+    private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
+        guard let angle = bilateralKnee(frame) else { return }
+        cycle(isLockout: angle > 155, isDescending: angle < 155, isDepth: angle < 115, now: now)
+    }
+
+    private mutating func updateLunge(_ frame: CoachingPoseFrame, now: Date) {
+        guard let left = kneeAngle(frame, side: .left), let right = kneeAngle(frame, side: .right) else { return }
+        // Both knees bending together is a squat, not two walking-lunge steps.
+        guard abs(left - right) > 12 else { return }
+        let front = min(left, right)
+        cycle(isLockout: front > 155, isDescending: front < 155, isDepth: front < 115, now: now)
+    }
+
+    private mutating func updatePress(_ frame: CoachingPoseFrame, now: Date) {
+        guard let angle = bilateralElbow(frame), wristsAboveShoulders(frame) || angle < 140 else { return }
+        let wristsUp = wristsAboveShoulders(frame)
+        cycle(isLockout: angle > 160 && wristsUp, isDescending: angle < 140, isDepth: angle < 110, now: now)
+    }
+
+    private mutating func updateCurl(_ frame: CoachingPoseFrame, now: Date) {
+        guard let angle = bilateralElbow(frame) else { return }
+        cycle(isLockout: angle > 155, isDescending: angle < 120, isDepth: angle < 80, now: now)
+    }
+
+    private mutating func updateHinge(_ frame: CoachingPoseFrame, now: Date) {
+        guard let knee = bilateralKnee(frame), let hip = bilateralHip(frame) else { return }
+        // Knees have to stay relatively straight or this is a squat, not a hinge.
+        guard knee > 150 else { return }
+        cycle(isLockout: hip > 155, isDescending: hip < 145, isDepth: hip < 115, now: now)
+    }
+
+    private mutating func cycle(isLockout: Bool, isDescending: Bool, isDepth: Bool, now: Date) {
+        switch phase {
+        case .lockout:
+            if isDescending {
+                phase = .descending
+                cycleStartedAt = now
+                sawDepth = isDepth
+            }
+        case .descending:
+            if isDepth { sawDepth = true }
+            if isLockout {
+                if sawDepth, let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
+                    count += 1
+                }
+                phase = .lockout
+                sawDepth = false
+                cycleStartedAt = nil
+            }
+        }
+    }
+
+    private func isSeated(_ frame: CoachingPoseFrame) -> Bool {
+        let lower: [CoachingJoint] = [.leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle, .leftShoulder, .rightShoulder]
+        guard CoachingPoseFraming.isUsable(frame, required: lower, minimumConfidence: minimumConfidence, edgeMargin: edgeMargin),
+              let leftKnee = kneeAngle(frame, side: .left), let rightKnee = kneeAngle(frame, side: .right),
+              let leftHip = hipAngle(frame, side: .left), let rightHip = hipAngle(frame, side: .right) else { return false }
+        return leftKnee < 125 && rightKnee < 125 && leftHip < 135 && rightHip < 135
+    }
+
+    private func bilateralKnee(_ frame: CoachingPoseFrame) -> Double? {
+        guard let left = kneeAngle(frame, side: .left), let right = kneeAngle(frame, side: .right) else { return nil }
+        return min(left, right)
+    }
+
+    private func bilateralElbow(_ frame: CoachingPoseFrame) -> Double? {
+        guard let left = elbowAngle(frame, side: .left), let right = elbowAngle(frame, side: .right) else { return nil }
+        return min(left, right)
+    }
+
+    private func bilateralHip(_ frame: CoachingPoseFrame) -> Double? {
+        guard let left = hipAngle(frame, side: .left), let right = hipAngle(frame, side: .right) else { return nil }
+        return min(left, right)
+    }
+
+    private func wristsAboveShoulders(_ frame: CoachingPoseFrame) -> Bool {
+        guard let ls = frame.joints[.leftShoulder], let rs = frame.joints[.rightShoulder],
+              let lw = frame.joints[.leftWrist], let rw = frame.joints[.rightWrist] else { return false }
+        return lw.y > ls.y + 0.02 && rw.y > rs.y + 0.02
+    }
+
+    private func kneeAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
+        guard let hip = frame.joints[side.hip], let knee = frame.joints[side.knee], let ankle = frame.joints[side.ankle] else { return nil }
+        return coachingJointAngle(at: knee, a: hip, b: ankle)
+    }
+
+    private func elbowAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
+        guard let shoulder = frame.joints[side.shoulder], let elbow = frame.joints[side.elbow], let wrist = frame.joints[side.wrist] else { return nil }
+        return coachingJointAngle(at: elbow, a: shoulder, b: wrist)
+    }
+
+    private func hipAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
+        guard let shoulder = frame.joints[side.shoulder], let hip = frame.joints[side.hip], let knee = frame.joints[side.knee] else { return nil }
+        return coachingJointAngle(at: hip, a: shoulder, b: knee)
+    }
+
+    private enum Phase { case lockout, descending }
+    private enum BodySide {
+        case left, right
+        var hip: CoachingJoint { self == .left ? .leftHip : .rightHip }
+        var knee: CoachingJoint { self == .left ? .leftKnee : .rightKnee }
+        var ankle: CoachingJoint { self == .left ? .leftAnkle : .rightAnkle }
+        var shoulder: CoachingJoint { self == .left ? .leftShoulder : .rightShoulder }
+        var elbow: CoachingJoint { self == .left ? .leftElbow : .rightElbow }
+        var wrist: CoachingJoint { self == .left ? .leftWrist : .rightWrist }
+    }
+}
+
+/// Completes a set only after the lifter has actually stopped. Hitting the target is not itself a rest.
+struct CoachingAutoCompletePolicy: Sendable {
+    var lockoutIdle: TimeInterval = 6
+    var lostDuration: TimeInterval = 2
+    var seatedDuration: TimeInterval = 2
+    private var open: (signal: CoachingRestSignal, at: Date)?
+
+    mutating func reset() { open = nil }
+
+    mutating func evaluate(count: Int, signal: CoachingRestSignal, now: Date, enabled: Bool) -> CoachingAutoCompleteDecision {
+        guard enabled, count >= 1 else {
+            open = nil
+            return CoachingAutoCompleteDecision(shouldComplete: false, reps: count)
+        }
+        let required: TimeInterval
+        switch signal {
+        case .working:
+            open = nil
+            return CoachingAutoCompleteDecision(shouldComplete: false, reps: count)
+        case .lockout: required = lockoutIdle
+        case .lost: required = lostDuration
+        case .seated: required = seatedDuration
+        }
+        if open?.signal != signal { open = (signal, now) }
+        let elapsed = now.timeIntervalSince(open?.at ?? now)
+        return CoachingAutoCompleteDecision(shouldComplete: elapsed >= required, reps: count)
+    }
+}
+
+func coachingJointAngle(at joint: CoachingJointPoint, a: CoachingJointPoint, b: CoachingJointPoint) -> Double {
+    let v1x = a.x - joint.x, v1y = a.y - joint.y
+    let v2x = b.x - joint.x, v2y = b.y - joint.y
+    let dot = v1x * v2x + v1y * v2y
+    let m1 = (v1x * v1x + v1y * v1y).squareRoot()
+    let m2 = (v2x * v2x + v2y * v2y).squareRoot()
+    guard m1 > 0.0001, m2 > 0.0001 else { return 180 }
+    let cosine = min(1, max(-1, dot / (m1 * m2)))
+    return acos(cosine) * 180 / .pi
+}
+
 enum CoachingTimelapseExporter {
     /// Playback length after speeding the clip up. 8 seconds at 2× is 4 seconds; at 8× is 1 second.
     static func scaledSeconds(_ seconds: Double, speed: Double) -> Double {
