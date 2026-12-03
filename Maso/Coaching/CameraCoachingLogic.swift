@@ -479,6 +479,10 @@ enum CameraSessionLayout {
     static func videoSide(cardSide: CGFloat) -> CGFloat { max(0, cardSide) }
     /// The demo is not a control. It must not sit in front of the transport buttons.
     static let cameraDemoAllowsHitTesting = false
+    /// Rest uses the same square card. Countdown takes a slice so chrome, chip, and controls still fit.
+    static func restCountdownAvailable(cardSide: CGFloat) -> CGSize {
+        CGSize(width: max(0, cardSide), height: max(72, cardSide * 0.28))
+    }
     /// Camera-off keeps the full parameter bar and the original footer.
     static func keepsCameraOffLayout(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     static func showsRestCard(cameraStageOn: Bool, segmentIsRest: Bool) -> Bool {

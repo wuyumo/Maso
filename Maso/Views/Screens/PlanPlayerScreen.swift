@@ -1277,32 +1277,40 @@ struct PlanPlayerScreen: View {
                     sessionTransportRow(compact: true)
                 }
             } else if seg.isRest {
-                VStack(spacing: CameraSessionLayout.compactSpacing) {
-                    if let clip = playableCoachingClip {
-                        Button { clipToPlay = clip } label: {
-                            Label("Play clip", systemImage: "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                let videoSide = CameraSessionLayout.videoSide(cardSide: height)
+                ZStack(alignment: .top) {
+                    cameraSquareDemo(nextExerciseSeg(), side: videoSide)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
+                    VStack(spacing: CameraSessionLayout.compactSpacing) {
+                        if let next = nextExerciseSeg(), let stepId = nextExerciseStepId() {
+                            cameraRestChrome(seg, exercise: next, stepId: stepId)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("workout.camera.play")
+                        VStack(spacing: CameraSessionLayout.compactSpacing) {
+                            if let clip = playableCoachingClip {
+                                Button { clipToPlay = clip } label: {
+                                    Label("Play clip", systemImage: "play.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("workout.camera.play")
+                            }
+                            cameraRestParameterChip()
+                            restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
+                            controlsBar(seg: seg, compact: true)
+                            sessionTransportRow(compact: true)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, CameraSessionLayout.compactSpacing)
                     }
-                    restCountdownRing(seg: seg, available: CGSize(width: height, height: min(120, height * 0.28)))
-                        .frame(maxHeight: 120)
-                    restNextExerciseHint(seg: seg)
-                    controlsBar(seg: seg, compact: true)
-                    sessionTransportRow(compact: true)
-                }
-                .padding(CameraSessionLayout.compactSpacing + 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
-                .overlay(alignment: .topTrailing) {
-                    WorkoutHeartRateButton(embedded: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                 }
                 .background { cameraCardCollapseBackdrop }
             } else {
                 let videoSide = CameraSessionLayout.videoSide(cardSide: height)
                 ZStack(alignment: .top) {
-                    cameraDemo(seg, side: videoSide)
+                    cameraSquareDemo(cameraExercise(seg), side: videoSide)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
@@ -1328,9 +1336,14 @@ struct PlanPlayerScreen: View {
         .accessibilityIdentifier("workout.camera.card")
     }
 
+    private func cameraExercise(_ seg: Segment) -> Exercise? {
+        if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind { return exercise }
+        return nil
+    }
+
     @ViewBuilder
-    private func cameraDemo(_ seg: Segment, side: CGFloat) -> some View {
-        if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind {
+    private func cameraSquareDemo(_ exercise: Exercise?, side: CGFloat) -> some View {
+        if let exercise {
             FullBleedExerciseImage(
                 exercise: exercise,
                 playbackEnabled: !coachingCamera.isRecording,
@@ -1359,34 +1372,55 @@ struct PlanPlayerScreen: View {
         let start = coachingStartCue(seg)
         let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
             ?? start.map { (title: $0.title, detail: $0.detail) }
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 8) {
-                if let cue, !cue.title.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(cue.title)
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(MasoColor.accent)
-                        if !cue.detail.isEmpty {
-                            Text(cue.detail)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                        }
+        return cameraHeadingChrome(exercise: exercise, stepId: seg.stepId) {
+            if let cue, !cue.title.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cue.title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(MasoColor.accent)
+                    if !cue.detail.isEmpty {
+                        Text(cue.detail)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func cameraRestChrome(_ seg: Segment, exercise: Exercise, stepId: String) -> some View {
+        cameraHeadingChrome(exercise: exercise, stepId: stepId) {
+            Group {
+                if isCrossExerciseRest(currentSegment: seg) {
+                    Text("Next Exercise")
+                } else {
+                    Text("Up Next")
+                }
+            }
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(MasoColor.accent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func cameraHeadingChrome<Status: View>(exercise: Exercise, stepId: String, @ViewBuilder status: () -> Status) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 8) {
+                status()
                 WorkoutHeartRateButton(embedded: true)
             }
             PlayerExerciseHeading(
                 exercise: exercise,
                 compact: true,
                 onDetail: { detailExercise = exercise },
-                onSelectVariant: { selectVariant($0, stepId: seg.stepId) },
+                onSelectVariant: { selectVariant($0, stepId: stepId) },
                 onRequestReplace: {
                     replacementUsesAllMuscles = true
-                    replacingStepId = seg.stepId
+                    replacingStepId = stepId
                 }
             )
         }
@@ -1396,6 +1430,24 @@ struct PlanPlayerScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workout.camera.intro")
+    }
+
+    @ViewBuilder
+    private func cameraRestParameterChip() -> some View {
+        if let stepId = nextExerciseStepId() {
+            let targets = nextExerciseTargets()
+            if let setNumber = targets.setNumber, let totalSets = targets.totalSets {
+                CameraParameterChip(summary: CameraSessionParameterSummary.text(
+                    setNumber: setNumber,
+                    totalSets: totalSets,
+                    reps: targets.reps,
+                    weight: targets.weight.map(weightLabel),
+                    duration: nil
+                )) {
+                    editingStepId = stepId
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -2085,6 +2137,34 @@ private struct TopRoundedSheetShape: Shape {
 
 /// 动作信息区 — 紧贴控件上方
 /// BodyHint + name + chips, 文字白色 / chip 半透明黑底, 在渐变背景上易读
+private struct CameraParameterChip: View {
+    let summary: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Text(summary)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("workout.camera.parameters")
+    }
+}
+
 private struct ExerciseInfo: View {
     @Environment(DataStore.self) private var data
     @Environment(TrainingSessionStore.self) private var store
@@ -2153,26 +2233,7 @@ private struct ExerciseInfo: View {
     var body: some View {
         Group {
             if compactParameterEntry {
-                Button {
-                    Haptics.tap()
-                    editOpen = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(compactSummary)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("workout.camera.parameters")
+                CameraParameterChip(summary: compactSummary) { editOpen = true }
             } else {
                 PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading) {
                     if hideHeading {
