@@ -53,6 +53,13 @@ enum CameraStageSwitch {
         override ?? settingsEnabled
     }
 
+    /// What the player should show after it is dismissed and opened again from the home bar.
+    /// The minimized bar only returns when camera mode itself returns.
+    static func restoredPresentation(settingsEnabled: Bool, override: Bool?, cardMinimized: Bool) -> (cameraEnabled: Bool, cardMinimized: Bool) {
+        let cameraEnabled = sessionEnabled(settingsEnabled: settingsEnabled, override: override)
+        return (cameraEnabled, cameraEnabled && cardMinimized)
+    }
+
     static func showsExpandButton(cameraStageOn: Bool, cardMinimized: Bool) -> Bool {
         cameraStageOn && !cardMinimized
     }

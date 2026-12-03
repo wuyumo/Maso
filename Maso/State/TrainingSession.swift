@@ -29,6 +29,12 @@ final class TrainingSessionStore {
         self.clock = clock
     }
 
+    /// Camera on/off and expanded-card vs minimized-bar for this workout.
+    /// Lives here so dismissing the player back to the home bar does not reset it.
+    /// Nil override follows Settings. Not written to Settings.
+    var cameraStageOverride: Bool? = nil
+    var cameraCardMinimized = false
+
     /// "做完了一组" 的 key — 用 (stepId, setN) 而非 segmentIndex,
     /// 让 step 参数被编辑后, 已完成状态依然保留 (segment 重新生成 index 会变, stepId+setN 不变).
     /// Codable: 跟 Session 一起落盘 (active-session.json), 杀 app 后冷启动恢复.
@@ -171,6 +177,8 @@ final class TrainingSessionStore {
 
     func start(planId: String, plan: Plan?, segments: [Segment], source: String = "unknown") {
         youtubePlayback.stop()
+        cameraStageOverride = nil
+        cameraCardMinimized = false
         endedExplicitly = false
         self.plan = plan
         self.segments = segments
@@ -753,6 +761,8 @@ final class TrainingSessionStore {
 
     func end() {
         endCount += 1
+        cameraStageOverride = nil
+        cameraCardMinimized = false
         session = nil
         plan = nil
         segments = []

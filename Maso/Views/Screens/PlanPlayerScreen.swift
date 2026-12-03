@@ -72,10 +72,6 @@ struct PlanPlayerScreen: View {
     @ScaledMetric(relativeTo: .body) private var playerInfoHeight: CGFloat = 260
     @ScaledMetric(relativeTo: .title2) private var playerTitleHeight: CGFloat = 44
     @State private var playlistExpanded = false
-    /// Camera-on session card only. Stays for this visit to the player, not in settings.
-    @State private var cameraCardMinimized = false
-    /// Nil follows Settings. A button sets this for the current player visit only.
-    @State private var cameraStageOverride: Bool? = nil
     @Namespace private var cameraStageMorph
     /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
     @State private var cameraChromeHeld = false
@@ -882,6 +878,7 @@ struct PlanPlayerScreen: View {
         .environment(\.cameraCoachingGlass, cameraOn)
         .preferredColorScheme(cameraOn ? .dark : nil)
         .onAppear {
+            if cameraStageEnabled { cameraChromeHeld = true }
             syncCoachingCamera()
         }
         .onDisappear {
@@ -1374,10 +1371,22 @@ struct PlanPlayerScreen: View {
         .accessibilityIdentifier("workout.camera.card")
     }
 
+    private var cameraCardMinimized: Bool {
+        get { store.cameraCardMinimized }
+        set { store.cameraCardMinimized = newValue }
+    }
+
+    private var cameraStageOverride: Bool? {
+        get { store.cameraStageOverride }
+        set { store.cameraStageOverride = newValue }
+    }
+
     private var cameraStageEnabled: Bool {
-        CameraStageSwitch.sessionEnabled(
+        CameraStageSwitch.restoredPresentation(
             settingsEnabled: data.settings.isCameraCoachingEnabled,
-            override: cameraStageOverride)
+            override: cameraStageOverride,
+            cardMinimized: cameraCardMinimized
+        ).cameraEnabled
     }
 
     private var cameraStageAnimation: Animation? {

@@ -528,6 +528,23 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraStageSwitch.transitionDamping, 0.86)
         XCTAssertTrue(CameraStageSwitch.morphsMinimizedBar)
         XCTAssertTrue(CameraStageSwitch.keepsChromeWhileMinimizing)
+        let cameraOnMinimized = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: false, override: true, cardMinimized: true)
+        XCTAssertTrue(cameraOnMinimized.cameraEnabled)
+        XCTAssertTrue(cameraOnMinimized.cardMinimized)
+        let cameraOnExpanded = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: false, override: true, cardMinimized: false)
+        XCTAssertTrue(cameraOnExpanded.cameraEnabled)
+        XCTAssertFalse(cameraOnExpanded.cardMinimized)
+        let cameraOff = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: true, override: false, cardMinimized: true)
+        XCTAssertFalse(cameraOff.cameraEnabled)
+        XCTAssertFalse(cameraOff.cardMinimized)
+        let settingsDefault = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: fresh.isCameraCoachingEnabled, override: nil, cardMinimized: false)
+        XCTAssertFalse(settingsDefault.cameraEnabled)
+        XCTAssertFalse(settingsDefault.cardMinimized)
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
         XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
             policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: true))
         XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
