@@ -56,7 +56,69 @@ const CORS = {
   "Access-Control-Max-Age": "86400",
 };
 
-export async function handleRequest(request, env) {
+// 共享的 X-Maso-Client-Token 会随 App 发出去, 抽出来就能直接打模型。鉴权拦不住这件事,
+// 所以在任何付费上游请求之前先扣固定窗口预算:
+//   平台 IP   40 次 / 10 分钟 — 同一 Wi-Fi 下的一小拨人够用, 单机死循环不够用
+//   整个实例  120 次 / 10 分钟, 再加 1000 次 / 24 小时 — 换 IP 或轮换 IPv6 也过不了总闸
+// 可用环境变量调整 (MASO_AI_IP_LIMIT / MASO_AI_IP_WINDOW_MS / MASO_AI_GLOBAL_LIMIT /
+// MASO_AI_GLOBAL_WINDOW_MS / MASO_AI_GLOBAL_DAILY_LIMIT / MASO_AI_GLOBAL_DAILY_WINDOW_MS)。
+// 只认平台写入的地址: Cloudflare 在 request.cf 存在时覆盖 cf-connecting-ip, Vercel 覆盖
+// x-real-ip。X-Forwarded-For, 以及没经过 Cloudflare 时客户端自己带的 cf-connecting-ip,
+// 都能伪造, 不能拿来分桶。账本在本实例内存里, 冷启动会清零 — 这是每个正在跑的实例的硬顶。
+const aiBuckets = new Map();
+const AI_IP_LIMIT = 40;
+const AI_IP_WINDOW_MS = 10 * 60 * 1000;
+const AI_GLOBAL_LIMIT = 120;
+const AI_GLOBAL_WINDOW_MS = 10 * 60 * 1000;
+const AI_GLOBAL_DAILY_LIMIT = 1000;
+const AI_GLOBAL_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function positiveInt(value, fallback) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function aiLimitRules(env) {
+  return [
+    { scope: "ip", limit: positiveInt(env?.MASO_AI_IP_LIMIT, AI_IP_LIMIT), windowMs: positiveInt(env?.MASO_AI_IP_WINDOW_MS, AI_IP_WINDOW_MS) },
+    { scope: "global", limit: positiveInt(env?.MASO_AI_GLOBAL_LIMIT, AI_GLOBAL_LIMIT), windowMs: positiveInt(env?.MASO_AI_GLOBAL_WINDOW_MS, AI_GLOBAL_WINDOW_MS) },
+    { scope: "global", limit: positiveInt(env?.MASO_AI_GLOBAL_DAILY_LIMIT, AI_GLOBAL_DAILY_LIMIT), windowMs: positiveInt(env?.MASO_AI_GLOBAL_DAILY_WINDOW_MS, AI_GLOBAL_DAILY_WINDOW_MS) },
+  ];
+}
+
+function clientRateKey(request) {
+  const raw = request.cf
+    ? request.headers.get("cf-connecting-ip")
+    : request.headers.get("x-real-ip");
+  const ip = raw?.trim().slice(0, 80);
+  return ip || "unknown";
+}
+
+function takeAiBudget(buckets, env, rateKey, now) {
+  const rules = aiLimitRules(env).map((rule) => {
+    const slot = Math.floor(now / rule.windowMs);
+    const id = rule.scope === "ip" ? `ip:${rateKey}:${rule.windowMs}` : `global:${rule.windowMs}`;
+    const entry = buckets.get(id);
+    const count = entry?.slot === slot ? entry.count : 0;
+    return { ...rule, id, slot, count };
+  });
+  const blocked = rules.find((rule) => rule.count >= rule.limit);
+  if (blocked) {
+    const resetAt = (blocked.slot + 1) * blocked.windowMs;
+    return { ok: false, retryAfter: Math.max(1, Math.ceil((resetAt - now) / 1000)) };
+  }
+  for (const rule of rules) {
+    buckets.set(rule.id, { slot: rule.slot, count: rule.count + 1, windowMs: rule.windowMs });
+  }
+  if (buckets.size > 1024) {
+    for (const [id, entry] of buckets) {
+      if (entry.slot < Math.floor(now / entry.windowMs)) buckets.delete(id);
+    }
+  }
+  return { ok: true };
+}
+
+export async function handleRequest(request, env, deps) {
   {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS });
@@ -66,7 +128,7 @@ export async function handleRequest(request, env) {
     const path = url.pathname;
 
     if (request.method === "POST" && path.endsWith(AI_PATH)) {
-      return handleAI(request, env);
+      return handleAI(request, env, deps);
     }
     if (request.method === "POST" && path.endsWith("/pro/validate")) {
       return handleProValidate(request, env);
@@ -81,10 +143,23 @@ export async function handleRequest(request, env) {
 // ─────────────────────────────────────────────────────────────
 // 1) AI 代理 — 收 OpenAI 形状, 转 Anthropic Claude, 再转回 OpenAI 形状
 // ─────────────────────────────────────────────────────────────
-async function handleAI(request, env) {
+async function handleAI(request, env, deps) {
   const clientToken = request.headers.get(CLIENT_TOKEN_HEADER);
   if (!clientToken || clientToken !== env.MASO_CLIENT_TOKEN) {
     return new Response("Unauthorized", { status: 401 });
+  }
+
+  const budget = takeAiBudget(
+    deps?.buckets ?? aiBuckets,
+    env,
+    clientRateKey(request),
+    typeof deps?.now === "function" ? deps.now() : Date.now(),
+  );
+  if (!budget.ok) {
+    return json({ error: { message: "Too many requests" } }, 429, {
+      "Retry-After": String(budget.retryAfter),
+      "Cache-Control": "no-store",
+    });
   }
 
   let body;
@@ -353,9 +428,9 @@ display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
-function json(obj, status = 200) {
+function json(obj, status = 200, extraHeaders) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", ...extraHeaders },
   });
 }
