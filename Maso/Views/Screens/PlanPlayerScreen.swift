@@ -763,7 +763,7 @@ struct PlanPlayerScreen: View {
                 }
                 .clipped()
                 .overlay(alignment: .top) {
-                    if cameraOn && playlistExpanded && !cameraCardMinimized {
+                    if cameraOn && playlistExpanded && !store.cameraCardMinimized {
                         Color.clear
                             .contentShape(Rectangle())
                             .frame(maxWidth: .infinity)
@@ -784,54 +784,7 @@ struct PlanPlayerScreen: View {
                 }
                 .overlay(alignment: .bottom) {
                     if cameraOn {
-                        VStack(spacing: CameraSessionLayout.compactSpacing) {
-                            if let label = cameraRepLabel(seg) {
-                                Text(label)
-                                    .font(.system(size: 20, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(Color.black.opacity(0.45)))
-                                    .accessibilityIdentifier("workout.camera.reps")
-                            }
-                            if CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: cameraCardMinimized) {
-                                TrainingMiniBar(
-                                    segment: seg,
-                                    playing: store.session?.playing ?? true,
-                                    remaining: store.remainingSeconds,
-                                    nextExercise: nextExerciseSeg(),
-                                    isCrossExercise: isCrossExerciseRest(currentSegment: seg),
-                                    onTap: { setCameraCardMinimized(false) },
-                                    onAdvance: { handlePrimary(seg: seg) },
-                                    onTogglePlay: { store.togglePlay() },
-                                    controlHeight: CameraSessionLayout.minimizedBarHeight
-                                )
-                                .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: geo.size.width))
-                                .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
-                                .applyIf(CameraStageSwitch.morphsMinimizedBar) {
-                                    $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
-                                }
-                                .accessibilityIdentifier("workout.camera.card.minimized")
-                            } else {
-                                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
-                                    .overlay(alignment: .top) {
-                                        Button {
-                                            setCameraCardMinimized(true)
-                                        } label: {
-                                            Image(systemName: "chevron.down")
-                                                .font(.system(size: 12, weight: .bold))
-                                                .foregroundStyle(.white)
-                                                .frame(minWidth: 44, minHeight: 44)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Minimize")
-                                        .accessibilityIdentifier("workout.camera.card.minimize")
-                                    }
-                            }
-                        }
-                        .padding(.horizontal, CameraSessionLayout.horizontalInset)
-                        .padding(.bottom, cameraCardMinimized ? CameraSessionLayout.minimizedBarBottomInset : CameraSessionLayout.bottomInset)
+                        cameraStageBottom(seg, width: geo.size.width)
                     }
                 }
             }
@@ -895,7 +848,7 @@ struct PlanPlayerScreen: View {
             SpeechManager.shared.stop()
         }
         .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
-            cameraStageOverride = nil
+            store.cameraStageOverride = nil
             cameraNoticeDismissed = false
             syncCoachingCamera()
         }
@@ -1248,7 +1201,7 @@ struct PlanPlayerScreen: View {
     }
 
     private func cameraCardOcclusionHeight(containerWidth: CGFloat) -> CGFloat {
-        if cameraCardMinimized {
+        if store.cameraCardMinimized {
             return CameraSessionLayout.minimizedBarHeight + CameraSessionLayout.minimizedBarBottomInset
         }
         return CameraSessionLayout.cardHeight(containerWidth: containerWidth) + CameraSessionLayout.bottomInset
@@ -1259,7 +1212,7 @@ struct PlanPlayerScreen: View {
             .onEnded { value in
                 guard CameraSessionLayout.swipeCollapsesExpandedCard(
                     cameraStageOn: true,
-                    minimized: cameraCardMinimized,
+                    minimized: store.cameraCardMinimized,
                     playlistExpanded: playlistExpanded,
                     downwardTravel: value.translation.height,
                     horizontalTravel: value.translation.width
@@ -1268,9 +1221,60 @@ struct PlanPlayerScreen: View {
             }
     }
 
+    private func cameraStageBottom(_ seg: Segment, width: CGFloat) -> some View {
+        VStack(spacing: CameraSessionLayout.compactSpacing) {
+            if let label = cameraRepLabel(seg) {
+                Text(label)
+                    .font(.system(size: 20, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .accessibilityIdentifier("workout.camera.reps")
+            }
+            if CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: store.cameraCardMinimized) {
+                TrainingMiniBar(
+                    segment: seg,
+                    playing: store.session?.playing ?? true,
+                    remaining: store.remainingSeconds,
+                    nextExercise: nextExerciseSeg(),
+                    isCrossExercise: isCrossExerciseRest(currentSegment: seg),
+                    onTap: { setCameraCardMinimized(false) },
+                    onAdvance: { handlePrimary(seg: seg) },
+                    onTogglePlay: { store.togglePlay() },
+                    controlHeight: CameraSessionLayout.minimizedBarHeight
+                )
+                .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: width))
+                .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
+                .applyIf(CameraStageSwitch.morphsMinimizedBar) {
+                    $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+                }
+                .accessibilityIdentifier("workout.camera.card.minimized")
+            } else {
+                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: width))
+                    .overlay(alignment: .top) {
+                        Button {
+                            setCameraCardMinimized(true)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Minimize")
+                        .accessibilityIdentifier("workout.camera.card.minimize")
+                    }
+            }
+        }
+        .padding(.horizontal, CameraSessionLayout.horizontalInset)
+        .padding(.bottom, store.cameraCardMinimized ? CameraSessionLayout.minimizedBarBottomInset : CameraSessionLayout.bottomInset)
+    }
+
     private func setCameraCardMinimized(_ minimized: Bool) {
         withAnimation(cameraStageAnimation) {
-            cameraCardMinimized = minimized
+            store.cameraCardMinimized = minimized
         }
         if !CameraStageSwitch.keepsChromeWhileMinimizing {
             cameraChromeHeld = false
@@ -1360,7 +1364,7 @@ struct PlanPlayerScreen: View {
         .glassCardBackground(cornerRadius: radius)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(alignment: .topTrailing) {
-            if CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: cameraCardMinimized) {
+            if CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: store.cameraCardMinimized) {
                 cameraStageExpandButton
                     .padding(.top, 6)
                     .padding(.trailing, 8)
@@ -1371,21 +1375,11 @@ struct PlanPlayerScreen: View {
         .accessibilityIdentifier("workout.camera.card")
     }
 
-    private var cameraCardMinimized: Bool {
-        get { store.cameraCardMinimized }
-        set { store.cameraCardMinimized = newValue }
-    }
-
-    private var cameraStageOverride: Bool? {
-        get { store.cameraStageOverride }
-        set { store.cameraStageOverride = newValue }
-    }
-
     private var cameraStageEnabled: Bool {
         CameraStageSwitch.restoredPresentation(
             settingsEnabled: data.settings.isCameraCoachingEnabled,
-            override: cameraStageOverride,
-            cardMinimized: cameraCardMinimized
+            override: store.cameraStageOverride,
+            cardMinimized: store.cameraCardMinimized
         ).cameraEnabled
     }
 
@@ -1397,10 +1391,10 @@ struct PlanPlayerScreen: View {
 
     private func setCameraStageEnabled(_ enabled: Bool) {
         withAnimation(cameraStageAnimation) {
-            cameraStageOverride = enabled
+            store.cameraStageOverride = enabled
             if enabled {
                 cameraChromeHeld = true
-                cameraCardMinimized = false
+                store.cameraCardMinimized = false
                 if inlineYouTubeActive { store.youtubePlayback.stop() }
             } else {
                 cameraChromeHeld = false
