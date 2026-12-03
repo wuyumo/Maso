@@ -77,6 +77,12 @@ enum CameraStageSwitch {
     static let morphsMinimizedBar = true
     /// Camera-off player and camera card are one sheet identity, not two containers.
     static let usesSharedStageSheet = true
+    /// Glass control on the camera-off heart-rate row. Hidden once the camera stage is on.
+    static let enterCameraSymbol = "camera.fill"
+    static let enterCameraChevron = "chevron.down"
+    static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool { !cameraStageOn }
+    /// Same text style as the Today page header title.
+    static let cameraOnElapsedTextStyle = "largeTitle.bold"
     /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
     static let keepsChromeWhileMinimizing = true
 }

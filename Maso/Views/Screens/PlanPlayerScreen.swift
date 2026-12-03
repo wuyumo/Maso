@@ -276,12 +276,19 @@ struct PlanPlayerScreen: View {
                 if isActiveTraining && !cameraStageActive && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
                    let media = anchors["media"], let heading = anchors["heading"] {
                     let bottom = max(0, min(geometry[media].maxY, geometry[heading].minY))
-                    WorkoutHeartRateButton()
-                        .environment(\.layoutDirection, layoutDirection)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.trailing, MasoMetrics.cardPadding).padding(.bottom, 12)
-                        .frame(width: geometry.size.width, height: bottom, alignment: .bottomTrailing)
-                        .environment(\.layoutDirection, .leftToRight)
+                    HStack(alignment: .bottom, spacing: 12) {
+                        if CameraStageSwitch.showsEnterCameraButton(cameraStageOn: cameraStageActive) {
+                            cameraEnterButton
+                        }
+                        Spacer(minLength: 0)
+                        WorkoutHeartRateButton()
+                            .environment(\.layoutDirection, layoutDirection)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, MasoMetrics.cardPadding)
+                    .padding(.bottom, 12)
+                    .frame(width: geometry.size.width, height: bottom, alignment: .bottom)
+                    .environment(\.layoutDirection, .leftToRight)
                 }
             }
         }
@@ -1145,7 +1152,7 @@ struct PlanPlayerScreen: View {
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
-                sessionElapsedReadout
+                sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "largeTitle.bold")
                     .frame(maxWidth: .infinity)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("workout.elapsed")
@@ -1174,12 +1181,30 @@ struct PlanPlayerScreen: View {
         }
     }
 
-    private var sessionElapsedReadout: some View {
+    private func sessionElapsedReadout(headerTitle: Bool = false) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
                 .foregroundStyle(MasoColor.textDim)
-                .font(.caption.monospacedDigit())
+                .font(headerTitle ? .largeTitle.bold() : .caption.monospacedDigit())
         }
+    }
+
+    private var cameraEnterButton: some View {
+        Button { setCameraStageEnabled(true) } label: {
+            VStack(spacing: 1) {
+                Image(systemName: CameraStageSwitch.enterCameraSymbol)
+                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: CameraStageSwitch.enterCameraChevron)
+                    .font(.system(size: 9, weight: .bold))
+                    .opacity(0.55)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Camera")
+        .accessibilityIdentifier("workout.camera.enter")
     }
 
     /// Pull-to-dismiss stays on the media. It does not cover the camera card, where that full-area hit target was eating the transport buttons.

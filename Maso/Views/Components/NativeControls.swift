@@ -328,7 +328,7 @@ struct ExerciseMediaHero: View {
             .detailHeroFade()
             .overlay(alignment: .bottomTrailing) {
                 if showsTutorial, allowsYouTubePlayback, ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil, let url = exercise.videoURL {
-                    ExerciseYouTubeLink(url: url, exercise: exercise)
+                    ExerciseYouTubeLink(url: url, exercise: exercise, iconOnly: true, iconSize: ExerciseTutorialControl.iconSize)
                         .padding(16)
                     .accessibilityIdentifier("exercise.youtube")
                 }
@@ -575,6 +575,12 @@ struct PreferenceDismissalObserver: UIViewControllerRepresentable {
 }
 
 /// Shared direct demonstration link used in the exercise hero and active player.
+enum ExerciseTutorialControl {
+    static let symbol = "play.rectangle.fill"
+    static let placement = "hero.bottomTrailing"
+    static let iconSize: CGFloat = 22
+}
+
 struct ExerciseYouTubeLink: View {
     let url: URL
     var exercise: Exercise? = nil
@@ -606,9 +612,10 @@ struct ExerciseYouTubeLink: View {
         } label: {
             Group {
                 if iconOnly {
-                    Image(systemName: "play.rectangle.fill")
+                    Image(systemName: ExerciseTutorialControl.symbol)
                         .font(.system(size: iconSize, weight: .semibold))
                         .frame(width: 44, height: 44)
+                        .glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
                 } else if compact {
                     Label("Watch tutorial", systemImage: "play.rectangle.fill")
                         .fixedSize(horizontal: true, vertical: false)
