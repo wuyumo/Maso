@@ -612,6 +612,7 @@ struct PlanPlayerScreen: View {
             if cameraOn {
                 CoachingCameraPreview(session: coachingCamera.session, mirrored: coachingCamera.facing == .front)
                     .ignoresSafeArea()
+                    .allowsHitTesting(CameraSessionLayout.cameraPreviewAllowsHitTesting)
                     .accessibilityIdentifier("workout.camera.preview")
                 CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
                     .ignoresSafeArea()
@@ -699,8 +700,7 @@ struct PlanPlayerScreen: View {
                     }
 
                     if !playlistExpanded {
-                        Color.clear.contentShape(Rectangle())
-                            .gesture(dismissDragGesture)
+                        playerDismissDragLayer(size: geo.size, cameraOn: cameraOn)
                     }
                     if !cameraOn {
                     VStack(spacing: 0) {
@@ -1224,7 +1224,24 @@ struct PlanPlayerScreen: View {
     private var cameraCardCollapseBackdrop: some View {
         Color.clear
             .contentShape(Rectangle())
-            .gesture(cameraCardCollapseDrag)
+            .simultaneousGesture(cameraCardCollapseDrag)
+    }
+
+    /// Pull-to-dismiss stays on the media. It does not cover the camera card, where that full-area hit target was eating the transport buttons.
+    private func playerDismissDragLayer(size: CGSize, cameraOn: Bool) -> some View {
+        let coversCard = CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: cameraOn)
+        let height = coversCard ? size.height : max(0, size.height - cameraCardOcclusionHeight(containerWidth: size.width))
+        return Color.clear
+            .contentShape(Rectangle())
+            .frame(width: size.width, height: height, alignment: .top)
+            .gesture(dismissDragGesture)
+    }
+
+    private func cameraCardOcclusionHeight(containerWidth: CGFloat) -> CGFloat {
+        if cameraCardMinimized {
+            return CameraSessionLayout.minimizedBarHeight + CameraSessionLayout.minimizedBarBottomInset
+        }
+        return CameraSessionLayout.cardHeight(containerWidth: containerWidth) + CameraSessionLayout.bottomInset
     }
 
     private var cameraCardCollapseDrag: some Gesture {
@@ -1290,6 +1307,7 @@ struct PlanPlayerScreen: View {
                         .padding(.bottom, CameraSessionLayout.compactSpacing)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
+                    .zIndex(1)
                 }
                 .background { cameraCardCollapseBackdrop }
             } else {
@@ -1312,6 +1330,7 @@ struct PlanPlayerScreen: View {
                         .padding(.bottom, CameraSessionLayout.compactSpacing)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
+                    .zIndex(1)
                 }
                 .background { cameraCardCollapseBackdrop }
             }

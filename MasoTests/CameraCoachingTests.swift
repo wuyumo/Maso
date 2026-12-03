@@ -384,6 +384,9 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.cornerRadius, 54)
         XCTAssertEqual(CameraSessionLayout.cornerRadius, CameraSessionLayout.displayCornerRadius - CameraSessionLayout.horizontalInset)
         XCTAssertFalse(CameraSessionLayout.cameraDemoAllowsHitTesting)
+        XCTAssertFalse(CameraSessionLayout.cameraPreviewAllowsHitTesting)
+        XCTAssertFalse(CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: false))
         XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).width, 386)
         XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).height, CGFloat(386) * 0.28)
         XCTAssertEqual(

@@ -312,7 +312,12 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .clear }
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
         func play(_ url: URL) {
             player?.pause(); looper = nil; player = nil; self.url = nil
             (layer as? AVPlayerLayer)?.player = nil

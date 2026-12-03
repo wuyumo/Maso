@@ -479,6 +479,10 @@ enum CameraSessionLayout {
     static func videoSide(cardSide: CGFloat) -> CGFloat { max(0, cardSide) }
     /// The demo is not a control. It must not sit in front of the transport buttons.
     static let cameraDemoAllowsHitTesting = false
+    /// The live preview is behind the card. It must not take taps meant for the transport row.
+    static let cameraPreviewAllowsHitTesting = false
+    /// Pull-to-dismiss covers the media on the normal player. On the camera card it must stop above the card.
+    static func dismissGestureCoversCard(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     /// Rest uses the same square card. Countdown takes a slice so chrome, chip, and controls still fit.
     static func restCountdownAvailable(cardSide: CGFloat) -> CGSize {
         CGSize(width: max(0, cardSide), height: max(72, cardSide * 0.28))
