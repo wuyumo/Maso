@@ -85,9 +85,9 @@ enum CameraStageSwitch {
         _ = cameraStageOn
         return false
     }
-    /// Camera-off sheet: heart rate at the top-left. Camera-on card: top-right of the bottom card.
+    /// Camera-off sheet: heart rate at the top-right. Camera-on card: top-right of the bottom card.
     static func heartRatePlacement(cameraStageOn: Bool) -> String {
-        cameraStageOn ? "card.topTrailing" : "sheet.topLeading"
+        cameraStageOn ? "card.topTrailing" : "sheet.topTrailing"
     }
     static func showsOpenCameraButton(cameraStageOn: Bool) -> Bool {
         showsEnterCameraButton(cameraStageOn: cameraStageOn) || showsShrinkButton(cameraStageOn: cameraStageOn)

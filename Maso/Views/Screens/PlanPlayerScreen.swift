@@ -276,15 +276,15 @@ struct PlanPlayerScreen: View {
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
                 if isActiveTraining && !cameraStageActive
-                    && CameraStageSwitch.heartRatePlacement(cameraStageOn: false) == "sheet.topLeading"
+                    && CameraStageSwitch.heartRatePlacement(cameraStageOn: false) == "sheet.topTrailing"
                     && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
                    anchors["media"] != nil, anchors["heading"] != nil {
                     WorkoutHeartRateButton()
                         .environment(\.layoutDirection, layoutDirection)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, topSafeArea)
-                        .padding(.leading, 12)
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                        .padding(.trailing, 12)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topTrailing)
                 }
             }
         }
