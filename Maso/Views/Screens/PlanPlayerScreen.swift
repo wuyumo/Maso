@@ -799,6 +799,8 @@ struct PlanPlayerScreen: View {
                                     onTogglePlay: { store.togglePlay() },
                                     controlHeight: CameraSessionLayout.minimizedBarHeight
                                 )
+                                .frame(maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: geo.size.width))
+                                .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
                                 .accessibilityIdentifier("workout.camera.card.minimized")
                             } else {
                                 let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))

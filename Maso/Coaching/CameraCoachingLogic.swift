@@ -488,6 +488,11 @@ enum CameraSessionLayout {
     }
     /// Same height as `TrainingMiniBar`'s default bar. Camera-off never uses it.
     static let minimizedBarHeight: CGFloat = 56
+    /// Home bar's trailing inset. Wider than the expanded card so the capsule stays inside the display corners.
+    static let minimizedBarHorizontalInset: CGFloat = 32
+    static func minimizedBarMaxWidth(containerWidth: CGFloat) -> CGFloat {
+        max(0, containerWidth - minimizedBarHorizontalInset * 2)
+    }
     static func showsMinimizedBar(cameraStageOn: Bool, minimized: Bool) -> Bool {
         cameraStageOn && minimized
     }
