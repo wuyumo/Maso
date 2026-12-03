@@ -427,15 +427,31 @@ struct CoachingClipLink: Identifiable, Equatable, Sendable {
 }
 
 enum CameraSessionLayout {
+    /// Where the exercise demo sits. Camera-off keeps the normal player and uses none of this.
+    enum DemoPlacement: Equatable {
+        case fullBleedUpperHalf
+        case none
+    }
+
     /// Camera coaching replaces the playback footer with one card on the lower half.
     static func usesHalfScreenCard(cameraStageOn: Bool) -> Bool { cameraStageOn }
     static func hidesPlaybackFooter(cameraStageOn: Bool) -> Bool { cameraStageOn }
     static func cardHeight(containerHeight: CGFloat) -> CGFloat { max(0, containerHeight / 2) }
+    /// iPhone 17 Pro display corners are about 55pt. With a small inset, 48 matches them.
+    static let cornerRadius: CGFloat = 48
+    static let horizontalInset: CGFloat = 8
+    static let bottomInset: CGFloat = 6
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }
+    static func demoPlacement(cameraStageOn: Bool) -> DemoPlacement {
+        cameraStageOn ? .fullBleedUpperHalf : .none
+    }
+    static func mediaHeight(cardHeight: CGFloat) -> CGFloat { max(0, cardHeight / 2) }
+    /// Camera-off keeps the full parameter bar and the original footer.
+    static func keepsCameraOffLayout(cameraStageOn: Bool) -> Bool { !cameraStageOn }
 }
 
 enum CameraSessionParameterSummary {

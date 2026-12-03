@@ -378,6 +378,14 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: false))
         XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: false, playlistExpanded: true))
         XCTAssertEqual(CameraSessionLayout.cardHeight(containerHeight: 844), 422)
+        XCTAssertEqual(CameraSessionLayout.cornerRadius, 48)
+        XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 6)
+        XCTAssertEqual(CameraSessionLayout.mediaHeight(cardHeight: 422), 211)
+        XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: true), .fullBleedUpperHalf)
+        XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: false), .none)
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: true))
         XCTAssertEqual(CameraSessionLayout.compactPrimarySide, 56)
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil),
