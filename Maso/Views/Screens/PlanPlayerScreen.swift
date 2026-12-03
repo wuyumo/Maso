@@ -760,7 +760,7 @@ struct PlanPlayerScreen: View {
                         Color.clear
                             .contentShape(Rectangle())
                             .frame(maxWidth: .infinity)
-                            .frame(height: max(0, geo.size.height - CameraSessionLayout.cardHeight(containerHeight: geo.size.height) - CameraSessionLayout.bottomInset))
+                            .frame(height: max(0, geo.size.height - CameraSessionLayout.cardHeight(containerWidth: geo.size.width) - CameraSessionLayout.bottomInset))
                             .onTapGesture {
                                 playlistExpanded = false
                             }
@@ -801,7 +801,7 @@ struct PlanPlayerScreen: View {
                                 )
                                 .accessibilityIdentifier("workout.camera.card.minimized")
                             } else {
-                                let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerHeight: geo.size.height))
+                                let expandedCard = cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: geo.size.width))
                                     .overlay(alignment: .top) {
                                         Button {
                                             cameraCardMinimized = true
@@ -1270,18 +1270,21 @@ struct PlanPlayerScreen: View {
                     WorkoutHeartRateButton(embedded: true)
                 }
             } else {
-                VStack(spacing: 0) {
-                    cameraDemo(seg)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: CameraSessionLayout.mediaHeight(cardHeight: height))
+                let videoSide = CameraSessionLayout.videoSide(cardSide: height)
+                ZStack(alignment: .top) {
+                    cameraDemo(seg, side: videoSide)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     VStack(spacing: CameraSessionLayout.compactSpacing) {
-                        infoSection(seg: seg, compactParameterEntry: true)
-                        exerciseProgress.frame(height: 28)
-                        controlsBar(seg: seg, compact: true)
-                        sessionTransportRow(compact: true)
+                        cameraDemoChromeIfExercise(seg)
+                        VStack(spacing: CameraSessionLayout.compactSpacing) {
+                            infoSection(seg: seg, compactParameterEntry: true)
+                            exerciseProgress.frame(height: 28)
+                            controlsBar(seg: seg, compact: true)
+                            sessionTransportRow(compact: true)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, CameraSessionLayout.compactSpacing)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, CameraSessionLayout.compactSpacing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
@@ -1294,44 +1297,29 @@ struct PlanPlayerScreen: View {
     }
 
     @ViewBuilder
-    private func cameraDemo(_ seg: Segment) -> some View {
+    private func cameraDemo(_ seg: Segment, side: CGFloat) -> some View {
         if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind {
-            let playback = !coachingCamera.isRecording
             FullBleedExerciseImage(
                 exercise: exercise,
-                playbackEnabled: playback,
-                contentMode: CameraSessionLayout.cameraDemoFillsWidth ? .fill : .fit
+                playbackEnabled: !coachingCamera.isRecording,
+                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .overlay {
-                if CameraSessionLayout.demoChromeUsesBottomGradient {
-                    FullBleedExerciseImage(exercise: exercise, playbackEnabled: playback, contentMode: .fill)
-                        .blur(radius: 18)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.42),
-                                    .init(color: .black, location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .allowsHitTesting(false)
-                    LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .bottom) { cameraDemoChrome(exercise, seg: seg) }
+            .frame(width: side, height: side)
             .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: CameraSessionLayout.cornerRadius,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: CameraSessionLayout.cornerRadius,
+                topLeadingRadius: 0,
+                bottomLeadingRadius: CameraSessionLayout.cornerRadius,
+                bottomTrailingRadius: CameraSessionLayout.cornerRadius,
+                topTrailingRadius: 0,
                 style: .continuous
             ))
             .accessibilityIdentifier("workout.camera.demo")
+        }
+    }
+
+    @ViewBuilder
+    private func cameraDemoChromeIfExercise(_ seg: Segment) -> some View {
+        if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind {
+            cameraDemoChrome(exercise, seg: seg)
         }
     }
 

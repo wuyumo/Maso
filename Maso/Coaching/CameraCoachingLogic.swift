@@ -438,14 +438,18 @@ struct CoachingClipLink: Identifiable, Equatable, Sendable {
 enum CameraSessionLayout {
     /// Where the exercise demo sits. Camera-off keeps the normal player and uses none of this.
     enum DemoPlacement: Equatable {
-        case fullBleedUpperHalf
+        case squareAtBottom
         case none
     }
 
-    /// Camera coaching replaces the playback footer with one card on the lower half.
+    /// Camera coaching replaces the playback footer with one square card.
     static func usesHalfScreenCard(cameraStageOn: Bool) -> Bool { cameraStageOn }
     static func hidesPlaybackFooter(cameraStageOn: Bool) -> Bool { cameraStageOn }
-    static func cardHeight(containerHeight: CGFloat) -> CGFloat { max(0, containerHeight / 2) }
+    /// Side of the expanded card: the container width minus the horizontal insets.
+    static func cardSide(containerWidth: CGFloat) -> CGFloat {
+        max(0, containerWidth - horizontalInset * 2)
+    }
+    static func cardHeight(containerWidth: CGFloat) -> CGFloat { cardSide(containerWidth: containerWidth) }
     /// iPhone 17 Pro display corners are about 55pt. With a small inset, 48 matches them.
     static let cornerRadius: CGFloat = 48
     static let horizontalInset: CGFloat = 8
@@ -455,19 +459,21 @@ enum CameraSessionLayout {
     /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.
     static let flipButtonSide: CGFloat = 44
     static let recordCircleSide: CGFloat = 44
-    /// Camera-card demo fills its frame. The camera-off player stays `.fit`.
-    static let cameraDemoFillsWidth = true
+    /// Camera-card demo shows the whole frame with `.fit`. The camera-off player is separate.
+    static let cameraDemoFillsWidth = false
+    static let cameraDemoUsesFit = true
     /// Setup cue and heart rate, then the exercise name row.
     static let demoChromeOrder = ["setupCue", "heartRate", "exerciseHeading"]
-    /// Bottom of the camera demo blurs into the chrome. Not a solid scrim.
-    static let demoChromeUsesBottomGradient = true
+    /// No blur or dark scrim on the camera demo.
+    static let demoChromeUsesBottomGradient = false
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         cameraStageOn && playlistExpanded
     }
     static func demoPlacement(cameraStageOn: Bool) -> DemoPlacement {
-        cameraStageOn ? .fullBleedUpperHalf : .none
+        cameraStageOn ? .squareAtBottom : .none
     }
-    static func mediaHeight(cardHeight: CGFloat) -> CGFloat { max(0, cardHeight / 2) }
+    /// The exercise video is a complete square whose side is the card side.
+    static func videoSide(cardSide: CGFloat) -> CGFloat { max(0, cardSide) }
     /// Camera-off keeps the full parameter bar and the original footer.
     static func keepsCameraOffLayout(cameraStageOn: Bool) -> Bool { !cameraStageOn }
     static func showsRestCard(cameraStageOn: Bool, segmentIsRest: Bool) -> Bool {
