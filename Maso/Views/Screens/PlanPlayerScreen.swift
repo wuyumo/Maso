@@ -1077,15 +1077,26 @@ struct PlanPlayerScreen: View {
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         let start = coachingStartCue(seg)
         let emphasizeFlip = (start?.movement == .hinge || start?.movement == .row) && coachingCamera.facing == .front
-        return HStack(alignment: .top, spacing: 12) {
+        let exercise: Exercise? = {
+            if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind { return exercise }
+            return nil
+        }()
+        let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
+            ?? start.map { (title: $0.title, detail: $0.detail) }
+        return HStack(alignment: .top, spacing: 0) {
             CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
                 toggleCoachingRecording(seg)
             }
+            .frame(width: 44, alignment: .top)
             .disabled(timelapseExporting)
-            if let form = visibleFormCue {
-                CoachingCueCard(title: form.title, detail: form.detail)
-            } else if let start {
-                CoachingCueCard(title: start.title, detail: start.detail)
+            Spacer(minLength: 8)
+            if let exercise {
+                CoachingIntroCard(
+                    exercise: exercise,
+                    title: cue?.title,
+                    detail: cue?.detail,
+                    playbackEnabled: !coachingCamera.isRecording
+                )
             }
             Spacer(minLength: 8)
             Button { coachingCamera.flip() } label: {
@@ -1102,6 +1113,7 @@ struct PlanPlayerScreen: View {
                     }
             }
             .buttonStyle(.plain)
+            .frame(width: 44, alignment: .top)
             .disabled(coachingCamera.isRecording || timelapseExporting)
             .accessibilityLabel("Flip camera")
             .accessibilityIdentifier("workout.camera.flip")
@@ -4197,7 +4209,6 @@ private struct PlayerExerciseHeading: View {
     @State private var pendingVariant: Exercise?
     @State private var expandedTargetGroup: String?
     @Environment(DataStore.self) private var data
-    @Environment(\.cameraCoachingGlass) private var cameraCoachingGlass
     let exercise: Exercise
     var compact = false
     let onDetail: () -> Void
@@ -4285,28 +4296,17 @@ private struct PlayerExerciseHeading: View {
     }
 
     private var variantSwitchButton: some View {
-        let button = Button {
+        Button {
             variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
         } label: {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 16, height: 16)
         }
-        return Group {
-            if cameraCoachingGlass {
-                button
-                    .buttonStyle(.plain)
-                    .frame(width: 44, height: 44)
-                    .glassCircleButtonBackground()
-                    .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
-            } else {
-                button
-                    .nativeGlassButtonStyle()
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-        }
+        .nativeGlassButtonStyle()
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
+        .frame(minWidth: 44, minHeight: 44)
         .offset(x: 2)
         .accessibilityLabel("Variants")
         .accessibilityIdentifier("workout.variants")

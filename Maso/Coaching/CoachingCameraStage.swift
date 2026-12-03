@@ -329,6 +329,37 @@ struct CoachingCueCard: View {
     }
 }
 
+struct CoachingIntroCard: View {
+    let exercise: Exercise
+    var title: String?
+    var detail: String?
+    var playbackEnabled: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            FullBleedExerciseImage(exercise: exercise, playbackEnabled: playbackEnabled, contentMode: .fill)
+                .frame(width: 152, height: 152)
+                .clipped()
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(MasoColor.accent)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: 220)
+        .glassCardBackground(cornerRadius: 16)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("workout.camera.intro")
+    }
+}
+
 struct CoachingRecordButton: View {
     var isRecording: Bool
     var startedAt: Date?
