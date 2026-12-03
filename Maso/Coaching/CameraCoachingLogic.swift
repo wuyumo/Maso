@@ -60,8 +60,10 @@ enum CameraStageSwitch {
         return (cameraEnabled, cameraEnabled && cardMinimized)
     }
 
+    /// The camera card no longer has an expand button. Drag the sheet handle up instead.
     static func showsExpandButton(cameraStageOn: Bool, cardMinimized: Bool) -> Bool {
-        cameraStageOn && !cardMinimized
+        _ = (cameraStageOn, cardMinimized)
+        return false
     }
 
     static func showsShrinkButton(cameraStageOn: Bool) -> Bool {
@@ -509,7 +511,7 @@ enum CameraSessionLayout {
     /// No blur or dark scrim on the camera demo.
     static let demoChromeUsesBottomGradient = false
     /// Expanded camera glass card only. The camera-off player and the minimized bar stay opaque.
-    static let cameraCardOpacity: Double = 0.8
+    static let cameraCardOpacity: Double = 0.6
     /// Demo video layers opt into this same opacity. AVPlayerLayer otherwise ignores the card's `.opacity`.
     static let cameraDemoFollowsCardOpacity = true
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
@@ -571,6 +573,29 @@ enum CameraSessionLayout {
     }
     /// Downward travel, in points, that collapses the expanded camera card.
     static let collapseSwipeDistance: CGFloat = 48
+    /// Standard sheet grabber on the camera card.
+    static let sheetHandleWidth: CGFloat = 36
+    static let sheetHandleHeight: CGFloat = 5
+
+    enum HandleDrag: Equatable {
+        case collapse
+        case cameraOff
+        case springBack
+    }
+
+    /// Down past the threshold minimizes the card. Up past the same threshold leaves camera mode.
+    /// A short release springs back. Playlist scrolling does not count as a card drag.
+    static func handleDragResult(downwardTravel: CGFloat, horizontalTravel: CGFloat, playlistExpanded: Bool) -> HandleDrag {
+        if swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: playlistExpanded,
+            downwardTravel: downwardTravel, horizontalTravel: horizontalTravel) {
+            return .collapse
+        }
+        if !playlistExpanded && downwardTravel <= -collapseSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
+            return .cameraOff
+        }
+        return .springBack
+    }
     /// Playlist scrolling keeps the drag. The swipe is only for the expanded card.
     static func swipeCollapsesExpandedCard(
         cameraStageOn: Bool,

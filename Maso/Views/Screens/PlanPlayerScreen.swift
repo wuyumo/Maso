@@ -72,6 +72,8 @@ struct PlanPlayerScreen: View {
     @ScaledMetric(relativeTo: .body) private var playerInfoHeight: CGFloat = 260
     @ScaledMetric(relativeTo: .title2) private var playerTitleHeight: CGFloat = 44
     @State private var playlistExpanded = false
+    /// Live sheet-handle drag. Zero except while the finger is down or springing back.
+    @State private var cameraCardDragOffset: CGFloat = 0
     @Namespace private var cameraStageMorph
     /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
     @State private var cameraChromeHeld = false
@@ -1184,12 +1186,6 @@ struct PlanPlayerScreen: View {
         }
     }
 
-    private var cameraCardCollapseBackdrop: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .simultaneousGesture(cameraCardCollapseDrag)
-    }
-
     /// Pull-to-dismiss stays on the media. It does not cover the camera card, where that full-area hit target was eating the transport buttons.
     private func playerDismissDragLayer(size: CGSize, cameraOn: Bool) -> some View {
         let coversCard = CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: cameraOn)
@@ -1207,18 +1203,36 @@ struct PlanPlayerScreen: View {
         return CameraSessionLayout.cardHeight(containerWidth: containerWidth) + CameraSessionLayout.bottomInset
     }
 
-    private var cameraCardCollapseDrag: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .local)
-            .onEnded { value in
-                guard CameraSessionLayout.swipeCollapsesExpandedCard(
-                    cameraStageOn: true,
-                    minimized: store.cameraCardMinimized,
-                    playlistExpanded: playlistExpanded,
-                    downwardTravel: value.translation.height,
-                    horizontalTravel: value.translation.width
-                ) else { return }
-                setCameraCardMinimized(true)
+    private var cameraCardHandleDrag: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+            .onChanged { value in
+                cameraCardDragOffset = value.translation.height
             }
+            .onEnded { value in
+                switch CameraSessionLayout.handleDragResult(
+                    downwardTravel: value.translation.height,
+                    horizontalTravel: value.translation.width,
+                    playlistExpanded: playlistExpanded) {
+                case .collapse:
+                    setCameraCardMinimized(true)
+                case .cameraOff:
+                    setCameraStageEnabled(false)
+                case .springBack:
+                    withAnimation(cameraStageAnimation) { cameraCardDragOffset = 0 }
+                }
+            }
+    }
+
+    private var cameraCardSheetHandle: some View {
+        Capsule()
+            .fill(Color.white.opacity(0.55))
+            .frame(width: CameraSessionLayout.sheetHandleWidth, height: CameraSessionLayout.sheetHandleHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+            .gesture(cameraCardHandleDrag)
+            .accessibilityLabel("Drag down to minimize, drag up for the full workout")
+            .accessibilityIdentifier("workout.camera.card.handle")
     }
 
     private func cameraStageBottom(_ seg: Segment, width: CGFloat) -> some View {
@@ -1252,20 +1266,8 @@ struct PlanPlayerScreen: View {
                 .accessibilityIdentifier("workout.camera.card.minimized")
             } else {
                 cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: width))
-                    .overlay(alignment: .top) {
-                        Button {
-                            setCameraCardMinimized(true)
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Minimize")
-                        .accessibilityIdentifier("workout.camera.card.minimize")
-                    }
+                    .overlay(alignment: .top) { cameraCardSheetHandle }
+                    .offset(y: cameraCardDragOffset)
             }
         }
         .padding(.horizontal, CameraSessionLayout.horizontalInset)
@@ -1274,6 +1276,7 @@ struct PlanPlayerScreen: View {
 
     private func setCameraCardMinimized(_ minimized: Bool) {
         withAnimation(cameraStageAnimation) {
+            cameraCardDragOffset = 0
             store.cameraCardMinimized = minimized
         }
         if !CameraStageSwitch.keepsChromeWhileMinimizing {
@@ -1331,7 +1334,6 @@ struct PlanPlayerScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                     .zIndex(1)
                 }
-                .background { cameraCardCollapseBackdrop }
             } else {
                 let videoSide = CameraSessionLayout.videoSide(cardSide: height)
                 ZStack(alignment: .top) {
@@ -1356,20 +1358,12 @@ struct PlanPlayerScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
                     .zIndex(1)
                 }
-                .background { cameraCardCollapseBackdrop }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: height)
         .glassCardBackground(cornerRadius: radius)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            if CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: store.cameraCardMinimized) {
-                cameraStageExpandButton
-                    .padding(.top, 6)
-                    .padding(.trailing, 8)
-            }
-        }
         .opacity(CameraSessionLayout.cameraCardOpacity)
         .matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
         .accessibilityIdentifier("workout.camera.card")
@@ -1391,6 +1385,7 @@ struct PlanPlayerScreen: View {
 
     private func setCameraStageEnabled(_ enabled: Bool) {
         withAnimation(cameraStageAnimation) {
+            cameraCardDragOffset = 0
             store.cameraStageOverride = enabled
             if enabled {
                 cameraChromeHeld = true
@@ -1402,19 +1397,6 @@ struct PlanPlayerScreen: View {
         }
         if enabled { cameraNoticeDismissed = false }
         syncCoachingCamera()
-    }
-
-    private var cameraStageExpandButton: some View {
-        Button { setCameraStageEnabled(false) } label: {
-            Image(systemName: CameraStageSwitch.expandSymbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("Full screen")
-        .accessibilityIdentifier("workout.camera.expand")
     }
 
     private var cameraStageShrinkButton: some View {
