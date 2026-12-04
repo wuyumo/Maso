@@ -80,11 +80,25 @@ struct PlanPlayerScreen: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { v in dragDownOffset = max(0, v.translation.height) }
             .onEnded { v in
-                if CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: cameraStageActive, downwardTravel: v.translation.height) {
-                    setCameraStageEnabled(true)
-                } else if v.translation.height > 110 {
+                switch CameraSessionLayout.pullDownResult(
+                    cameraStageOn: cameraStageActive,
+                    playlistExpanded: playlistExpanded,
+                    youTubeActive: inlineYouTubeActive,
+                    downwardTravel: v.translation.height) {
+                case .trainingCard:
+                    if cameraStageActive {
+                        playlistExpanded = false
+                        if inlineYouTubeActive { store.youtubePlayback.stop() }
+                        withAnimation(cameraStageAnimation) {
+                            dragDownOffset = 0
+                            store.cameraCardMinimized = false
+                        }
+                    } else {
+                        setCameraStageEnabled(true)
+                    }
+                case .dismissPlayer:
                     dismiss()
-                } else {
+                case .unchanged:
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { dragDownOffset = 0 }
                 }
             }
@@ -985,6 +999,7 @@ struct PlanPlayerScreen: View {
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
                 if inlineYouTubeActive, !playlistExpanded,
+                   !cameraOn || CameraSessionLayout.cardHostsYouTube,
                    let heading = anchors["heading"],
                    let exercise = backgroundExercise, let url = exercise.videoURL,
                    let videoID = ExerciseMediaPolicy.youtubeID(url) {
@@ -1490,11 +1505,16 @@ struct PlanPlayerScreen: View {
                 switch CameraSessionLayout.handleDragResult(
                     downwardTravel: value.translation.height,
                     horizontalTravel: value.translation.width,
-                    playlistExpanded: playlistExpanded) {
+                    playlistExpanded: playlistExpanded,
+                    youTubeActive: inlineYouTubeActive) {
                 case .collapse:
                     setCameraCardMinimized(true)
                 case .cameraOff:
                     setCameraStageEnabled(false)
+                case .trainingCard:
+                    playlistExpanded = false
+                    if inlineYouTubeActive { store.youtubePlayback.stop() }
+                    withAnimation(cameraStageAnimation) { cameraCardDragOffset = 0 }
                 case .springBack:
                     withAnimation(cameraStageAnimation) { cameraCardDragOffset = 0 }
                 }
@@ -1571,7 +1591,7 @@ struct PlanPlayerScreen: View {
     private func cameraSessionCard(_ seg: Segment, height: CGFloat) -> some View {
         let radius = CameraSessionLayout.cornerRadius
         return Group {
-            if playlistExpanded {
+            if CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: playlistExpanded) {
                 VStack(spacing: 0) {
                     playlistContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1643,6 +1663,7 @@ struct PlanPlayerScreen: View {
             if enabled {
                 cameraChromeHeld = true
                 store.cameraCardMinimized = false
+                playlistExpanded = false
                 if inlineYouTubeActive { store.youtubePlayback.stop() }
             } else {
                 cameraChromeHeld = false

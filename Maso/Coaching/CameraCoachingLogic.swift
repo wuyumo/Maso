@@ -669,9 +669,13 @@ enum CameraSessionLayout {
     }
     /// Gap between the camera-on elapsed time and the live rep count.
     static let topBarReadoutSpacing: CGFloat = 16
+    /// The camera card is only the in-set or rest surface. Playlist stays on the full player.
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
-        cameraStageOn && playlistExpanded
+        _ = (cameraStageOn, playlistExpanded)
+        return false
     }
+    /// Play YouTube stays on the full player. The camera card does not host that surface.
+    static let cardHostsYouTube = false
     static func demoPlacement(cameraStageOn: Bool) -> DemoPlacement {
         cameraStageOn ? .squareAtBottom : .none
     }
@@ -740,17 +744,49 @@ enum CameraSessionLayout {
         case collapse
         case cameraOff
         case springBack
+        /// Playlist or YouTube was open. Leave that surface and show the training card.
+        case trainingCard
+    }
+
+    /// Where a downward pull of the workout sheet lands.
+    enum PullDown: Equatable {
+        case trainingCard
+        case dismissPlayer
+        case unchanged
+    }
+
+    /// Playlist and YouTube are dismissed before the training card. The plain camera-on sheet still closes the player.
+    static func pullDownResult(
+        cameraStageOn: Bool,
+        playlistExpanded: Bool,
+        youTubeActive: Bool,
+        downwardTravel: CGFloat
+    ) -> PullDown {
+        guard downwardTravel > 110 else { return .unchanged }
+        if playlistExpanded || youTubeActive || !cameraStageOn { return .trainingCard }
+        return .dismissPlayer
     }
 
     /// Down past the minimize threshold collapses the card. Up past the shorter exit distance leaves camera mode.
     /// A short release springs back. Playlist scrolling does not count as a card drag.
-    static func handleDragResult(downwardTravel: CGFloat, horizontalTravel: CGFloat, playlistExpanded: Bool) -> HandleDrag {
+    /// A downward swipe while the playlist or YouTube is open leaves that surface for the training card.
+    static func handleDragResult(
+        downwardTravel: CGFloat,
+        horizontalTravel: CGFloat,
+        playlistExpanded: Bool,
+        youTubeActive: Bool = false
+    ) -> HandleDrag {
+        if (playlistExpanded || youTubeActive)
+            && downwardTravel >= collapseSwipeDistance
+            && downwardTravel > abs(horizontalTravel) {
+            return .trainingCard
+        }
         if swipeCollapsesExpandedCard(
-            cameraStageOn: true, minimized: false, playlistExpanded: playlistExpanded,
+            cameraStageOn: true, minimized: false, playlistExpanded: playlistExpanded || youTubeActive,
             downwardTravel: downwardTravel, horizontalTravel: horizontalTravel) {
             return .collapse
         }
-        if !playlistExpanded && downwardTravel <= -exitCameraSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
+        if !playlistExpanded && !youTubeActive && downwardTravel <= -exitCameraSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
             return .cameraOff
         }
         return .springBack

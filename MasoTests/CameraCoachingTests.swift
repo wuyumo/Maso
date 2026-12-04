@@ -458,7 +458,7 @@ final class CameraCoachingTests: XCTestCase {
     func testCameraOnLayoutUsesHalfScreenCardAndCompactParameters() {
         XCTAssertTrue(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: true))
         XCTAssertTrue(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: true))
-        XCTAssertTrue(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
         XCTAssertFalse(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: false))
         XCTAssertFalse(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: false))
         XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: false, playlistExpanded: true))
@@ -601,6 +601,39 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
     }
 
+    func testDownSwipeLeavesPlaylistAndYouTubeBeforeTheTrainingCard() {
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: true, youTubeActive: false, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: false, youTubeActive: true, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.handleDragResult(
+                downwardTravel: 64, horizontalTravel: 8, playlistExpanded: true, youTubeActive: false),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.handleDragResult(
+                downwardTravel: 64, horizontalTravel: 8, playlistExpanded: false, youTubeActive: true),
+            .trainingCard)
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.cardHostsYouTube)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: false, youTubeActive: false, downwardTravel: 120),
+            .dismissPlayer)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: false, playlistExpanded: false, youTubeActive: false, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: true, youTubeActive: true, downwardTravel: 40),
+            .unchanged)
+    }
+
     func testSwipeDownCollapsesOnlyTheExpandedCameraCard() {
         XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64, horizontalTravel: 8))
@@ -683,7 +716,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: -64, horizontalTravel: 8, playlistExpanded: false), .cameraOff)
         XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: -20, horizontalTravel: 0, playlistExpanded: false), .springBack)
         XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 20, horizontalTravel: 0, playlistExpanded: false), .springBack)
-        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 80, horizontalTravel: 0, playlistExpanded: true), .springBack)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 80, horizontalTravel: 0, playlistExpanded: true), .trainingCard)
         XCTAssertEqual(CameraStageSwitch.shrinkSymbol, "camcorder.fill")
         XCTAssertEqual(CameraStageSwitch.enterCameraSymbol, "camera.fill")
         XCTAssertEqual(CameraStageSwitch.enterCameraChevron, "chevron.down")
