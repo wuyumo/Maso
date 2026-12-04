@@ -267,8 +267,8 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         let visible = cameraOn && repRecognized && !resting
             && signal != .lost && signal != .seated
         _ = hasExternalAudioRoute
-        defer { self.phase = phase }
         guard visible else { return nil }
+        defer { self.phase = phase }
         if let number = CoachingRepAnnouncer.announcement(
             previousCount: previousCount, count: count, cameraOn: true, repRecognized: true,
             hasExternalAudioRoute: true, languageCode: languageCode) {
