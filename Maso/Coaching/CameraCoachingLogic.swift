@@ -1454,6 +1454,18 @@ struct CoachingCutClip: Identifiable, Equatable, Sendable {
     var included: Bool
 }
 
+/// Completion-page entry. A recorded session leads with the video; otherwise the report stays primary.
+enum WorkoutCompletionAction: Equatable, Sendable {
+    case video
+    case summary
+
+    static func primary(didRecord: Bool) -> WorkoutCompletionAction {
+        didRecord ? .video : .summary
+    }
+
+    static func showsVideo(didRecord: Bool) -> Bool { didRecord }
+}
+
 struct CoachingCutPlan: Equatable, Sendable {
     var clips: [CoachingCutClip]
     var keptSeconds: Double

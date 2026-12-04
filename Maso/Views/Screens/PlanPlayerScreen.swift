@@ -4283,12 +4283,20 @@ private struct CompletedView: View {
             // The report entry stays outside the 60fps celebration timeline. While that
             // timeline is running, XCTest can miss the button for the whole wait.
             VStack(spacing: 8) {
-                if workoutFootage.didRecord {
-                    PrimaryActionButton(title: "Workout video", icon: "film", size: .large) { showWorkoutVideo = true }
+                if WorkoutCompletionAction.showsVideo(didRecord: workoutFootage.didRecord) {
+                    PrimaryActionButton(
+                        title: "Workout video", icon: "film",
+                        prominent: WorkoutCompletionAction.primary(didRecord: workoutFootage.didRecord) == .video,
+                        size: .large
+                    ) { showWorkoutVideo = true }
                         .frame(maxWidth: .infinity, minHeight: 56)
                         .accessibilityIdentifier("workout.completed.video")
                 }
-                PrimaryActionButton(title: "Workout report", icon: "chart.bar.xaxis", size: .large) { showWorkoutReport = true }
+                PrimaryActionButton(
+                    title: "Workout report", icon: "chart.bar.xaxis",
+                    prominent: WorkoutCompletionAction.primary(didRecord: workoutFootage.didRecord) == .summary,
+                    size: .large
+                ) { showWorkoutReport = true }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .accessibilityIdentifier("workout.completed.report")
                 Button {

@@ -301,11 +301,12 @@ struct PrimaryActionButton: View {
     var icon = "plus"
     var accent = MasoColor.accent
     var loading = false
+    var prominent = true
     var size: TrainingCardActionLabel.Size = .regular
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            TrainingCardActionLabel(title: title, icon: icon, accent: accent,
+            TrainingCardActionLabel(title: title, icon: icon, accent: accent, prominent: prominent,
                                     fillsWidth: true, loading: loading, size: size)
         }.buttonStyle(.plain)
     }

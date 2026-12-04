@@ -959,6 +959,14 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testCompletionPrimaryIsVideoOnlyAfterARecording() {
+        XCTAssertEqual(WorkoutCompletionAction.primary(didRecord: true), .video)
+        XCTAssertNotEqual(WorkoutCompletionAction.primary(didRecord: true), .summary)
+        XCTAssertTrue(WorkoutCompletionAction.showsVideo(didRecord: true))
+        XCTAssertEqual(WorkoutCompletionAction.primary(didRecord: false), .summary)
+        XCTAssertFalse(WorkoutCompletionAction.showsVideo(didRecord: false))
+    }
+
     func testExportPlaysTheAutomaticCutWithoutClipSwitches() {
         var samples: [CoachingCaptureSample] = []
         for second in 0..<9 {
