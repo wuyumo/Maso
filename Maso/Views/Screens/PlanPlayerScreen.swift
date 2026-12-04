@@ -641,7 +641,7 @@ struct PlanPlayerScreen: View {
             let active = phase == .active
             CoachingWorkoutFootage.shared.sceneIsActive = active
             if active {
-                beginWorkoutRecording()
+                CoachingWorkoutFootage.shared.startNextFragment(camera: coachingCamera)
             } else if coachingCamera.isRecording {
                 CoachingWorkoutFootage.shared.noteGap()
                 coachingCamera.stopRecording()
@@ -883,7 +883,6 @@ struct PlanPlayerScreen: View {
                 CoachingWorkoutFootage.shared.startNextFragment(camera: camera)
             }
             syncCoachingCamera()
-            beginWorkoutRecording()
         }
         .onDisappear {
             if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
@@ -906,7 +905,7 @@ struct PlanPlayerScreen: View {
         .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
         .onChange(of: coachingCamera.isSessionRunning) { _, running in
             updateCameraChromeHold()
-            if running { beginWorkoutRecording() }
+            if running { CoachingWorkoutFootage.shared.startNextFragment(camera: coachingCamera) }
         }
         .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
         .onChange(of: store.currentSegment?.id) { _, _ in
@@ -1286,12 +1285,37 @@ struct PlanPlayerScreen: View {
         CameraSessionLayout.cameraOnTopReadoutColorName == "MasoColor.text" ? MasoColor.text : MasoColor.text
     }
 
+    /// REC sits with the training clock only after the user has started, including a pause.
+    private var showsRecordingReadout: Bool {
+        coachingCamera.isRecording || CoachingWorkoutFootage.shared.userPaused
+    }
+
+    private var recordingReadout: some View {
+        let footage = CoachingWorkoutFootage.shared
+        let recording = coachingCamera.isRecording
+        return HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
+            Text("REC")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(recording ? Color.red : Color.white.opacity(0.75))
+            TimelineView(.periodic(from: footage.segmentStartedAt ?? Date(), by: 1)) { context in
+                let extra = (recording && footage.segmentStartedAt != nil) ? context.date.timeIntervalSince(footage.segmentStartedAt!) : 0
+                Text(Duration.seconds(max(0, footage.mediaOrigin + extra)), format: .time(pattern: .minuteSecond))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .accessibilityIdentifier("workout.camera.rec")
+    }
+
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
                 HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
                     sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
                         .accessibilityIdentifier("workout.elapsed")
+                    if showsRecordingReadout {
+                        recordingReadout
+                    }
                     if let rep = cameraLiveRep(seg),
                        CameraSessionLayout.liveRepPlacement(cameraStageOn: true) == "topBar.center" {
                         Group {
@@ -1309,12 +1333,7 @@ struct PlanPlayerScreen: View {
                 .allowsHitTesting(false)
             }
             HStack(alignment: .top, spacing: 0) {
-            CoachingRecordButton(
-                isRecording: coachingCamera.isRecording,
-                paused: CoachingWorkoutFootage.shared.userPaused,
-                baseElapsed: CoachingWorkoutFootage.shared.mediaOrigin,
-                segmentStartedAt: CoachingWorkoutFootage.shared.segmentStartedAt
-            ) {
+            CoachingRecordButton(isRecording: coachingCamera.isRecording, paused: CoachingWorkoutFootage.shared.userPaused) {
                 toggleSessionRecording()
             }
             .frame(width: 44, alignment: .top)
@@ -1570,11 +1589,7 @@ struct PlanPlayerScreen: View {
             }
         }
         if enabled { cameraNoticeDismissed = false }
-        if enabled {
-            beginWorkoutRecording()
-        } else {
-            stopWorkoutRecording()
-        }
+        if !enabled { stopWorkoutRecording() }
         syncCoachingCamera()
     }
 

@@ -418,41 +418,28 @@ private struct CoachingIntroGlass: ViewModifier {
 struct CoachingRecordButton: View {
     var isRecording: Bool
     var paused: Bool
-    var baseElapsed: TimeInterval
-    var segmentStartedAt: Date?
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            Button(action: action) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.white, lineWidth: 2.5)
-                        .frame(width: 44, height: 44)
-                    if isRecording {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.red)
-                            .frame(width: 16, height: 16)
-                    } else {
-                        Circle().fill(Color.red).frame(width: 34, height: 34)
-                    }
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white, lineWidth: 2.5)
+                    .frame(width: 44, height: 44)
+                if isRecording {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.red)
+                        .frame(width: 16, height: 16)
+                } else {
+                    Circle().fill(Color.red).frame(width: 34, height: 34)
                 }
-                .frame(width: 44, height: 44)
-                .shadow(color: isRecording ? Color.red.opacity(0.35) : .clear, radius: 8)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isRecording ? Text("Pause recording") : Text(paused ? "Resume recording" : "Record"))
-            .accessibilityIdentifier("workout.camera.record")
-            Text("REC")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(isRecording ? Color.red : Color.white.opacity(0.75))
-            TimelineView(.periodic(from: segmentStartedAt ?? Date(), by: 1)) { context in
-                let extra = (isRecording && segmentStartedAt != nil) ? context.date.timeIntervalSince(segmentStartedAt!) : 0
-                Text(Duration.seconds(max(0, baseElapsed + extra)), format: .time(pattern: .minuteSecond))
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.white)
-            }
+            .frame(width: 44, height: 44)
+            .shadow(color: isRecording ? Color.red.opacity(0.35) : .clear, radius: 8)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isRecording ? Text("Pause recording") : Text(paused ? "Resume recording" : "Record"))
+        .accessibilityIdentifier("workout.camera.record")
     }
 }
 
