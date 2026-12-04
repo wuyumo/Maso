@@ -130,7 +130,7 @@ struct WorkoutSessionReportScreen: View {
         }
         .sheet(isPresented: $showingPreview) { sharePreview(report) }
         .sheet(isPresented: $showWorkoutVideo) {
-            WorkoutVideoExportSheet(recordedSets: records.count, clipURLs: historyClipURLs)
+            WorkoutVideoExportSheet(recordedSets: records.count, clipURLs: historyClipURLs, savedCut: historyCut)
         }
         .alert(NSLocalizedString("Save as plan?", comment: ""), isPresented: $showSavePrompt) {
             Button(NSLocalizedString("Save as plan", comment: "")) {
@@ -210,6 +210,10 @@ struct WorkoutSessionReportScreen: View {
             Text(title)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var historyCut: [CoachingCutClip] {
+        records.compactMap(\.coachingSessionCut).first ?? []
     }
 
     private var historyClipURLs: [URL] {

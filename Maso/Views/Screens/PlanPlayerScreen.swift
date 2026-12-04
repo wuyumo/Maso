@@ -1176,10 +1176,12 @@ struct PlanPlayerScreen: View {
     /// The session movie is not stored on the set unless we copy its file paths here.
     private func attachSessionRecording() {
         guard let sessionID = store.workoutSessionID else { return }
-        let paths = CoachingWorkoutFootage.shared.fragments.compactMap {
+        let footage = CoachingWorkoutFootage.shared
+        let paths = footage.fragments.compactMap {
             CoachingRecordingStore.relativePath(forFile: $0.url)
         }
-        data.attachCoachingSessionVideos(sessionID: sessionID, paths: paths)
+        let cut = CoachingSessionCut.clips(samples: footage.samples, timeline: footage.timeline, duration: footage.recordingDuration)
+        data.attachCoachingSessionVideos(sessionID: sessionID, paths: paths, cut: cut)
     }
 
     /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.

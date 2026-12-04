@@ -224,6 +224,8 @@ struct SetRecord: Identifiable, Hashable, Codable, Sendable {
     var coachingVideoRelativePath: String? = nil
     /// Whole-session camera files, in recording order. The same list is stored on each set of that session.
     var coachingSessionVideoPaths: [String]? = nil
+    /// Planner output for that session video. Empty means play the saved files in full.
+    var coachingSessionCut: [CoachingCutClip]? = nil
     var hasConfirmedSixRM: Bool {
         sixRMReference?.protocolID == "bench-press-6rm-2013-v1" && reps == 6
             && weight == sixRMReference?.kilograms && (weight ?? 0) > 0

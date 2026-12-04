@@ -1486,11 +1486,11 @@ struct CoachingTimelineMark: Equatable, Sendable {
     var setNumber: Int?
 }
 
-enum CoachingCutKind: String, Equatable, Sendable {
+enum CoachingCutKind: String, Equatable, Hashable, Codable, Sendable {
     case exercise, uncertain
 }
 
-struct CoachingCutClip: Identifiable, Equatable, Sendable {
+struct CoachingCutClip: Identifiable, Equatable, Hashable, Codable, Sendable {
     var id: String { "\(start)-\(end)" }
     var start: Double
     var end: Double
@@ -1498,6 +1498,27 @@ struct CoachingCutClip: Identifiable, Equatable, Sendable {
     var setNumber: Int?
     var kind: CoachingCutKind
     var included: Bool
+    /// Union of the person during this clip, so history can crop without the live samples.
+    var personBox: CGRect? = nil
+}
+
+enum CoachingSessionCut {
+    static func clips(samples: [CoachingCaptureSample], timeline: [CoachingTimelineMark], duration: Double) -> [CoachingCutClip] {
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: timeline, duration: duration)
+        var clips = plan.exportClips(recordingDuration: duration)
+        for index in clips.indices {
+            let start = clips[index].start
+            let end = clips[index].end
+            let boxes = samples.compactMap { sample -> CGRect? in
+                guard let box = sample.personBox, sample.time >= start - 0.05, sample.time <= end + 0.05 else { return nil }
+                return box
+            }
+            guard var union = boxes.first else { continue }
+            for box in boxes.dropFirst() { union = union.union(box) }
+            clips[index].personBox = union
+        }
+        return clips
+    }
 }
 
 /// History opens the existing export sheet only when a saved recording file is still there.
@@ -1531,12 +1552,13 @@ enum WorkoutHistoryVideo: Equatable, Sendable {
 }
 
 enum CoachingSessionVideoAttachment {
-    static func applying(paths: [String], sessionID: String, to records: [SetRecord]) -> [SetRecord] {
-        guard !paths.isEmpty else { return records }
+    static func applying(paths: [String], sessionID: String, cut: [CoachingCutClip] = [], to records: [SetRecord]) -> [SetRecord] {
+        guard !paths.isEmpty || !cut.isEmpty else { return records }
         return records.map { record in
             guard record.workoutSessionID == sessionID else { return record }
             var copy = record
-            copy.coachingSessionVideoPaths = paths
+            if !paths.isEmpty { copy.coachingSessionVideoPaths = paths }
+            if !cut.isEmpty { copy.coachingSessionCut = cut }
             return copy
         }
     }

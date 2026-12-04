@@ -959,6 +959,33 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testHistoryPlaybackUsesTheStoredCut() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        let cut = CoachingSessionCut.clips(
+            samples: samples,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
+            duration: 30)
+        XCTAssertEqual(cut.count, 1)
+        XCTAssertLessThan(cut[0].end, 12)
+        let file = URL(fileURLWithPath: "/tmp/maso-history.mov")
+        let pieces = CoachingWorkoutVideoAssembler.historyPieces(cut: cut, fileURLs: [file], durations: [30])
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(pieces[0].duration, cut[0].end - cut[0].start, accuracy: 0.05)
+        XCTAssertLessThan(pieces[0].duration, 12)
+        let short = CoachingSessionCut.clips(
+            samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
+            timeline: [], duration: 1)
+        XCTAssertEqual(short.count, 1)
+        XCTAssertEqual(short[0].title, "Full recording")
+        XCTAssertTrue(CoachingWorkoutFootage.retainsFilesAfterExport)
+    }
+
     func testPortraitExportUprightsFootageOnlyOnce() {
         let render = CGSize(width: 720, height: 1280)
         let portrait = CGSize(width: 720, height: 1280)

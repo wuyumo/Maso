@@ -191,10 +191,11 @@ enum CoachingWorkoutVideoAssembler {
     static func pieces(clips: [CoachingCutClip], fragments: [CoachingFootageFragment], samples: [CoachingCaptureSample] = []) -> [Piece] {
         var result: [Piece] = []
         for clip in clips where clip.included && clip.end - clip.start > 0.05 {
-            let boxes = samples.compactMap { sample -> CGRect? in
+            var boxes = samples.compactMap { sample -> CGRect? in
                 guard sample.time >= clip.start - 0.05, sample.time <= clip.end + 0.05 else { return nil }
                 return sample.personBox
             }
+            if boxes.isEmpty, let box = clip.personBox { boxes = [box] }
             let crop = CoachingExportFraming.crop(boxes: boxes)
             var time = clip.start
             while time < clip.end - 0.02 {
@@ -214,6 +215,20 @@ enum CoachingWorkoutVideoAssembler {
             }
         }
         return result
+    }
+
+    /// Saved files laid out on the same clock the planner used, then cut to the stored clips.
+    static func historyPieces(cut: [CoachingCutClip], fileURLs: [URL], durations: [Double]) -> [Piece] {
+        var start = 0.0
+        var fragments: [CoachingFootageFragment] = []
+        for pair in zip(fileURLs, durations) where pair.1 > 0.04 {
+            fragments.append(CoachingFootageFragment(url: pair.0, mediaStart: start, duration: pair.1))
+            start += pair.1
+        }
+        let kept = cut.isEmpty
+            ? [CoachingCutClip(start: 0, end: max(start, 0.1), title: "Full recording", setNumber: nil, kind: .exercise, included: true)]
+            : cut
+        return pieces(clips: kept, fragments: fragments)
     }
 
     /// Saved set files, in order, each played from the start. No per-clip switch.
@@ -415,6 +430,8 @@ struct WorkoutVideoExportSheet: View {
     var recordedSets: Int
     /// Saved recordings for a past workout. Empty uses the live session footage.
     var clipURLs: [URL] = []
+    /// Planner clips for those files. Empty plays each file in full.
+    var savedCut: [CoachingCutClip] = []
     @ObservedObject private var footage = CoachingWorkoutFootage.shared
     @Environment(\.dismiss) private var dismiss
     @State private var speed = 1.0
@@ -516,6 +533,7 @@ struct WorkoutVideoExportSheet: View {
         previewToken += 1
         let token = previewToken
         let saved = clipURLs
+        let cut = savedCut
         let livePieces = saved.isEmpty ? selectedPieces : []
         Task {
             let pieces: [CoachingWorkoutVideoAssembler.Piece]
@@ -525,9 +543,11 @@ struct WorkoutVideoExportSheet: View {
                 var durations: [Double] = []
                 for url in saved {
                     let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
-                    durations.append(seconds)
+                    durations.append(seconds.isFinite ? seconds : 0)
                 }
-                pieces = CoachingWorkoutVideoAssembler.pieces(fileURLs: saved, durations: durations)
+                pieces = cut.isEmpty
+                    ? CoachingWorkoutVideoAssembler.pieces(fileURLs: saved, durations: durations)
+                    : CoachingWorkoutVideoAssembler.historyPieces(cut: cut, fileURLs: saved, durations: durations)
             }
             guard !pieces.isEmpty else {
                 guard token == previewToken else { return }
