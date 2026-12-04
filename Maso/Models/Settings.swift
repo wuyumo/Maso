@@ -451,6 +451,8 @@ struct UserSettings: Codable, Sendable {
     /// until the user turns it on, so an existing workout looks the same.
     var cameraCoachingEnabled: Bool? = nil
     var isCameraCoachingEnabled: Bool { cameraCoachingEnabled ?? false }
+    /// Shown once, the first time camera training is actually on. Missing on older profiles.
+    var cameraRecordingTipShown: Bool? = nil
 
     /// Explicit same-family variant choices, local to this settings snapshot.
     /// Key: programming-group ID (flat bench is not incline or close-grip).

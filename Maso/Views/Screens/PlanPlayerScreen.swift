@@ -98,6 +98,7 @@ struct PlanPlayerScreen: View {
     @Namespace private var cameraStageMorph
     /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
     @State private var cameraChromeHeld = false
+    @State private var showCameraRecordingTip = false
     @State private var restEditorPresented = false
     @State private var editingRestSeconds = 90
     @State private var editingSwitchSeconds = 120
@@ -537,6 +538,11 @@ struct PlanPlayerScreen: View {
         } message: {
             Text("This only removes it from the current workout. Save changes at the end to update the plan.")
         }
+        .alert("Record the whole workout", isPresented: $showCameraRecordingTip) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set.")
+        }
         .alert("End this workout?", isPresented: $endConfirmOpen) {
             // P1#13: 打过勾的场次, 提前收工默认走"完成流" — finishEarly() 把 session 标 completed,
             // 本 view 原地切到正常完成页 (真实统计/PR/分享; dirty 时完成流自带"保存修改?"确认页,
@@ -883,6 +889,7 @@ struct PlanPlayerScreen: View {
                 CoachingWorkoutFootage.shared.startNextFragment(camera: camera)
             }
             syncCoachingCamera()
+            presentRecordingTipIfNeeded()
         }
         .onDisappear {
             if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
@@ -901,6 +908,7 @@ struct PlanPlayerScreen: View {
             store.cameraStageOverride = nil
             cameraNoticeDismissed = false
             syncCoachingCamera()
+            presentRecordingTipIfNeeded()
         }
         .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
         .onChange(of: coachingCamera.isSessionRunning) { _, running in
@@ -1074,12 +1082,11 @@ struct PlanPlayerScreen: View {
     private func toggleSessionRecording() {
         let footage = CoachingWorkoutFootage.shared
         if coachingCamera.isRecording {
-            footage.setUserPaused(true)
-            footage.captureDesired = false
+            footage.haltRecordingFromUser()
             coachingCamera.stopRecording()
             return
         }
-        footage.setUserPaused(false)
+        guard footage.allowRecordingFromUser() else { return }
         beginWorkoutRecording()
     }
 
@@ -1611,6 +1618,16 @@ struct PlanPlayerScreen: View {
         if enabled { cameraNoticeDismissed = false }
         if !enabled { stopWorkoutRecording() }
         syncCoachingCamera()
+        if enabled { presentRecordingTipIfNeeded() }
+    }
+
+    /// Once, the first time this workout is actually showing the camera. Not on a cold launch with the feature off.
+    private func presentRecordingTipIfNeeded() {
+        guard cameraStageEnabled, store.session != nil, store.session?.completed != true else { return }
+        guard data.settings.cameraRecordingTipShown != true else { return }
+        data.settings.cameraRecordingTipShown = true
+        data.save()
+        showCameraRecordingTip = true
     }
 
     private var cameraStageShrinkButton: some View {
@@ -1638,10 +1655,10 @@ struct PlanPlayerScreen: View {
         if let exercise {
             FullBleedExerciseImage(
                 exercise: exercise,
-                playbackEnabled: !coachingCamera.isRecording,
+                playbackEnabled: true,
                 contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
                 mediaOpacity: CameraSessionLayout.cameraDemoUsesLumaKey ? 1 : CGFloat(CameraSessionLayout.cameraDemoOpacity),
-                segmentPeople: !CameraSessionLayout.cameraDemoUsesLumaKey,
+                segmentPeople: false,
                 showsColorBackdrop: CameraSessionLayout.cameraDemoShowsColorBackdrop,
                 lumaKeyedOpacity: CameraSessionLayout.cameraDemoUsesLumaKey
             )

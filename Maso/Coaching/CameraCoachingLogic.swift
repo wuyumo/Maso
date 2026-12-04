@@ -579,8 +579,8 @@ enum CameraSessionLayout {
     static let cameraDemoOpacity: Double = 0.70
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
-    /// Camera-on demo keys gray backdrop pixels instead of one flat fade.
-    static let cameraDemoUsesLumaKey = true
+    /// Flat 70% on the whole camera-on demo. The gray key left these clips looking solid.
+    static let cameraDemoUsesLumaKey = false
     /// Low-chroma backdrop. The colored person stays fully opaque.
     static let cameraDemoBackgroundAlpha: Double = 0.20
     static let cameraDemoKeyedPersonAlpha: Double = 1

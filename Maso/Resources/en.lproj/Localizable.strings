@@ -3150,6 +3150,8 @@
 /* Camera coaching */
 "Camera coaching" = "Camera coaching";
 "Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. Cues are spoken only when headphones or another audio device is connected." = "Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. Cues are spoken only when headphones or another audio device is connected.";
+"Record the whole workout" = "Record the whole workout";
+"You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set." = "You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set.";
 "Camera coaching needs the camera. This workout continues without it." = "Camera coaching needs the camera. This workout continues without it.";
 "The camera isn't available, so this workout continues without it." = "The camera isn't available, so this workout continues without it.";
 "Flip camera" = "Flip camera";

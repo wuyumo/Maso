@@ -123,6 +123,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             }
             Task { @MainActor in
                 guard self.recordingWanted.withLock({ $0 }) else { return }
+                guard !CoachingWorkoutFootage.shared.userHaltedRecording else { return }
                 self.isRecording = true
                 self.recordingStartedAt = Date()
             }
@@ -133,9 +134,6 @@ final class CoachingCameraController: NSObject, ObservableObject,
         recordingWanted.withLock { $0 = false }
         isRecording = false
         recordingStartedAt = nil
-        MainActor.assumeIsolated {
-            CoachingWorkoutFootage.shared.freezeRecordingClock()
-        }
         sessionQueue.async { [weak self] in
             guard let self, self.movieOutput.isRecording else { return }
             self.movieOutput.stopRecording()

@@ -18,6 +18,7 @@ final class CameraCoachingTests: XCTestCase {
     func testCameraCoachingIsOffUntilTheUserTurnsItOnAndSurvivesRelaunch() throws {
         let fresh = UserSettings()
         XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertNotEqual(fresh.cameraRecordingTipShown, true)
         XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
             enabled: fresh.isCameraCoachingEnabled, authorization: .authorized, exerciseInProgress: true))
 
@@ -30,8 +31,10 @@ final class CameraCoachingTests: XCTestCase {
 
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(UserSettings())) as? [String: Any])
         object.removeValue(forKey: "cameraCoachingEnabled")
+        object.removeValue(forKey: "cameraRecordingTipShown")
         let legacy = try JSONDecoder().decode(UserSettings.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertFalse(legacy.isCameraCoachingEnabled)
+        XCTAssertNotEqual(legacy.cameraRecordingTipShown, true)
         XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
             enabled: legacy.isCameraCoachingEnabled, authorization: .authorized, exerciseInProgress: true))
     }
@@ -575,7 +578,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.text")
         XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
         XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.70)
-        XCTAssertTrue(CameraSessionLayout.cameraDemoUsesLumaKey)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoUsesLumaKey)
         XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundAlpha, 0.20)
         XCTAssertEqual(CameraSessionLayout.cameraDemoKeyedPersonAlpha, 1)
         XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(chroma: 0), 0.20, accuracy: 0.0001)

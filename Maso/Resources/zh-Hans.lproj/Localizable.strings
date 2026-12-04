@@ -3154,6 +3154,8 @@
 /* Camera coaching */
 "Camera coaching" = "相机指导";
 "Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. Cues are spoken only when headphones or another audio device is connected." = "训练时用相机作为当前组的画面，显示动作要点和淡淡的姿态线。录像只留在这台 iPhone 上。只有连接耳机或其他音频设备时才会朗读要点。";
+"Record the whole workout" = "录下整场训练";
+"You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set." = "你可以从训练开始录到结束。Masso 会自动剪好这段训练视频，不用每一组都自己开始和停止。";
 "Camera coaching needs the camera. This workout continues without it." = "相机指导需要使用相机。这次训练会继续，只是没有相机画面。";
 "The camera isn't available, so this workout continues without it." = "这台设备没有可用的相机，这次训练会继续，只是没有相机画面。";
 "Flip camera" = "切换摄像头";

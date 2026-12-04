@@ -26,6 +26,9 @@ final class CoachingWorkoutFootage: ObservableObject {
     private var absorbed: Set<URL> = []
     var captureDesired = false
     var sceneIsActive = true
+    /// Set by the stop tap. File-close and session resume must not start another fragment.
+    var userHaltedRecording = false
+    private var rejectStartUntil: Date?
     var onFragmentClosed: (() -> Void)?
 
     var mediaTime: Double {
@@ -42,6 +45,8 @@ final class CoachingWorkoutFootage: ObservableObject {
         didRecord = false
         userPaused = false
         captureDesired = false
+        userHaltedRecording = false
+        rejectStartUntil = nil
         mediaOrigin = 0
         segmentStartedAt = nil
         samples = []
@@ -68,6 +73,23 @@ final class CoachingWorkoutFootage: ObservableObject {
     func freezeRecordingClock() {
         mediaOrigin = mediaTime
         segmentStartedAt = nil
+    }
+
+    /// User tapped the stop square. Blocks an immediate restart from the same tap or a file callback.
+    func haltRecordingFromUser() {
+        userHaltedRecording = true
+        captureDesired = false
+        setUserPaused(true)
+        rejectStartUntil = Date().addingTimeInterval(0.6)
+    }
+
+    /// User tapped the idle shutter to record again. Ignores a second delivery of the stop tap.
+    func allowRecordingFromUser() -> Bool {
+        if let rejectStartUntil, Date() < rejectStartUntil { return false }
+        userHaltedRecording = false
+        self.rejectStartUntil = nil
+        setUserPaused(false)
+        return true
     }
 
     func noteGap() {
@@ -113,6 +135,7 @@ final class CoachingWorkoutFootage: ObservableObject {
     }
 
     func startNextFragment(camera: CoachingCameraController) {
+        guard !userHaltedRecording else { return }
         guard captureDesired, !userPaused, sceneIsActive, camera.isSessionRunning, !camera.isRecording, openURL == nil else { return }
         guard CoachingRecordingStore.hasRoomToRecord() else { return }
         CoachingRecordingStore.deleteExpiredRawFiles()
