@@ -605,9 +605,10 @@ enum CameraSessionLayout {
     /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.
     static let flipButtonSide: CGFloat = 44
     static let recordCircleSide: CGFloat = 44
-    /// Camera-card demo shows the whole frame with `.fit`. The camera-off player is separate.
+    /// The camera card does not stretch the demo to the full screen width.
     static let cameraDemoFillsWidth = false
-    static let cameraDemoUsesFit = true
+    /// In-workout media, including old GIFs, is center-cropped to the square. Detail and lists stay on their own mode.
+    static let cameraDemoUsesFit = false
     /// Exercise name, then the parameter chip and heart rate on one row.
     static let demoChromeOrder = ["exerciseHeading", "parameters", "heartRate"]
     /// No blur or dark scrim on the camera demo.
@@ -780,6 +781,15 @@ enum CoachingCameraZoom {
         let upper = max(lower, min(preferredMaximum, hardwareMax))
         guard factor.isFinite else { return lower }
         return min(upper, max(lower, factor))
+    }
+}
+
+/// Display crop for the in-workout square. Fill covers both axes; fit leaves empty bands on non-square media.
+enum WorkoutMediaCrop {
+    static func coversSquare(media: CGSize, side: CGFloat, fill: Bool) -> Bool {
+        guard media.width > 0, media.height > 0, side > 0 else { return false }
+        let scale = fill ? max(side / media.width, side / media.height) : min(side / media.width, side / media.height)
+        return media.width * scale + 0.01 >= side && media.height * scale + 0.01 >= side
     }
 }
 

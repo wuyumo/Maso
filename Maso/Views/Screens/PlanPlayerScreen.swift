@@ -1946,7 +1946,11 @@ struct PlanPlayerScreen: View {
     @ViewBuilder
     private var backgroundLayer: some View {
         if let exercise = backgroundExercise {
-            FullBleedExerciseImage(exercise: exercise, playbackEnabled: !inlineYouTubeActive && store.currentSegment?.isRest != true, contentMode: .fit)
+            FullBleedExerciseImage(
+                exercise: exercise,
+                playbackEnabled: !inlineYouTubeActive && store.currentSegment?.isRest != true,
+                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill
+            )
                 .overlay {
                     if store.currentSegment?.isRest == true {
                         Color.black.opacity(0.55)
@@ -1958,7 +1962,7 @@ struct PlanPlayerScreen: View {
     }
 
     /// A static, softly blurred poster extends the media colors behind the header.
-    /// The live media itself remains a single, uncropped player.
+    /// The live in-workout media is center-cropped to its square.
     private var trainingMediaBackdrop: some View {
         ZStack {
             MasoColor.background

@@ -460,7 +460,7 @@ private final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(50))
             }
             let video = try XCTUnwrap(layer, "No video in training stage \(index)")
-            XCTAssertEqual(video.videoGravity, .resizeAspect, "Training media must show the complete movement without cropping")
+            XCTAssertEqual(video.videoGravity, .resizeAspectFill, "In-workout media is center-cropped to the square")
             XCTAssertEqual(video.player?.isMuted, true)
             XCTAssertEqual(video.player?.currentItem?.status, .readyToPlay)
             window.layoutIfNeeded()
