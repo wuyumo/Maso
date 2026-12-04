@@ -959,6 +959,28 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testPortraitExportUprightsFootageOnlyOnce() {
+        let render = CGSize(width: 720, height: 1280)
+        let portrait = CGSize(width: 720, height: 1280)
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let transpose = CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+        let identity = CoachingExportOrientation.portraitMatrix(
+            naturalSize: portrait, preferredTransform: .identity, render: render, crop: full)
+        let doubled = CoachingExportOrientation.portraitMatrix(
+            naturalSize: portrait, preferredTransform: transpose, render: render, crop: full)
+        let top = CGPoint(x: 360, y: 1200)
+        XCTAssertEqual(top.applying(identity).x, 360, accuracy: 1)
+        XCTAssertEqual(top.applying(doubled).x, top.applying(identity).x, accuracy: 1)
+        XCTAssertEqual(top.applying(doubled).y, top.applying(identity).y, accuracy: 1)
+        XCTAssertGreaterThan(top.applying(doubled).y, 1000)
+        XCTAssertTrue(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: portrait, preferredTransform: transpose))
+        XCTAssertFalse(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: portrait, preferredTransform: .identity))
+        let landscape = CGSize(width: 1280, height: 720)
+        XCTAssertFalse(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: landscape, preferredTransform: transpose))
+        let once = CoachingExportOrientation.upright(naturalSize: landscape, preferredTransform: transpose)
+        XCTAssertGreaterThan(once.display.height, once.display.width)
+    }
+
     func testEndCardInstructionDoesNotCoverTheCameraFootage() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("maso-layer-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)

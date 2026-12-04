@@ -309,6 +309,47 @@ struct CoachingVoiceCoach: Equatable, Sendable {
     }
 }
 
+/// One upright step, then a scale into the fixed portrait canvas.
+/// A portrait buffer that already has a transpose preferredTransform is left upright.
+enum CoachingExportOrientation {
+    static func isTranspose(_ transform: CGAffineTransform) -> Bool {
+        abs(transform.a) < 0.05 && abs(transform.d) < 0.05
+            && abs(abs(transform.b) - 1) < 0.05 && abs(abs(transform.c) - 1) < 0.05
+    }
+
+    /// The 90° write angle already stood the pixels up. Applying the transpose again flips them.
+    static func pixelsAlreadyUpright(naturalSize: CGSize, preferredTransform: CGAffineTransform) -> Bool {
+        naturalSize.height + 0.5 >= naturalSize.width && isTranspose(preferredTransform)
+    }
+
+    static func upright(naturalSize: CGSize, preferredTransform: CGAffineTransform) -> (display: CGSize, transform: CGAffineTransform) {
+        if pixelsAlreadyUpright(naturalSize: naturalSize, preferredTransform: preferredTransform) {
+            return (naturalSize, .identity)
+        }
+        let rect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+        let display = CGSize(width: abs(rect.width), height: abs(rect.height))
+        let transform = preferredTransform.concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        return (display, transform)
+    }
+
+    static func portraitMatrix(naturalSize: CGSize, preferredTransform: CGAffineTransform, render: CGSize, crop: CGRect) -> CGAffineTransform {
+        let upright = upright(naturalSize: naturalSize, preferredTransform: preferredTransform)
+        let display = upright.display
+        guard display.width > 1, display.height > 1 else { return upright.transform }
+        let cropX = crop.minX * display.width
+        let cropY = crop.minY * display.height
+        let cropSize = CGSize(width: max(1, crop.width * display.width), height: max(1, crop.height * display.height))
+        let scale = max(render.width / cropSize.width, render.height / cropSize.height)
+        let fitted = CGSize(width: cropSize.width * scale, height: cropSize.height * scale)
+        var transform = upright.transform
+        transform = transform.concatenating(CGAffineTransform(translationX: -cropX, y: -cropY))
+        transform = transform.concatenating(CGAffineTransform(scaleX: scale, y: scale))
+        transform = transform.concatenating(CGAffineTransform(
+            translationX: (render.width - fitted.width) / 2, y: (render.height - fitted.height) / 2))
+        return transform
+    }
+}
+
 enum CoachingAudioRoute {
     static func isExternal(_ port: AVAudioSession.Port) -> Bool {
         switch port {

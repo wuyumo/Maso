@@ -310,21 +310,8 @@ enum CoachingWorkoutVideoAssembler {
     private static func portraitTransform(track: AVAssetTrack, render: CGSize, crop: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) async throws -> CGAffineTransform {
         let natural = try await track.load(.naturalSize)
         let preferred = try await track.load(.preferredTransform)
-        let rect = CGRect(origin: .zero, size: natural).applying(preferred)
-        let display = CGSize(width: abs(rect.width), height: abs(rect.height))
-        guard display.width > 1, display.height > 1 else { return preferred }
-        let cropX = crop.minX * display.width
-        let cropY = crop.minY * display.height
-        let cropSize = CGSize(width: max(1, crop.width * display.width), height: max(1, crop.height * display.height))
-        let scale = max(render.width / cropSize.width, render.height / cropSize.height)
-        let fitted = CGSize(width: cropSize.width * scale, height: cropSize.height * scale)
-        var transform = preferred
-        transform = transform.concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-        transform = transform.concatenating(CGAffineTransform(translationX: -cropX, y: -cropY))
-        transform = transform.concatenating(CGAffineTransform(scaleX: scale, y: scale))
-        transform = transform.concatenating(CGAffineTransform(
-            translationX: (render.width - fitted.width) / 2, y: (render.height - fitted.height) / 2))
-        return transform
+        return CoachingExportOrientation.portraitMatrix(
+            naturalSize: natural, preferredTransform: preferred, render: render, crop: crop)
     }
 
     @MainActor
