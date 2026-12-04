@@ -959,6 +959,45 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testExportPlaysTheAutomaticCutWithoutClipSwitches() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        var plan = CoachingCutPlanner().plan(
+            samples: samples,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
+            duration: 30)
+        plan.clips[0].included = false
+        let selected = plan.exportClips(recordingDuration: 30)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(selected[0].end, 9.75, accuracy: 0.01)
+        XCTAssertTrue(selected[0].included)
+        let file = URL(fileURLWithPath: "/tmp/maso-cut.mov")
+        let pieces = CoachingWorkoutVideoAssembler.pieces(
+            clips: selected,
+            fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 30)])
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(pieces[0].duration, 9.75, accuracy: 0.05)
+
+        let short = CoachingCutPlanner().plan(
+            samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
+            timeline: [], duration: 1)
+        let full = short.exportClips(recordingDuration: 20)
+        XCTAssertTrue(short.offerFullRecording)
+        XCTAssertEqual(full.count, 1)
+        XCTAssertEqual(full[0].title, "Full recording")
+        XCTAssertEqual(full[0].end, 20, accuracy: 0.01)
+        let fullPieces = CoachingWorkoutVideoAssembler.pieces(
+            clips: full,
+            fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 20)])
+        XCTAssertEqual(fullPieces.count, 1)
+        XCTAssertEqual(fullPieces[0].duration, 20, accuracy: 0.05)
+    }
+
     func testVeryLittleKeptFootageOffersTheFullRecording() {
         let sample = [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)]
         let plan = CoachingCutPlanner().plan(samples: sample, timeline: [], duration: 1)

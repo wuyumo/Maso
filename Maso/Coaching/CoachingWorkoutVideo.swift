@@ -415,8 +415,6 @@ struct WorkoutVideoExportSheet: View {
     @State private var speed = 1.0
     @State private var pixelHeight = 720
     @State private var musicID = CoachingMusicTrack.defaultID
-    @State private var clips: [CoachingCutClip] = []
-    @State private var useFull = false
     @State private var player: AVPlayer?
     @State private var exporting = false
     @State private var shareURL: URL?
@@ -459,15 +457,9 @@ struct WorkoutVideoExportSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if footage.makePlan().offerFullRecording || useFull {
-                    Toggle("Export the full recording", isOn: $useFull)
-                }
                 Section {
                     Text("\(recordedSets) sets")
                         .foregroundStyle(.secondary)
-                    ForEach($clips) { $clip in
-                        Toggle(clipLabel(clip), isOn: $clip.included)
-                    }
                 }
                 Section {
                     Button(exporting ? "Exporting…" : "Export") { startExport() }
@@ -495,27 +487,11 @@ struct WorkoutVideoExportSheet: View {
                 }
             }
         }
-        .onAppear {
-            let plan = footage.makePlan()
-            clips = plan.clips
-            useFull = plan.offerFullRecording
-            reloadPreview()
-        }
+        .onAppear { reloadPreview() }
         .onChange(of: speed) { _, _ in reloadPreview() }
         .onChange(of: pixelHeight) { _, _ in reloadPreview() }
         .onChange(of: musicID) { _, _ in reloadPreview() }
-        .onChange(of: useFull) { _, _ in reloadPreview() }
-        .onChange(of: clips) { _, _ in reloadPreview() }
-        .onChange(of: footage.fragments.count) { _, _ in
-            let plan = footage.makePlan()
-            let current = clips.reduce(0) { $0 + max(0, $1.end - $1.start) }
-            if plan.keptSeconds > current + 0.2 {
-                clips = plan.clips
-                useFull = plan.offerFullRecording
-            } else {
-                reloadPreview()
-            }
-        }
+        .onChange(of: footage.fragments.count) { _, _ in reloadPreview() }
         .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
             if let shareURL {
                 ActivityViewController(activityItems: [shareURL])
@@ -524,22 +500,11 @@ struct WorkoutVideoExportSheet: View {
     }
 
     private var selectedClips: [CoachingCutClip] {
-        if useFull {
-            return [CoachingCutClip(start: 0, end: max(footage.recordingDuration, 0.1), title: "Full recording", setNumber: nil, kind: .exercise, included: true)]
-        }
-        return clips.filter(\.included)
+        footage.makePlan().exportClips(recordingDuration: footage.recordingDuration)
     }
 
     private var selectedPieces: [CoachingWorkoutVideoAssembler.Piece] {
         CoachingWorkoutVideoAssembler.pieces(clips: selectedClips, fragments: footage.fragments, samples: footage.samples)
-    }
-
-    private func clipLabel(_ clip: CoachingCutClip) -> String {
-        let clock = Duration.seconds(max(0, clip.end - clip.start)).formatted(.time(pattern: .minuteSecond))
-        if let setNumber = clip.setNumber {
-            return "\(clip.title) · \(setNumber) · \(clock)"
-        }
-        return "\(clip.title) · \(clock)"
     }
 
     private func reloadPreview() {

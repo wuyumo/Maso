@@ -1458,6 +1458,20 @@ struct CoachingCutPlan: Equatable, Sendable {
     var clips: [CoachingCutClip]
     var keptSeconds: Double
     var offerFullRecording: Bool
+
+    /// Kept exercise clips, already included. A too-short cut becomes the full recording.
+    func exportClips(recordingDuration: Double) -> [CoachingCutClip] {
+        if offerFullRecording {
+            return [CoachingCutClip(
+                start: 0, end: max(recordingDuration, 0.1), title: "Full recording",
+                setNumber: nil, kind: .exercise, included: true)]
+        }
+        return clips.map { clip in
+            var kept = clip
+            kept.included = true
+            return kept
+        }
+    }
 }
 
 /// Recording-first edit. The session timeline only labels clips and hints at boundaries.
