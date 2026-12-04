@@ -959,6 +959,54 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testEndCardInstructionDoesNotCoverTheCameraFootage() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("maso-layer-\(UUID().uuidString).mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
+        if let buffer {
+            adaptor.append(buffer, withPresentationTime: .zero)
+            adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 5))
+        }
+        input.markAsFinished()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writer.finishWriting { continuation.resume() }
+        }
+        let piece = CoachingWorkoutVideoAssembler.Piece(url: url, sourceStart: 0, duration: 0.2)
+        let (item, composition) = try await CoachingWorkoutVideoAssembler.makeItem(
+            pieces: [piece], speed: 1, pixelHeight: 540, musicURL: nil, includeEndCard: true)
+        let tracks = composition.tracks(withMediaType: .video)
+        let instructions = item.videoComposition?.instructions ?? []
+        XCTAssertEqual(tracks.count, 2)
+        XCTAssertEqual(instructions.count, 2)
+        let workout = tracks[0]
+        let card = tracks[1]
+        for instruction in instructions {
+            let ids = Set(instruction.layerInstructions.map(\.trackID))
+            let hitsWorkout = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, workout.timeRange).duration, .zero) > 0
+            let hitsCard = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, card.timeRange).duration, .zero) > 0
+            if hitsWorkout {
+                XCTAssertTrue(ids.contains(workout.trackID))
+                XCTAssertFalse(ids.contains(card.trackID))
+            }
+            if hitsCard {
+                XCTAssertTrue(ids.contains(card.trackID))
+                XCTAssertFalse(ids.contains(workout.trackID))
+            }
+        }
+    }
+
     func testHistoryShowsTheVideoEntryOnlyWhenARecordingExists() {
         let saved = "CameraCoaching/session-1.mov"
         XCTAssertEqual(

@@ -250,6 +250,7 @@ enum CoachingWorkoutVideoAssembler {
             pieceTransforms.append((cursor, pieceTransform))
             cursor = CMTimeAdd(cursor, scaled)
         }
+        let footageEnd = cursor
         var endTrack: AVMutableCompositionTrack?
         if includeEndCard, let cardURL = try? await writeEndCard(size: size),
            let cardSource = try? await AVURLAsset(url: cardURL).loadTracks(withMediaType: .video).first,
@@ -279,21 +280,25 @@ enum CoachingWorkoutVideoAssembler {
             mix.inputParameters = [params]
             audioMix = mix
         }
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: cursor)
-        var layers: [AVVideoCompositionLayerInstruction] = []
-        let cameraLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-        for (time, transform) in pieceTransforms {
-            cameraLayer.setTransform(transform, at: time)
+        var instructions: [AVMutableVideoCompositionInstruction] = []
+        if CMTimeCompare(footageEnd, .zero) > 0 {
+            let cameraInstruction = AVMutableVideoCompositionInstruction()
+            cameraInstruction.timeRange = CMTimeRange(start: .zero, duration: footageEnd)
+            let cameraLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+            for (time, transform) in pieceTransforms {
+                cameraLayer.setTransform(transform, at: time)
+            }
+            cameraInstruction.layerInstructions = [cameraLayer]
+            instructions.append(cameraInstruction)
         }
-        layers.append(cameraLayer)
         if let endTrack {
-            let endLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: endTrack)
-            layers.append(endLayer)
+            let endInstruction = AVMutableVideoCompositionInstruction()
+            endInstruction.timeRange = CMTimeRange(start: footageEnd, duration: CMTimeSubtract(cursor, footageEnd))
+            endInstruction.layerInstructions = [AVMutableVideoCompositionLayerInstruction(assetTrack: endTrack)]
+            instructions.append(endInstruction)
         }
-        instruction.layerInstructions = layers
         let compositionVideo = AVMutableVideoComposition()
-        compositionVideo.instructions = [instruction]
+        compositionVideo.instructions = instructions
         compositionVideo.renderSize = size
         compositionVideo.frameDuration = CMTime(value: 1, timescale: 30)
         let item = AVPlayerItem(asset: composition)
