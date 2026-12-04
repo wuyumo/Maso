@@ -144,7 +144,7 @@ final class TrainingPlanRulesTests: XCTestCase {
         let repaired = TrainingPlanRules.apply(returned, days: 2, settings: settings, exById: library)
         for plan in repaired {
             let covered = Set(plan.steps.compactMap { exercise($0).flatMap(TrainingPlanRules.section(of:)) })
-            XCTAssertTrue(covered.isSuperset(of: [.chest, .back, .legs]), plan.steps.map(\.exerciseId))
+            XCTAssertTrue(covered.isSuperset(of: [.chest, .back, .legs]), plan.steps.map(\.exerciseId).joined(separator: ", "))
         }
     }
 
