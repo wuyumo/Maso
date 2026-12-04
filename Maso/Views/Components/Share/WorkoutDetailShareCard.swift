@@ -128,6 +128,7 @@ struct WorkoutDetailShareCard: View {
     /// Historical exports use every actual set, never a best-set summary or current plan targets.
     var recordedSets: [SetRecord]? = nil
     var footerQRSize: CGFloat = 104
+    @Environment(\.shareCardSelection) private var selection
 
     private var volumeLabel: String {
         // 跟随全局单位换算 (P1#21) — lb 用户分享出去的 Volume 数值/标签跟 app 内一致, 不再恒 kg.
@@ -136,7 +137,39 @@ struct WorkoutDetailShareCard: View {
         return v.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f", v) : String(format: "%.1f", v)
     }
 
+    private var volumeTitle: String {
+        String(format: NSLocalizedString("Volume %@", comment: "total lifted volume — %@ = kg/lb"), WeightUnitProvider.current.label)
+    }
+
+    /// Selfie exports use the magazine cover. Excluding the photo returns the detailed card.
+    private var coverPhoto: UIImage? {
+        if selection?.includes("workout-photo") == false { return nil }
+        return userPhoto
+    }
+
     var body: some View {
+        Group {
+            if let photo = coverPhoto {
+                WorkoutPhotoCoverCard(
+                    photo: photo,
+                    planName: planName.isEmpty ? NSLocalizedString("Free workout", comment: "") : planName,
+                    dateLabel: dateLabel,
+                    setCount: setCount,
+                    volumeLabel: volumeLabel,
+                    volumeTitle: volumeTitle,
+                    durationLabel: durationLabel,
+                    qrPayload: qrPayload,
+                    onTapAddPhoto: onTapAddPhoto)
+            } else {
+                detailedCard
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .environment(\.locale, LanguageManager.currentLocale)
+        .environment(\.layoutDirection, LanguageManager.currentLanguageCode == "ar" ? .rightToLeft : .leftToRight)
+    }
+
+    private var detailedCard: some View {
         VStack(spacing: 0) {
             if onTapAddPhoto != nil {
                 ShareSelectableCard(id: "workout-photo", title: NSLocalizedString("Photo", comment: "")) {
@@ -216,9 +249,6 @@ struct WorkoutDetailShareCard: View {
             ShareCardFooter(qrPayload: qrPayload, qrSize: footerQRSize, photo: userPhoto, photoSelectionID: "workout-photo")
         }
         .background(MasoColor.background)
-        .environment(\.colorScheme, .dark)
-        .environment(\.locale, LanguageManager.currentLocale)
-        .environment(\.layoutDirection, LanguageManager.currentLanguageCode == "ar" ? .rightToLeft : .leftToRight)
     }
 
     /// 一个动作的本次概要 — OCR 友好: "N × M" (组 × 次), 配重加 "· W kg", 计时类 "N × 30s".
@@ -240,6 +270,124 @@ struct WorkoutDetailShareCard: View {
         var counts: [T: Int] = [:]
         for x in xs { counts[x, default: 0] += 1 }
         return counts.max(by: { $0.value < $1.value })?.key
+    }
+}
+
+/// Magazine cover for a finished workout that has a selfie. The no-photo card stays detailed.
+private struct WorkoutPhotoCoverCard: View {
+    let photo: UIImage
+    let planName: String
+    let dateLabel: String?
+    let setCount: Int
+    let volumeLabel: String
+    let volumeTitle: String
+    let durationLabel: String
+    let qrPayload: String?
+    var onTapAddPhoto: (() -> Void)? = nil
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+            .overlay(alignment: .top) {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+            }
+            .clipped()
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [Color.black.opacity(0.42), Color.black.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 140)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 240)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                coverCopy
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            .overlay {
+                if let onTapAddPhoto {
+                    Button(action: onTapAddPhoto) { Color.clear }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Replace photo")
+                        .accessibilityIdentifier("share.photo.upload")
+                }
+            }
+            .accessibilityElement(children: .contain)
+    }
+
+    private var coverCopy: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(planName)
+                    .font(.system(size: 28, weight: .heavy))
+                    .foregroundStyle(MasoColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                if let dateLabel {
+                    Text(dateLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(MasoColor.textDim)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(NSLocalizedString("Duration", comment: "").uppercased())
+                            .font(.system(size: 11, weight: .heavy))
+                            .tracking(1.2)
+                            .foregroundStyle(MasoColor.accent)
+                        Text(durationLabel)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(MasoColor.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
+                    HStack(spacing: 8) {
+                        coverChip("\(setCount) \(NSLocalizedString("Sets", comment: "").uppercased())")
+                        coverChip("\(volumeLabel) \(volumeTitle.uppercased())")
+                    }
+                    HStack(spacing: 10) {
+                        MasoMarkIcon(color: MasoColor.accent).frame(width: 32, height: 32)
+                        Text(verbatim: "MASSO")
+                            .font(.system(size: 13, weight: .heavy))
+                            .tracking(2)
+                            .foregroundStyle(MasoColor.text)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let payload = qrPayload, let qr = ShareQR.image(for: payload) {
+                    Image(uiImage: qr)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: ShareLayout.footerQRSize, height: ShareLayout.footerQRSize)
+                        .padding(3)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .accessibilityLabel("QR code")
+                        .accessibilityIdentifier("share.footer.qr")
+                }
+            }
+        }
+        .padding(20)
+    }
+
+    private func coverChip(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .heavy))
+            .foregroundStyle(MasoColor.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .overlay(Capsule().stroke(MasoColor.text.opacity(0.75), lineWidth: 1))
     }
 }
 
