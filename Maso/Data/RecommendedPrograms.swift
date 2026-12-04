@@ -1,9 +1,11 @@
 import Foundation
 
-// 训练计划科学分类 — 跟 web 端 lib/recommendedPlans.ts 1:1
-//   - full-body (1-3 练/周): 3 张全身卡, 覆盖 上/中/下胸 · 上/中/下背 · 股四头/腘绳/臀 · 全部小肌群
-//   - balanced (4-5 练/周): 胸/背/腿三选二 × 3 天, 加 1 天补肩/臂/核心 (5 天再加全身轻量)
-//   - split (6+ 练/周): 推 / 拉 / 腿 × 2 轮 — 主要肌群周频率 = 2
+// Weekly templates. TrainingPlanRules is the backstop if a cut or the model drops a required lift.
+//   - 1-3: full-body. Chest, back, and legs compounds first, then shoulders, arms, core.
+//   - 4: Upper / Lower / Upper / Lower
+//   - 5: Upper / Lower / Pull / Push / Legs
+//   - 6: Push / Pull / Legs × 2
+//   - 7: Upper / Lower / Push / Pull / Legs / Upper / Lower
 //
 // iOS port 用 yuhonas/free-exercise-db 的真实 exercise ID, 命名跟 ExerciseLibrary 一致.
 
@@ -21,10 +23,12 @@ enum RecommendedPrograms {
     static func plans(forDays days: Int, now: Date, byId: [String: Exercise]) -> [Plan] {
         let count = max(1, min(7, days))
         let base: [Plan]
-        switch ProgramStyle.forDays(count) {
-        case .fullBody: base = fullBodyPlans(days: count, now: now, byId: byId)
-        case .balanced: base = balancedPlans(days: count, now: now, byId: byId)
-        case .split: base = splitPlans(now: now, byId: byId)
+        switch count {
+        case 1...3: base = fullBodyPlans(days: count, now: now, byId: byId)
+        case 4: base = upperLowerPlans(now: now, byId: byId)
+        case 5: base = fiveDayPlans(now: now, byId: byId)
+        case 6: base = splitPlans(now: now, byId: byId)
+        default: base = sevenDayPlans(now: now, byId: byId)
         }
         guard !base.isEmpty else { return [] }
         return (0..<count).map { index in
@@ -49,10 +53,10 @@ enum RecommendedPrograms {
 // MARK: - step helpers
 
 private func step(_ id: String, _ idx: Int, sets: Int, reps: Int, weight: Double, rest: Int,
-                  byId: [String: Exercise]) -> PlanStep? {
+                  byId: [String: Exercise], tag: String = "") -> PlanStep? {
     guard byId[id] != nil else { return nil }
     return PlanStep(
-        id: "step-\(id)-\(idx)",
+        id: "step-\(id)-\(tag)\(idx)",
         exerciseId: id,
         sets: sets, reps: reps, weight: weight,
         restBetweenSets: rest, rest: 0
@@ -60,10 +64,10 @@ private func step(_ id: String, _ idx: Int, sets: Int, reps: Int, weight: Double
 }
 
 private func timed(_ id: String, _ idx: Int, sets: Int, duration: Int, rest: Int,
-                   byId: [String: Exercise]) -> PlanStep? {
+                   byId: [String: Exercise], tag: String = "") -> PlanStep? {
     guard byId[id] != nil else { return nil }
     return PlanStep(
-        id: "step-\(id)-\(idx)",
+        id: "step-\(id)-\(tag)\(idx)",
         exerciseId: id,
         sets: sets, reps: nil, weight: nil, duration: duration,
         restBetweenSets: rest, rest: 0
@@ -90,201 +94,160 @@ private func makePlan(id: String, name: String, steps: [PlanStep?],
 // MARK: - Full-body × 3 (1-3 练/周)
 
 private func fullBodyPlans(days: Int, now: Date, byId: [String: Exercise]) -> [Plan] {
+    func tail(_ secondMajor: PlanStep?, _ accessory: PlanStep?, _ otherAccessory: PlanStep?) -> [PlanStep?] {
+        days <= 2 ? [secondMajor, accessory] : [accessory, otherAccessory]
+    }
     let sessions: [Plan?] = [
-        // 全身 A — 上胸 + 股四头 + 上阔背 + 侧束 + 二头 + 核心
+        // A: flat press, vertical pull, squat. A 1-2 day 90-minute plan may add a second back.
         makePlan(id: "plan-fullA", name: "Full Body A · Push / Quads / Pull (Upper)", steps: [
-            step("incline_bench_press_barbell", 1, sets: 3, reps: 8,  weight: 45, rest: 120, byId: byId),
-            step("squat_barbell",               2, sets: 3, reps: 8,  weight: 80, rest: 150, byId: byId),
-            step("pull_up",                     3, sets: 3, reps: 8,  weight: 0,  rest: 90,  byId: byId),
-            step("lateral_raise_dumbbell",      4, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("bicep_curl_dumbbell",         5, sets: 3, reps: 10, weight: 12, rest: 60,  byId: byId),
-            timed("plank",                      6, sets: 3, duration: 45, rest: 45, byId: byId),
-            step("triceps_pushdown_rope",       7, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
-            step("leg_curl_lying",              8, sets: 3, reps: 12, weight: 30, rest: 75,  byId: byId),
-        ], now: now, daysAgo: 7),
-        // 全身 B — 中胸 + 腘绳 + 下阔背 + 前束 + 三头 + 小腿 (+二头 +股四头)
+            step("bench_press_barbell",    1, sets: 3, reps: 8,  weight: 60, rest: 120, byId: byId, tag: "a"),
+            step("pull_up",                2, sets: 3, reps: 8,  weight: 0,  rest: 90,  byId: byId, tag: "a"),
+            step("squat_barbell",          3, sets: 3, reps: 8,  weight: 80, rest: 150, byId: byId, tag: "a"),
+            step("lateral_raise_dumbbell", 4, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId, tag: "a"),
+            step("bicep_curl_dumbbell",    5, sets: 3, reps: 10, weight: 12, rest: 60,  byId: byId, tag: "a"),
+            timed("plank",                 6, sets: 3, duration: 45, rest: 45, byId: byId, tag: "a"),
+        ] + tail(
+            step("barbell_row", 7, sets: 3, reps: 10, weight: 50, rest: 90, byId: byId, tag: "a"),
+            step("triceps_pushdown_rope", 8, sets: 3, reps: 12, weight: 25, rest: 60, byId: byId, tag: "a"),
+            step("face_pull", 9, sets: 3, reps: 12, weight: 15, rest: 60, byId: byId, tag: "a")
+        ), now: now, daysAgo: 7),
+        // B: incline, horizontal pull, hinge. Extra major is a second chest, not another hinge.
         makePlan(id: "plan-fullB", name: "Full Body B · Push / Hamstrings / Pull (Lower)", steps: [
-            step("bench_press_dumbbell",            1, sets: 3, reps: 10, weight: 24, rest: 90,  byId: byId),
-            step("rdl_barbell",                     2, sets: 3, reps: 8,  weight: 70, rest: 120, byId: byId),
-            step("barbell_row",                     3, sets: 3, reps: 10, weight: 50, rest: 90,  byId: byId),
-            step("overhead_press_dumbbell_seated",  4, sets: 3, reps: 8,  weight: 18, rest: 90,  byId: byId),
-            step("triceps_pushdown_rope",           5, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
-            step("calf_raise_standing",             6, sets: 3, reps: 15, weight: 50, rest: 60,  byId: byId),
-            step("bicep_curl_barbell",              7, sets: 3, reps: 10, weight: 25, rest: 60,  byId: byId),
-            step("leg_extension_machine",           8, sets: 3, reps: 12, weight: 40, rest: 75,  byId: byId),
-        ], now: now, daysAgo: 5),
-        // 全身 C — 下胸 + 臀 + 中背 + 后束 + 肱桡 + 腹 (+股四头 +三头)
+            step("incline_bench_press_barbell", 1, sets: 3, reps: 8,  weight: 45, rest: 120, byId: byId, tag: "b"),
+            step("barbell_row",                 2, sets: 3, reps: 10, weight: 50, rest: 90,  byId: byId, tag: "b"),
+            step("rdl_barbell",                 3, sets: 3, reps: 8,  weight: 70, rest: 120, byId: byId, tag: "b"),
+            step("lateral_raise_dumbbell",      4, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId, tag: "b"),
+            step("triceps_pushdown_rope",       5, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId, tag: "b"),
+            step("crunch_cable",                6, sets: 3, reps: 12, weight: 30, rest: 60,  byId: byId, tag: "b"),
+        ] + tail(
+            step("bench_press_dumbbell", 7, sets: 3, reps: 10, weight: 24, rest: 90, byId: byId, tag: "b"),
+            step("calf_raise_standing", 8, sets: 3, reps: 15, weight: 50, rest: 60, byId: byId, tag: "b"),
+            step("hammer_curl", 9, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId, tag: "b")
+        ), now: now, daysAgo: 5),
+        // C differs from B: decline, vertical pull, squat pattern. No extra major on a 3-day plan.
         makePlan(id: "plan-fullC", name: "Full Body C · Push / Glutes / Pull (Mid)", steps: [
-            step("decline_bench_press_barbell", 1, sets: 3, reps: 8,  weight: 55, rest: 120, byId: byId),
-            step("hip_thrust_barbell",          2, sets: 3, reps: 10, weight: 80, rest: 90,  byId: byId),
-            step("cable_row_seated",            3, sets: 3, reps: 10, weight: 50, rest: 90,  byId: byId),
-            step("face_pull",                   4, sets: 3, reps: 12, weight: 15, rest: 60,  byId: byId),
-            step("hammer_curl",                 5, sets: 3, reps: 10, weight: 10, rest: 60,  byId: byId),
-            step("crunch_cable",                6, sets: 3, reps: 12, weight: 30, rest: 60,  byId: byId),
-            step("leg_press_45",                7, sets: 3, reps: 10, weight: 120, rest: 90, byId: byId),
-            step("triceps_pushdown_rope",       8, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
+            step("decline_bench_press_barbell", 1, sets: 3, reps: 8,  weight: 55, rest: 120, byId: byId, tag: "c"),
+            step("lat_pulldown",                2, sets: 3, reps: 10, weight: 45, rest: 90,  byId: byId, tag: "c"),
+            step("leg_press_45",                3, sets: 3, reps: 10, weight: 120, rest: 90, byId: byId, tag: "c"),
+            step("face_pull",                   4, sets: 3, reps: 12, weight: 15, rest: 60,  byId: byId, tag: "c"),
+            step("hammer_curl",                 5, sets: 3, reps: 10, weight: 10, rest: 60,  byId: byId, tag: "c"),
+            timed("plank",                      6, sets: 3, duration: 45, rest: 45, byId: byId, tag: "c"),
+            step("calf_raise_standing",         7, sets: 3, reps: 15, weight: 50, rest: 60,  byId: byId, tag: "c"),
+            step("triceps_pushdown_rope",       8, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId, tag: "c"),
         ], now: now, daysAgo: 3),
     ]
-    let valid = sessions.compactMap { $0 }
-    let capped = Array(valid.prefix(max(1, min(days, 3))))
-    return capped
+    return Array(sessions.compactMap { $0 }.prefix(max(1, min(days, 3))))
 }
 
-// MARK: - Bro Split × 4-5 (4-5 练/周)
-//
-// 设计哲学 (跟用户要求一致 + 健身房最常见的 4-5 天分化):
-//   "每次练 1-2 个大肌群, 附带相应小肌群"
-//
-// 标准 Bro Split 安排 (Schoenfeld 等研究者也承认这是普通健身房一致的练法):
-//   Day A — 推日 (胸 + 三头) — 同 muscle group: pushing
-//   Day B — 拉日 (背 + 二头) — 同 muscle group: pulling
-//   Day C — 腿日 (股四头 + 腘绳 + 臀 + 小腿)
-//   Day D — 肩日 (前/中/后束 + 上斜方 + 前臂)
-//   Day E — 手臂 + 核心 (5 天加; 给手臂第二次刺激)
-//
-// 跟"4 天 Upper/Lower"或"PPL"不同 — Bro Split 把每个 big 肌群单独成日, frequency 1/wk,
-// 适合喜欢"每次专注一两块"+ 训练时间长一点的人.
+// MARK: - 4 days: Upper / Lower / Upper / Lower
+// Lower days follow an upper day, so they start with a squat and skip conventional deadlifts.
 
-private func balancedPlans(days: Int, now: Date, byId: [String: Exercise]) -> [Plan] {
-    var sessions: [Plan?] = [
-        // Day A — 胸 + 三头 (推日)
-        makePlan(id: "plan-balA", name: "Day A · Chest + Triceps", steps: [
-            step("bench_press_barbell",          1, sets: 4, reps: 6,  weight: 60, rest: 150, byId: byId),
-            step("incline_bench_press_barbell",  2, sets: 3, reps: 8,  weight: 45, rest: 120, byId: byId),
-            step("bench_press_dumbbell",         3, sets: 3, reps: 10, weight: 24, rest: 90,  byId: byId),
-            step("cable_fly_flat",               4, sets: 3, reps: 12, weight: 40, rest: 60,  byId: byId),
-            step("bench_press_close_grip",       5, sets: 3, reps: 8,  weight: 50, rest: 90,  byId: byId),
-            step("triceps_pushdown_rope",        6, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
-            step("decline_bench_press_barbell",  7, sets: 3, reps: 8,  weight: 55, rest: 90,  byId: byId),
-            step("overhead_extension_cable_rope", 8, sets: 3, reps: 12, weight: 20, rest: 60, byId: byId),
-        ], now: now, daysAgo: 10),
-
-        // Day B — 背 + 二头 (拉日) (+上斜方 +二头第二刺激)
-        makePlan(id: "plan-balB", name: "Day B · Back + Biceps", steps: [
-            step("pull_up",             1, sets: 4, reps: 8,  weight: 0,  rest: 120, byId: byId),
-            step("barbell_row",         2, sets: 4, reps: 8,  weight: 55, rest: 120, byId: byId),
-            step("lat_pulldown",        3, sets: 3, reps: 10, weight: 45, rest: 90,  byId: byId),
-            step("cable_row_seated",    4, sets: 3, reps: 10, weight: 50, rest: 90,  byId: byId),
-            step("bicep_curl_barbell",  5, sets: 3, reps: 10, weight: 25, rest: 60,  byId: byId),
-            step("bicep_curl_dumbbell", 6, sets: 3, reps: 10, weight: 12, rest: 60,  byId: byId),
-            step("shrug_barbell",       7, sets: 3, reps: 12, weight: 40, rest: 60,  byId: byId),
-            step("preacher_curl",       8, sets: 3, reps: 10, weight: 20, rest: 75,  byId: byId),
-        ], now: now, daysAgo: 8),
-
-        // Day C — 腿 + 臀 + 小腿 (腿日) (+股四头 +单侧)
-        makePlan(id: "plan-balC", name: "Day C · Legs + Glutes", steps: [
-            step("squat_barbell",               1, sets: 4, reps: 6,  weight: 85, rest: 150, byId: byId),
-            step("rdl_barbell",                 2, sets: 3, reps: 8,  weight: 70, rest: 120, byId: byId),
-            step("leg_press_45",                3, sets: 3, reps: 10, weight: 120, rest: 90, byId: byId),
-            step("hip_thrust_barbell",          4, sets: 3, reps: 10, weight: 80, rest: 90,  byId: byId),
-            step("leg_curl_lying",              5, sets: 3, reps: 12, weight: 30, rest: 75,  byId: byId),
-            step("calf_raise_standing",         6, sets: 4, reps: 15, weight: 50, rest: 60,  byId: byId),
-            step("leg_extension_machine",       7, sets: 3, reps: 12, weight: 40, rest: 75,  byId: byId),
-            step("lunge_dumbbell_alternating",  8, sets: 3, reps: 10, weight: 16, rest: 75,  byId: byId),
-        ], now: now, daysAgo: 6),
-
-        // Day D — 肩 + 上斜方 + 前臂 (肩日) (+后束 +上斜方)
-        makePlan(id: "plan-balD", name: "Day D · Shoulders + Traps", steps: [
-            step("overhead_press_barbell",  1, sets: 4, reps: 8,  weight: 40, rest: 120, byId: byId),
-            step("arnold_press",            2, sets: 3, reps: 10, weight: 14, rest: 90,  byId: byId),
-            step("lateral_raise_dumbbell",  3, sets: 4, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("front_raise_dumbbell",    4, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("face_pull",               5, sets: 3, reps: 12, weight: 15, rest: 60,  byId: byId),
-            step("shrug_barbell",           6, sets: 3, reps: 12, weight: 40, rest: 60,  byId: byId),
-            step("rear_delt_fly_dumbbell",  7, sets: 3, reps: 14, weight: 8,  rest: 60,  byId: byId),
-            step("upright_row_barbell",     8, sets: 3, reps: 12, weight: 30, rest: 60,  byId: byId),
-        ], now: now, daysAgo: 4),
-    ]
-    if days >= 5 {
-        // Day E — 手臂 (二头/三头) + 核心 — 给小肌群第二次刺激
-        sessions.append(
-            makePlan(id: "plan-balE", name: "Day E · Arms + Core", steps: [
-                step("preacher_curl",                 1, sets: 3, reps: 10, weight: 20, rest: 75, byId: byId),
-                step("hammer_curl",                   2, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId),
-                step("overhead_extension_cable_rope", 3, sets: 3, reps: 10, weight: 16, rest: 75, byId: byId),
-                step("triceps_pushdown_rope",         4, sets: 3, reps: 12, weight: 25, rest: 60, byId: byId),
-                step("crunch_cable",                  5, sets: 3, reps: 12, weight: 30, rest: 60, byId: byId),
-                timed("plank",                        6, sets: 3, duration: 50, rest: 45, byId: byId),
-                step("bicep_curl_barbell",            7, sets: 3, reps: 10, weight: 25, rest: 60, byId: byId),
-                step("russian_twist",                 8, sets: 3, reps: 16, weight: 0,  rest: 60, byId: byId),
-            ], now: now, daysAgo: 2)
-        )
-    }
-    return sessions.compactMap { $0 }
+private func upperLowerPlans(now: Date, byId: [String: Exercise]) -> [Plan] {
+    [
+        upperDay(id: "plan-balA", name: "Upper A", tag: "u1", chest: "bench_press_barbell", back: "pull_up", now: now, daysAgo: 10, byId: byId),
+        lowerDay(id: "plan-balB", name: "Lower A", tag: "l1", squat: "squat_barbell", hinge: "rdl_barbell", now: now, daysAgo: 8, byId: byId),
+        upperDay(id: "plan-balC", name: "Upper B", tag: "u2", chest: "incline_bench_press_barbell", back: "barbell_row", now: now, daysAgo: 6, byId: byId),
+        lowerDay(id: "plan-balD", name: "Lower B", tag: "l2", squat: "leg_press_45", hinge: "hip_thrust_barbell", now: now, daysAgo: 4, byId: byId),
+    ].compactMap { $0 }
 }
 
-// MARK: - Split (Push / Pull / Legs × 2) — 6+ 练/周
+// MARK: - 5 days: Upper / Lower / Pull / Push / Legs
+// Pull is followed by push, not legs, so the no-deadlift rule is not this pull day.
+
+private func fiveDayPlans(now: Date, byId: [String: Exercise]) -> [Plan] {
+    [
+        upperDay(id: "plan-balA", name: "Upper", tag: "5u", chest: "bench_press_barbell", back: "pull_up", now: now, daysAgo: 10, byId: byId),
+        lowerDay(id: "plan-balB", name: "Lower", tag: "5l", squat: "squat_barbell", hinge: "rdl_barbell", now: now, daysAgo: 8, byId: byId),
+        pullDay(id: "plan-pullA", name: "Pull", tag: "5p", back: "barbell_row", now: now, daysAgo: 6, byId: byId),
+        pushDay(id: "plan-pushA", name: "Push", tag: "5h", chest: "incline_bench_press_barbell", now: now, daysAgo: 4, byId: byId),
+        lowerDay(id: "plan-legsA", name: "Legs", tag: "5g", squat: "leg_press_45", hinge: "rdl_barbell", now: now, daysAgo: 2, byId: byId),
+    ].compactMap { $0 }
+}
+
+// MARK: - 6 days: Push / Pull / Legs × 2
+// Each pull day is followed by legs, so neither pull programs a heavy deadlift.
+// One compound per major; the remaining slots stay shoulders, arms, calves, or core.
 
 private func splitPlans(now: Date, byId: [String: Exercise]) -> [Plan] {
-    let sessions: [Plan?] = [
-        // 推 A · 重 (bench focus)
-        makePlan(id: "plan-pushA", name: "Push A · Heavy", steps: [
-            step("bench_press_barbell",           1, sets: 4, reps: 6,  weight: 60, rest: 150, byId: byId),
-            step("incline_bench_press_dumbbell",  2, sets: 3, reps: 10, weight: 22, rest: 90,  byId: byId),
-            step("overhead_press_barbell",        3, sets: 3, reps: 8,  weight: 40, rest: 120, byId: byId),
-            step("lateral_raise_dumbbell",        4, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("bench_press_close_grip",        5, sets: 3, reps: 8,  weight: 50, rest: 90,  byId: byId),
-            step("triceps_pushdown_rope",         6, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
-            step("cable_fly_flat",                7, sets: 3, reps: 12, weight: 40, rest: 60,  byId: byId),
-            step("overhead_extension_cable_rope", 8, sets: 3, reps: 12, weight: 20, rest: 60,  byId: byId),
-        ], now: now, daysAgo: 12),
-        // 拉 A · 重 (deadlift focus) (+阔背 +上斜方)
-        makePlan(id: "plan-pullA", name: "Pull A · Heavy", steps: [
-            step("deadlift",           1, sets: 4, reps: 5,  weight: 100, rest: 180, byId: byId),
-            step("pull_up",            2, sets: 4, reps: 8,  weight: 0,   rest: 120, byId: byId),
-            step("barbell_row",        3, sets: 3, reps: 8,  weight: 50,  rest: 90,  byId: byId),
-            step("face_pull",          4, sets: 3, reps: 12, weight: 15,  rest: 60,  byId: byId),
-            step("bicep_curl_barbell", 5, sets: 3, reps: 10, weight: 25,  rest: 60,  byId: byId),
-            step("hammer_curl",        6, sets: 3, reps: 10, weight: 10,  rest: 60,  byId: byId),
-            step("lat_pulldown",       7, sets: 3, reps: 10, weight: 45,  rest: 90,  byId: byId),
-            step("shrug_barbell",      8, sets: 3, reps: 12, weight: 40,  rest: 60,  byId: byId),
-        ], now: now, daysAgo: 10),
-        // 腿 A · 股四头主导 (+腘绳后链)
-        makePlan(id: "plan-legsA", name: "Legs A · Quads", steps: [
-            step("squat_barbell",               1, sets: 4, reps: 6,  weight: 85,  rest: 150, byId: byId),
-            step("leg_press_45",                2, sets: 3, reps: 10, weight: 120, rest: 90,  byId: byId),
-            step("lunge_dumbbell_alternating",  3, sets: 3, reps: 10, weight: 16,  rest: 90,  byId: byId),
-            step("leg_extension_machine",       4, sets: 3, reps: 12, weight: 40,  rest: 75,  byId: byId),
-            step("calf_raise_standing",         5, sets: 4, reps: 12, weight: 60,  rest: 60,  byId: byId),
-            timed("plank",                      6, sets: 3, duration: 50, rest: 45, byId: byId),
-            step("leg_curl_lying",              7, sets: 3, reps: 12, weight: 30,  rest: 75,  byId: byId),
-            step("rdl_barbell",                 8, sets: 3, reps: 8,  weight: 70,  rest: 120, byId: byId),
-        ], now: now, daysAgo: 8),
-        // 推 B · 量 (上胸 / 侧束) (+侧束 +三头)
-        makePlan(id: "plan-pushB", name: "Push B · Volume", steps: [
-            step("incline_bench_press_barbell",   1, sets: 3, reps: 8,  weight: 45, rest: 120, byId: byId),
-            step("bench_press_dumbbell",          2, sets: 3, reps: 10, weight: 24, rest: 90,  byId: byId),
-            step("cable_fly_flat",                3, sets: 3, reps: 12, weight: 40, rest: 60,  byId: byId),
-            step("arnold_press",                  4, sets: 3, reps: 10, weight: 14, rest: 75,  byId: byId),
-            step("front_raise_dumbbell",          5, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("overhead_extension_cable_rope", 6, sets: 3, reps: 10, weight: 16, rest: 60,  byId: byId),
-            step("lateral_raise_dumbbell",        7, sets: 3, reps: 12, weight: 8,  rest: 60,  byId: byId),
-            step("triceps_pushdown_rope",         8, sets: 3, reps: 12, weight: 25, rest: 60,  byId: byId),
-        ], now: now, daysAgo: 6),
-        // 拉 B · 量 (lat focus + 上斜方) (+后束 +二头)
-        makePlan(id: "plan-pullB", name: "Pull B · Volume", steps: [
-            step("lat_pulldown",            1, sets: 4, reps: 10, weight: 45, rest: 90, byId: byId),
-            step("cable_row_seated",        2, sets: 3, reps: 10, weight: 50, rest: 90, byId: byId),
-            step("t_bar_row",               3, sets: 3, reps: 10, weight: 30, rest: 90, byId: byId),
-            step("shrug_barbell",           4, sets: 3, reps: 12, weight: 40, rest: 60, byId: byId),
-            step("rear_delt_fly_dumbbell",  5, sets: 3, reps: 12, weight: 8,  rest: 60, byId: byId),
-            step("preacher_curl",           6, sets: 3, reps: 10, weight: 20, rest: 60, byId: byId),
-            step("face_pull",               7, sets: 3, reps: 12, weight: 15, rest: 60, byId: byId),
-            step("hammer_curl",             8, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId),
-        ], now: now, daysAgo: 4),
-        // 腿 B · 腘绳 / 臀主导 (+股四头 +单侧)
-        makePlan(id: "plan-legsB", name: "Legs B · Hamstrings / Glutes", steps: [
-            step("rdl_barbell",                 1, sets: 4, reps: 6,  weight: 75, rest: 150, byId: byId),
-            step("hip_thrust_barbell",          2, sets: 4, reps: 8,  weight: 90, rest: 120, byId: byId),
-            step("leg_curl_lying",              3, sets: 3, reps: 12, weight: 30, rest: 75,  byId: byId),
-            step("back_extension",              4, sets: 3, reps: 12, weight: 0,  rest: 60,  byId: byId),
-            step("calf_raise_seated",           5, sets: 4, reps: 15, weight: 40, rest: 60,  byId: byId),
-            step("russian_twist",               6, sets: 3, reps: 16, weight: 0,  rest: 60,  byId: byId),
-            step("leg_press_45",                7, sets: 3, reps: 10, weight: 120, rest: 90, byId: byId),
-            step("lunge_dumbbell_alternating",  8, sets: 3, reps: 10, weight: 16, rest: 75,  byId: byId),
-        ], now: now, daysAgo: 2),
-    ]
-    return sessions.compactMap { $0 }
+    [
+        pushDay(id: "plan-pushA", name: "Push A · Heavy", tag: "pa", chest: "bench_press_barbell", now: now, daysAgo: 12, byId: byId),
+        pullDay(id: "plan-pullA", name: "Pull A · Heavy", tag: "la", back: "pull_up", now: now, daysAgo: 10, byId: byId),
+        lowerDay(id: "plan-legsA", name: "Legs A · Quads", tag: "ga", squat: "squat_barbell", hinge: "rdl_barbell", now: now, daysAgo: 8, byId: byId),
+        pushDay(id: "plan-pushB", name: "Push B · Volume", tag: "pb", chest: "incline_bench_press_barbell", now: now, daysAgo: 6, byId: byId),
+        pullDay(id: "plan-pullB", name: "Pull B · Volume", tag: "lb", back: "barbell_row", now: now, daysAgo: 4, byId: byId),
+        lowerDay(id: "plan-legsB", name: "Legs B · Hamstrings / Glutes", tag: "gb", squat: "leg_press_45", hinge: "hip_thrust_barbell", now: now, daysAgo: 2, byId: byId),
+    ].compactMap { $0 }
+}
+
+// MARK: - 7 days: Upper / Lower / Push / Pull / Legs / Upper / Lower
+// Same major never lands on consecutive days. Daily compounds stay at one per muscle.
+
+private func sevenDayPlans(now: Date, byId: [String: Exercise]) -> [Plan] {
+    [
+        upperDay(id: "plan-balA", name: "Upper A", tag: "7u", chest: "bench_press_barbell", back: "pull_up", now: now, daysAgo: 12, byId: byId),
+        lowerDay(id: "plan-legsA", name: "Lower A", tag: "7l", squat: "squat_barbell", hinge: "rdl_barbell", now: now, daysAgo: 10, byId: byId),
+        pushDay(id: "plan-pushA", name: "Push", tag: "7p", chest: "incline_bench_press_barbell", now: now, daysAgo: 8, byId: byId),
+        pullDay(id: "plan-pullA", name: "Pull", tag: "7r", back: "barbell_row", now: now, daysAgo: 6, byId: byId),
+        lowerDay(id: "plan-legsB", name: "Legs", tag: "7g", squat: "leg_press_45", hinge: "hip_thrust_barbell", now: now, daysAgo: 4, byId: byId),
+        upperDay(id: "plan-balB", name: "Upper B", tag: "7v", chest: "decline_bench_press_barbell", back: "lat_pulldown", now: now, daysAgo: 2, byId: byId),
+        lowerDay(id: "plan-legsC", name: "Lower B", tag: "7w", squat: "squat_goblet", hinge: "rdl_dumbbell", now: now, daysAgo: 1, byId: byId),
+    ].compactMap { $0 }
+}
+
+private func upperDay(id: String, name: String, tag: String, chest: String, back: String,
+                      now: Date, daysAgo: Int, byId: [String: Exercise]) -> Plan? {
+    makePlan(id: id, name: name, steps: [
+        step(chest, 1, sets: 4, reps: 8, weight: 50, rest: 120, byId: byId, tag: tag),
+        step(back, 2, sets: 4, reps: 8, weight: 0, rest: 90, byId: byId, tag: tag),
+        step("overhead_press_dumbbell_seated", 3, sets: 3, reps: 10, weight: 16, rest: 75, byId: byId, tag: tag),
+        step("triceps_pushdown_rope", 4, sets: 3, reps: 12, weight: 20, rest: 60, byId: byId, tag: tag),
+        step("lateral_raise_dumbbell", 5, sets: 3, reps: 12, weight: 8, rest: 60, byId: byId, tag: tag),
+        step("bicep_curl_dumbbell", 6, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId, tag: tag),
+        step("face_pull", 7, sets: 3, reps: 12, weight: 15, rest: 60, byId: byId, tag: tag),
+        step("hammer_curl", 8, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId, tag: tag),
+    ], now: now, daysAgo: daysAgo)
+}
+
+private func lowerDay(id: String, name: String, tag: String, squat: String, hinge: String,
+                      now: Date, daysAgo: Int, byId: [String: Exercise]) -> Plan? {
+    makePlan(id: id, name: name, steps: [
+        step(squat, 1, sets: 4, reps: 8, weight: 60, rest: 150, byId: byId, tag: tag),
+        step(hinge, 2, sets: 3, reps: 8, weight: 40, rest: 120, byId: byId, tag: tag),
+        step("calf_raise_standing", 3, sets: 3, reps: 15, weight: 40, rest: 60, byId: byId, tag: tag),
+        timed("plank", 4, sets: 3, duration: 45, rest: 45, byId: byId, tag: tag),
+        step("leg_curl_lying", 5, sets: 3, reps: 12, weight: 25, rest: 60, byId: byId, tag: tag),
+        step("crunch_cable", 6, sets: 3, reps: 12, weight: 20, rest: 60, byId: byId, tag: tag),
+        step("calf_raise_seated", 7, sets: 3, reps: 15, weight: 30, rest: 60, byId: byId, tag: tag),
+        step("russian_twist", 8, sets: 3, reps: 16, weight: 0, rest: 60, byId: byId, tag: tag),
+    ], now: now, daysAgo: daysAgo)
+}
+
+private func pushDay(id: String, name: String, tag: String, chest: String,
+                     now: Date, daysAgo: Int, byId: [String: Exercise]) -> Plan? {
+    makePlan(id: id, name: name, steps: [
+        step(chest, 1, sets: 4, reps: 8, weight: 50, rest: 120, byId: byId, tag: tag),
+        step("overhead_press_barbell", 2, sets: 3, reps: 8, weight: 30, rest: 90, byId: byId, tag: tag),
+        step("lateral_raise_dumbbell", 3, sets: 3, reps: 12, weight: 8, rest: 60, byId: byId, tag: tag),
+        step("triceps_pushdown_rope", 4, sets: 3, reps: 12, weight: 20, rest: 60, byId: byId, tag: tag),
+        step("front_raise_dumbbell", 5, sets: 3, reps: 12, weight: 8, rest: 60, byId: byId, tag: tag),
+        step("overhead_extension_cable_rope", 6, sets: 3, reps: 12, weight: 15, rest: 60, byId: byId, tag: tag),
+        step("arnold_press", 7, sets: 3, reps: 10, weight: 12, rest: 75, byId: byId, tag: tag),
+        step("lateral_raise_cable", 8, sets: 3, reps: 12, weight: 8, rest: 60, byId: byId, tag: tag),
+    ], now: now, daysAgo: daysAgo)
+}
+
+private func pullDay(id: String, name: String, tag: String, back: String,
+                     now: Date, daysAgo: Int, byId: [String: Exercise]) -> Plan? {
+    makePlan(id: id, name: name, steps: [
+        step(back, 1, sets: 4, reps: 8, weight: 0, rest: 90, byId: byId, tag: tag),
+        step("face_pull", 2, sets: 3, reps: 12, weight: 15, rest: 60, byId: byId, tag: tag),
+        step("bicep_curl_barbell", 3, sets: 3, reps: 10, weight: 20, rest: 60, byId: byId, tag: tag),
+        step("hammer_curl", 4, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId, tag: tag),
+        step("rear_delt_fly_dumbbell", 5, sets: 3, reps: 12, weight: 8, rest: 60, byId: byId, tag: tag),
+        step("preacher_curl", 6, sets: 3, reps: 10, weight: 15, rest: 60, byId: byId, tag: tag),
+        step("face_pull_band", 7, sets: 3, reps: 15, weight: 0, rest: 60, byId: byId, tag: tag),
+        step("bicep_curl_dumbbell", 8, sets: 3, reps: 10, weight: 10, rest: 60, byId: byId, tag: tag),
+    ], now: now, daysAgo: daysAgo)
 }
 
 // MARK: - pickTodayPlan — 选今日推荐
