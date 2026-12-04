@@ -1246,7 +1246,8 @@ struct PlanPlayerScreen: View {
             signal: observation.signal,
             repCount: observation.count,
             motion: motion,
-            movement: movement))
+            movement: movement,
+            personBox: CoachingExportFraming.personBox(joints: coachingCamera.joints, personCount: coachingCamera.personCount)))
     }
 
     private func announceCountedRep(previous: Int, count: Int, recognized: Bool) {

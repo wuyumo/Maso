@@ -181,11 +181,18 @@ enum CoachingWorkoutVideoAssembler {
         var url: URL
         var sourceStart: Double
         var duration: Double
+        /// Normalized upright crop, origin bottom-left. The full frame is the default.
+        var crop = CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
-    static func pieces(clips: [CoachingCutClip], fragments: [CoachingFootageFragment]) -> [Piece] {
+    static func pieces(clips: [CoachingCutClip], fragments: [CoachingFootageFragment], samples: [CoachingCaptureSample] = []) -> [Piece] {
         var result: [Piece] = []
         for clip in clips where clip.included && clip.end - clip.start > 0.05 {
+            let boxes = samples.compactMap { sample -> CGRect? in
+                guard sample.time >= clip.start - 0.05, sample.time <= clip.end + 0.05 else { return nil }
+                return sample.personBox
+            }
+            let crop = CoachingExportFraming.crop(boxes: boxes)
             var time = clip.start
             while time < clip.end - 0.02 {
                 guard let fragment = fragments.first(where: {
@@ -198,7 +205,7 @@ enum CoachingWorkoutVideoAssembler {
                 let end = min(clip.end, fragment.mediaStart + fragment.duration)
                 let duration = end - time
                 if duration > 0.04 {
-                    result.append(Piece(url: fragment.url, sourceStart: time - fragment.mediaStart, duration: duration))
+                    result.append(Piece(url: fragment.url, sourceStart: time - fragment.mediaStart, duration: duration, crop: crop))
                 }
                 time = end
             }
@@ -217,11 +224,11 @@ enum CoachingWorkoutVideoAssembler {
         }
         var cursor = CMTime.zero
         let rate = max(1, speed)
-        var cameraTransform: CGAffineTransform?
+        var pieceTransforms: [(CMTime, CGAffineTransform)] = []
         for piece in pieces {
             let asset = AVURLAsset(url: piece.url)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else { continue }
-            if cameraTransform == nil { cameraTransform = try await portraitTransform(track: source, render: size) }
+            let pieceTransform = try await portraitTransform(track: source, render: size, crop: piece.crop)
             let start = CMTime(seconds: max(0, piece.sourceStart), preferredTimescale: 600)
             let length = CMTime(seconds: piece.duration, preferredTimescale: 600)
             let range = CMTimeRange(start: start, duration: length)
@@ -229,6 +236,7 @@ enum CoachingWorkoutVideoAssembler {
             let inserted = CMTimeRange(start: cursor, duration: length)
             let scaled = CMTime(seconds: piece.duration / rate, preferredTimescale: 600)
             videoTrack.scaleTimeRange(inserted, toDuration: scaled)
+            pieceTransforms.append((cursor, pieceTransform))
             cursor = CMTimeAdd(cursor, scaled)
         }
         var endTrack: AVMutableCompositionTrack?
@@ -264,7 +272,9 @@ enum CoachingWorkoutVideoAssembler {
         instruction.timeRange = CMTimeRange(start: .zero, duration: cursor)
         var layers: [AVVideoCompositionLayerInstruction] = []
         let cameraLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-        if let cameraTransform { cameraLayer.setTransform(cameraTransform, at: .zero) }
+        for (time, transform) in pieceTransforms {
+            cameraLayer.setTransform(transform, at: time)
+        }
         layers.append(cameraLayer)
         if let endTrack {
             let endLayer = AVMutableVideoCompositionLayerInstruction(assetTrack: endTrack)
@@ -281,17 +291,21 @@ enum CoachingWorkoutVideoAssembler {
         return (item, composition)
     }
 
-    private static func portraitTransform(track: AVAssetTrack, render: CGSize) async throws -> CGAffineTransform {
+    private static func portraitTransform(track: AVAssetTrack, render: CGSize, crop: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) async throws -> CGAffineTransform {
         let natural = try await track.load(.naturalSize)
         let preferred = try await track.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: natural).applying(preferred)
         let display = CGSize(width: abs(rect.width), height: abs(rect.height))
         guard display.width > 1, display.height > 1 else { return preferred }
-        let scale = max(render.width / display.width, render.height / display.height)
+        let cropX = crop.minX * display.width
+        let cropY = crop.minY * display.height
+        let cropSize = CGSize(width: max(1, crop.width * display.width), height: max(1, crop.height * display.height))
+        let scale = max(render.width / cropSize.width, render.height / cropSize.height)
+        let fitted = CGSize(width: cropSize.width * scale, height: cropSize.height * scale)
         var transform = preferred
         transform = transform.concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        transform = transform.concatenating(CGAffineTransform(translationX: -cropX, y: -cropY))
         transform = transform.concatenating(CGAffineTransform(scaleX: scale, y: scale))
-        let fitted = CGSize(width: display.width * scale, height: display.height * scale)
         transform = transform.concatenating(CGAffineTransform(
             translationX: (render.width - fitted.width) / 2, y: (render.height - fitted.height) / 2))
         return transform
@@ -517,7 +531,7 @@ struct WorkoutVideoExportSheet: View {
     }
 
     private var selectedPieces: [CoachingWorkoutVideoAssembler.Piece] {
-        CoachingWorkoutVideoAssembler.pieces(clips: selectedClips, fragments: footage.fragments)
+        CoachingWorkoutVideoAssembler.pieces(clips: selectedClips, fragments: footage.fragments, samples: footage.samples)
     }
 
     private func clipLabel(_ clip: CoachingCutClip) -> String {

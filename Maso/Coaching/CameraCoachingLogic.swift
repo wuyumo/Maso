@@ -1265,6 +1265,48 @@ struct CoachingCaptureSample: Equatable, Sendable {
     var repCount: Int
     var motion: Double
     var movement: CoachingMovement
+    /// One person, normalized, origin at the bottom-left. Nil when the body was not readable.
+    var personBox: CGRect? = nil
+}
+
+/// One stable crop for an exported clip. Full frame when the person is already large enough.
+enum CoachingExportFraming {
+    /// Below this fraction of the frame height, the person is small enough to zoom.
+    static let smallHeight: CGFloat = 0.45
+    /// Extra frame fraction kept around the movement path on every side.
+    static let padding: CGFloat = 0.12
+    /// Do not crop tighter than this. 2.5× is the strongest scale-up.
+    static let maxZoom: CGFloat = 2.5
+
+    static func personBox(joints: [CoachingJoint: CoachingJointPoint], personCount: Int) -> CGRect? {
+        guard personCount == 1 else { return nil }
+        let points = joints.values.filter { $0.confidence >= 0.35 }
+        guard points.count >= 4 else { return nil }
+        let xs = points.map(\.x)
+        let ys = points.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+        let box = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        guard box.width > 0.02, box.height > 0.02 else { return nil }
+        return box
+    }
+
+    /// `boxes` are normalized upright-frame rects, origin bottom-left. The result stays inside the frame.
+    static func crop(boxes: [CGRect]) -> CGRect {
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let valid = boxes.filter { $0.width > 0.02 && $0.height > 0.02 }
+        guard var union = valid.first else { return full }
+        for box in valid.dropFirst() { union = union.union(box) }
+        guard union.height < smallHeight else { return full }
+        var padded = union.insetBy(dx: -padding, dy: -padding)
+        let side = min(1, max(padded.width, padded.height, 1 / maxZoom))
+        if side >= 0.92 { return full }
+        var crop = CGRect(x: padded.midX - side / 2, y: padded.midY - side / 2, width: side, height: side)
+        if crop.minX < 0 { crop.origin.x = 0 }
+        if crop.minY < 0 { crop.origin.y = 0 }
+        if crop.maxX > 1 { crop.origin.x = 1 - crop.width }
+        if crop.maxY > 1 { crop.origin.y = 1 - crop.height }
+        return crop.intersection(full)
+    }
 }
 
 struct CoachingTimelineMark: Equatable, Sendable {

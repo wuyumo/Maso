@@ -116,6 +116,25 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(evaluateCue(movement: .other, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
     }
 
+    func testSmallPeopleAreCroppedOnceAndLargePeopleStayFullFrame() {
+        let small = CGRect(x: 0.40, y: 0.35, width: 0.16, height: 0.22)
+        let moved = CGRect(x: 0.42, y: 0.55, width: 0.16, height: 0.22)
+        let crop = CoachingExportFraming.crop(boxes: [small, moved])
+        XCTAssertLessThan(crop.height, 1)
+        XCTAssertLessThan(crop.width, 1)
+        XCTAssertGreaterThanOrEqual(crop.width, 1 / CoachingExportFraming.maxZoom - 0.001)
+        XCTAssertTrue(crop.contains(CGPoint(x: small.midX, y: small.midY)))
+        XCTAssertTrue(crop.contains(CGPoint(x: moved.midX, y: moved.midY)))
+        XCTAssertLessThanOrEqual(crop.maxX, 1)
+        XCTAssertGreaterThanOrEqual(crop.minX, 0)
+        let large = CGRect(x: 0.2, y: 0.15, width: 0.5, height: 0.62)
+        XCTAssertEqual(CoachingExportFraming.crop(boxes: [large]), CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(CoachingExportFraming.crop(boxes: []), CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(CoachingExportFraming.smallHeight, 0.45)
+        XCTAssertEqual(CoachingExportFraming.padding, 0.12)
+        XCTAssertNil(CoachingExportFraming.personBox(joints: [:], personCount: 2))
+    }
+
     func testCountedRepsAreSpokenAndRestartEachSet() {
         let heard = CoachingRepAnnouncer.announcement(
             previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
