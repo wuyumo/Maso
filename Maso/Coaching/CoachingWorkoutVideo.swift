@@ -439,14 +439,13 @@ struct WorkoutVideoExportSheet: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+            if let player {
+                VideoPlayer(player: player)
+                    .frame(height: 280)
+                    .accessibilityIdentifier("workout.video.preview")
+            }
             List {
-                if let player {
-                    Section {
-                        VideoPlayer(player: player)
-                            .frame(height: 280)
-                            .accessibilityIdentifier("workout.video.preview")
-                    }
-                }
                 Section {
                     Picker("Speed", selection: $speed) {
                         Text("1×").tag(1.0)
@@ -490,6 +489,7 @@ struct WorkoutVideoExportSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
             }
             .navigationTitle("Workout video")
             .navigationBarTitleDisplayMode(.inline)
