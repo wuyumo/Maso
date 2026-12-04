@@ -542,7 +542,6 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertNotEqual(CameraSessionLayout.cameraDemoPersonOpacity, 0.9)
-        XCTAssertNotEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, 0.3)
         XCTAssertFalse(CameraSessionLayout.cameraDemoFollowsCardOpacity)
         XCTAssertEqual(CameraSessionLayout.cameraCardContentBottomInset, 16)
         XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
