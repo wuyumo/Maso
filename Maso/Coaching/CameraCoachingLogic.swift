@@ -439,12 +439,42 @@ enum CoachingRecordingStore {
         return url
     }
 
+    static let minimumFreeBytes: Int64 = 400_000_000
+    static let rawRetention: TimeInterval = 7 * 24 * 60 * 60
+
     static func prepareFile(relativePath: String, in base: URL = documentsDirectory) throws -> URL {
         guard let url = fileURL(relativePath: relativePath, in: base) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        excludeFromBackup(directory)
         return url
+    }
+
+    static func hasRoomToRecord(minimum: Int64 = minimumFreeBytes) -> Bool {
+        let values = try? documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return (values?.volumeAvailableCapacityForImportantUsage ?? 0) >= minimum
+    }
+
+    static func excludeFromBackup(_ url: URL) {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+    }
+
+    /// Raw camera files are not the exported video. Drop them after a week.
+    static func deleteExpiredRawFiles(now: Date = Date(), retention: TimeInterval = rawRetention) {
+        let directory = documentsDirectory.appendingPathComponent(directoryName)
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        for file in files where file.pathExtension.lowercased() == "mov" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let modified, now.timeIntervalSince(modified) > retention {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     static func delete(relativePath: String, in base: URL = documentsDirectory) {
@@ -1143,6 +1173,151 @@ enum CoachingRecordingWatermark {
         renderer.isOpaque = false
         guard let image = renderer.uiImage, let cg = image.cgImage else { return nil }
         return (cg, image.size)
+    }
+}
+
+struct CoachingCaptureSample: Equatable, Sendable {
+    var time: Double
+    var personCount: Int
+    var signal: CoachingRestSignal
+    var repCount: Int
+    var motion: Double
+    var movement: CoachingMovement
+}
+
+struct CoachingTimelineMark: Equatable, Sendable {
+    enum Kind: String, Equatable, Sendable {
+        case exercise, rest, pause, setCompleted, undo, gap
+    }
+    var time: Double
+    var kind: Kind
+    var title: String
+    var setNumber: Int?
+}
+
+enum CoachingCutKind: String, Equatable, Sendable {
+    case exercise, uncertain
+}
+
+struct CoachingCutClip: Identifiable, Equatable, Sendable {
+    var id: String { "\(start)-\(end)" }
+    var start: Double
+    var end: Double
+    var title: String
+    var setNumber: Int?
+    var kind: CoachingCutKind
+    var included: Bool
+}
+
+struct CoachingCutPlan: Equatable, Sendable {
+    var clips: [CoachingCutClip]
+    var keptSeconds: Double
+    var offerFullRecording: Bool
+}
+
+/// Recording-first edit. The session timeline only labels clips and hints at boundaries.
+struct CoachingCutPlanner: Sendable {
+    var padding: Double = 0.75
+    var mergeGap: Double = 2
+    var minimumKept: Double = 3
+    var stillMotion: Double = 0.012
+    var lockoutWaste: TimeInterval = 6
+    var lostWaste: TimeInterval = 2
+    var seatedWaste: TimeInterval = 2
+
+    func plan(samples: [CoachingCaptureSample], timeline: [CoachingTimelineMark], duration: Double) -> CoachingCutPlan {
+        guard duration > 0.05 else {
+            return CoachingCutPlan(clips: [], keptSeconds: 0, offerFullRecording: true)
+        }
+        var points = samples.sorted { $0.time < $1.time }
+        if let first = points.first, first.time > 0 {
+            var lead = first
+            lead.time = 0
+            points.insert(lead, at: 0)
+        }
+        var runs: [(tag: Tag, start: Double, end: Double)] = []
+        var previousRep = 0
+        for index in points.indices {
+            let sample = points[index]
+            let end = index + 1 < points.count ? points[index + 1].time : duration
+            let tag = tag(sample, previousRep: previousRep)
+            previousRep = max(previousRep, sample.repCount)
+            guard end > sample.time else { continue }
+            if var last = runs.last, last.tag == tag {
+                last.end = end
+                runs[runs.count - 1] = last
+            } else {
+                runs.append((tag, sample.time, end))
+            }
+        }
+        var kept: [(start: Double, end: Double, uncertain: Bool)] = []
+        for run in runs where !shouldDrop(run.tag, length: run.end - run.start) {
+            kept.append((run.start, run.end, run.tag == .uncertain))
+        }
+        var padded = kept.map { item in
+            (start: max(0, item.start - padding), end: min(duration, item.end + padding), uncertain: item.uncertain)
+        }.sorted { $0.start < $1.start }
+        var merged: [(start: Double, end: Double, uncertain: Bool)] = []
+        for item in padded {
+            if var last = merged.last, item.start - last.end < mergeGap {
+                last.end = max(last.end, item.end)
+                last.uncertain = last.uncertain && item.uncertain
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(item)
+            }
+        }
+        let clips = merged.map { item -> CoachingCutClip in
+            let label = label(at: (item.start + item.end) / 2, timeline: timeline)
+            return CoachingCutClip(
+                start: item.start, end: item.end, title: label.title, setNumber: label.setNumber,
+                kind: item.uncertain ? .uncertain : .exercise, included: true)
+        }
+        let keptSeconds = clips.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        return CoachingCutPlan(clips: clips, keptSeconds: keptSeconds, offerFullRecording: keptSeconds < minimumKept)
+    }
+
+    private enum Tag { case keep, lockout, seated, lost, still, uncertain }
+
+    private func tag(_ sample: CoachingCaptureSample, previousRep: Int) -> Tag {
+        if sample.personCount > 1 { return .uncertain }
+        if sample.personCount <= 0 { return .lost }
+        if sample.signal == .seated { return .seated }
+        if sample.movement.countsCameraReps {
+            if sample.repCount > previousRep || sample.signal == .working { return .keep }
+            if sample.signal == .lockout { return .lockout }
+            if sample.signal == .lost { return .uncertain }
+            return .still
+        }
+        if sample.motion > stillMotion { return .keep }
+        return .still
+    }
+
+    private func shouldDrop(_ tag: Tag, length: Double) -> Bool {
+        switch tag {
+        case .keep, .uncertain: return false
+        case .lockout, .still: return length >= lockoutWaste
+        case .seated: return length >= seatedWaste
+        case .lost: return length >= lostWaste
+        }
+    }
+
+    /// Timeline labels the clip. It does not put a resting span back in, or keep a still tail.
+    private func label(at time: Double, timeline: [CoachingTimelineMark]) -> (title: String, setNumber: Int?) {
+        var title = "Exercise"
+        var setNumber: Int?
+        for mark in timeline.sorted(by: { $0.time < $1.time }) where mark.time <= time + 0.001 {
+            switch mark.kind {
+            case .exercise, .rest:
+                if !mark.title.isEmpty { title = mark.title }
+                if let number = mark.setNumber { setNumber = number }
+            case .setCompleted, .undo:
+                if let number = mark.setNumber { setNumber = number }
+            case .pause, .gap:
+                break
+            }
+        }
+        return (title, setNumber)
     }
 }
 

@@ -1510,6 +1510,15 @@
 "Minimize workout" = "收起训练";
 
 "Workout complete" = "本次训练已完成";
+"Workout video" = "训练视频";
+"No music" = "无音乐";
+"Export the full recording" = "导出完整录像";
+"Speed" = "速度";
+"Resolution" = "分辨率";
+"Music" = "音乐";
+"Export" = "导出";
+"Exporting…" = "正在导出…";
+"Couldn't export the video." = "无法导出视频。";
 
 "Save as a routine" = "保存为训练计划";
 

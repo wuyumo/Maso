@@ -1510,6 +1510,15 @@
 "Minimize workout" = "Minimize workout";
 
 "Workout complete" = "Workout complete";
+"Workout video" = "Workout video";
+"No music" = "No music";
+"Export the full recording" = "Export the full recording";
+"Speed" = "Speed";
+"Resolution" = "Resolution";
+"Music" = "Music";
+"Export" = "Export";
+"Exporting…" = "Exporting…";
+"Couldn't export the video." = "Couldn't export the video.";
 
 "Save as a routine" = "Save as a workout plan";
 

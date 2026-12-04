@@ -676,4 +676,103 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
             cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
     }
+
+    func testForgottenCompleteDropsTheStillTailEvenIfTheTimelineSaysExercise() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        let timeline = [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)]
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: timeline, duration: 30)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertEqual(plan.clips[0].start, 0, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].end, 9.75, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].title, "Back squat")
+        XCTAssertFalse(plan.offerFullRecording)
+    }
+
+    func testRestTimelineDoesNotDeleteMovementAndSeatedRestIsRemoved() {
+        let working = (0..<5).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
+        let restingTimeline = [CoachingTimelineMark(time: 0, kind: .rest, title: "Rest", setNumber: nil)]
+        let kept = CoachingCutPlanner().plan(samples: working, timeline: restingTimeline, duration: 5)
+        XCTAssertEqual(kept.clips.count, 1)
+        XCTAssertGreaterThan(kept.keptSeconds, 3)
+
+        var mixed: [CoachingCaptureSample] = []
+        mixed += (0..<3).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
+        mixed += (3..<8).map { captureSample(time: Double($0), signal: .seated, reps: 1, movement: .squat, motion: 0) }
+        mixed += (8..<12).map { captureSample(time: Double($0), signal: .working, reps: 2, movement: .squat) }
+        let split = CoachingCutPlanner().plan(
+            samples: mixed,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Squat", setNumber: 2)],
+            duration: 12)
+        XCTAssertEqual(split.clips.count, 2)
+        XCTAssertLessThan(split.clips[0].end, 5)
+        XCTAssertGreaterThan(split.clips[1].start, 6)
+    }
+
+    func testPaddingMergesClipsThatSitLessThanTwoSecondsApart() {
+        let samples = [
+            captureSample(time: 0, signal: .working, reps: 1, movement: .squat),
+            captureSample(time: 2, signal: .seated, reps: 1, movement: .squat, motion: 0),
+            captureSample(time: 4.2, signal: .working, reps: 2, movement: .squat),
+            captureSample(time: 6, signal: .working, reps: 2, movement: .squat)
+        ]
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: [], duration: 6)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertEqual(plan.clips[0].start, 0, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].end, 6, accuracy: 0.01)
+    }
+
+    func testUncertainFramesAreKeptAndAShortLockoutStaysIn() {
+        let crowded = [captureSample(time: 0, personCount: 2, signal: .lost, reps: 0, movement: .other)]
+        let uncertain = CoachingCutPlanner().plan(samples: crowded, timeline: [], duration: 4)
+        XCTAssertEqual(uncertain.clips.count, 1)
+        XCTAssertEqual(uncertain.clips[0].kind, .uncertain)
+        XCTAssertTrue(uncertain.clips[0].included)
+
+        let lockout = [
+            captureSample(time: 0, signal: .working, reps: 1, movement: .press),
+            captureSample(time: 2, signal: .lockout, reps: 1, movement: .press, motion: 0),
+            captureSample(time: 5, signal: .working, reps: 2, movement: .press)
+        ]
+        let kept = CoachingCutPlanner().plan(samples: lockout, timeline: [], duration: 7)
+        XCTAssertEqual(kept.clips.count, 1)
+        XCTAssertEqual(kept.clips[0].end, 7, accuracy: 0.01)
+        XCTAssertFalse(kept.offerFullRecording)
+    }
+
+    func testVeryLittleKeptFootageOffersTheFullRecording() {
+        let sample = [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)]
+        let plan = CoachingCutPlanner().plan(samples: sample, timeline: [], duration: 1)
+        XCTAssertTrue(plan.offerFullRecording)
+        XCTAssertLessThan(plan.keptSeconds, 3)
+    }
+
+    func testCutThresholdsMatchAutoCompleteAndMusicDefaultsToBraveryRun() {
+        let policy = CoachingAutoCompletePolicy()
+        let planner = CoachingCutPlanner()
+        XCTAssertEqual(planner.lockoutWaste, policy.lockoutIdle)
+        XCTAssertEqual(planner.lostWaste, policy.lostDuration)
+        XCTAssertEqual(planner.seatedWaste, policy.seatedDuration)
+        XCTAssertEqual(CoachingMusicTrack.catalog.count, 16)
+        XCTAssertEqual(CoachingMusicTrack.defaultID, "bravery-run")
+        XCTAssertEqual(CoachingMusicTrack.catalog.filter { $0.credit != nil }.map(\.id), ["rock-my-shirt-off"])
+        XCTAssertEqual(CoachingMusicTrack.catalog.first { $0.id == "rock-my-shirt-off" }?.credit, "Alex McCulloch / Pro Sensory")
+    }
+
+    private func captureSample(
+        time: Double,
+        personCount: Int = 1,
+        signal: CoachingRestSignal,
+        reps: Int,
+        movement: CoachingMovement,
+        motion: Double = 0.05
+    ) -> CoachingCaptureSample {
+        CoachingCaptureSample(
+            time: time, personCount: personCount, signal: signal, repCount: reps, motion: motion, movement: movement)
+    }
 }

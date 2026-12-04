@@ -2,6 +2,7 @@
 "NSCameraUsageDescription" = "Masso 使用相机拍摄训练分享照片，或拍摄你主动发送给 AI 的身体照片以获取训练建议。你也可以在训练时打开机内相机画面，录像只保存在这台 iPhone 上。";
 "NSHealthUpdateUsageDescription" = "Masso 将你完成的训练保存到 Apple 健身，显示在你的活动圆环和健康时间线中。";
 "NSPhotoLibraryUsageDescription" = "Masso 使用你选择的照片进行训练分享或提供 AI 训练建议。";
+"NSPhotoLibraryAddUsageDescription" = "当你选择存储视频时，Masso 会把训练视频保存到照片。";
 
 "NSHealthShareUsageDescription" = "Masso 从 Apple 健康读取身高、体重、步数、能量、睡眠、训练和训练心率，用于身体资料、本机报告和个人休息提醒。";
 "Start workout" = "开始训练";

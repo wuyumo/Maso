@@ -68,6 +68,8 @@
 	<string>Masso saves your completed workouts to Apple Fitness so they appear in your Activity rings and Health timeline.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Masso uses photos you choose for workout sharing and AI training suggestions.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Masso saves a workout video to your photo library when you choose Save Video.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

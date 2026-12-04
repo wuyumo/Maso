@@ -585,6 +585,23 @@ struct PlanPlayerScreen: View {
         .onChange(of: store.plan, initial: true) { _, _ in store.refreshLoadSuggestions(using: data) }
         .onChange(of: store.session?.completed == true) { _, isCompleted in
             if !isCompleted { planSaveDecisionMade = false }
+            if isCompleted { stopWorkoutRecording() }
+        }
+        .onChange(of: store.workoutSessionID) { old, new in
+            guard let new, new != old, store.session?.completed != true else { return }
+            CoachingWorkoutFootage.shared.resetForNewWorkout()
+        }
+        .onChange(of: store.session?.playing) { _, playing in
+            guard let playing else { return }
+            if !playing { CoachingWorkoutFootage.shared.note(kind: .pause, title: "", setNumber: nil) }
+        }
+        .onChange(of: store.session?.completedSets.count) { old, count in
+            guard let count, let old else { return }
+            if count > old {
+                noteFootageSegment(kind: .setCompleted)
+            } else if count < old {
+                CoachingWorkoutFootage.shared.note(kind: .undo, title: "", setNumber: count)
+            }
         }
         .sheet(isPresented: $restEditorPresented) {
             AppNavigationStack {
@@ -621,6 +638,14 @@ struct PlanPlayerScreen: View {
         .onChange(of: backgroundExercise?.id) { _, _ in store.youtubePlayback.stop() }
         .onChange(of: playerScenePhase) { _, phase in
             if phase == .background { store.youtubePlayback.enteredBackground() }
+            let active = phase == .active
+            CoachingWorkoutFootage.shared.sceneIsActive = active
+            if active {
+                beginWorkoutRecording()
+            } else if coachingCamera.isRecording {
+                CoachingWorkoutFootage.shared.noteGap()
+                coachingCamera.stopRecording()
+            }
         }
         // SessionTickerView 移到了 RootView 顶层 — sheet 关掉后 MiniBar 还得 tick.
         }   // ZStack (背板 + 内容)
@@ -853,7 +878,12 @@ struct PlanPlayerScreen: View {
         .preferredColorScheme(cameraOn ? .dark : nil)
         .onAppear {
             if cameraStageEnabled { cameraChromeHeld = true }
+            let camera = coachingCamera
+            CoachingWorkoutFootage.shared.onFragmentClosed = {
+                CoachingWorkoutFootage.shared.startNextFragment(camera: camera)
+            }
             syncCoachingCamera()
+            beginWorkoutRecording()
         }
         .onDisappear {
             if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
@@ -864,7 +894,7 @@ struct PlanPlayerScreen: View {
             } else {
                 coachingClip.clear()
             }
-            coachingCamera.stopRecording()
+            stopWorkoutRecording()
             coachingCamera.stop()
             SpeechManager.shared.stop()
         }
@@ -874,8 +904,9 @@ struct PlanPlayerScreen: View {
             syncCoachingCamera()
         }
         .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
-        .onChange(of: coachingCamera.isSessionRunning) { _, _ in
+        .onChange(of: coachingCamera.isSessionRunning) { _, running in
             updateCameraChromeHold()
+            if running { beginWorkoutRecording() }
         }
         .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
         .onChange(of: store.currentSegment?.id) { _, _ in
@@ -885,6 +916,7 @@ struct PlanPlayerScreen: View {
                 abandonUnconsumedClip()
                 data.pendingCoachingClip = nil
             }
+            noteFootageSegment()
             visibleFormCue = nil
             syncCoachingCamera()
             if store.currentSegment?.isExercise != true {
@@ -1016,6 +1048,7 @@ struct PlanPlayerScreen: View {
         let segment = store.currentSegment
         let show = (segment?.isExercise == true || segment?.isRest == true) && !inlineYouTubeActive
         updateCameraChromeHold()
+        if !show, coachingCamera.isRecording { coachingCamera.stopRecording() }
         coachingCamera.setRunning(show)
     }
 
@@ -1039,20 +1072,42 @@ struct PlanPlayerScreen: View {
             source: "camera-form-\(cue.id)")
     }
 
-    private func toggleCoachingRecording(_ seg: Segment) {
-        guard case .exercise(_, let setNumber, _, _, _, _, _) = seg.kind else { return }
+    private func toggleSessionRecording() {
+        let footage = CoachingWorkoutFootage.shared
         if coachingCamera.isRecording {
+            footage.setUserPaused(true)
+            footage.captureDesired = false
             coachingCamera.stopRecording()
             return
         }
-        let relative = CoachingRecordingStore.relativePath(setKey: "\(seg.stepId)-\(setNumber)-\(UUID().uuidString)")
-        guard let url = try? CoachingRecordingStore.prepareFile(relativePath: relative) else { return }
-        if let previous = coachingClip.takeUnconsumed() {
-            CoachingRecordingStore.delete(relativePath: previous)
+        footage.setUserPaused(false)
+        beginWorkoutRecording()
+    }
+
+    private func beginWorkoutRecording() {
+        let footage = CoachingWorkoutFootage.shared
+        guard cameraStageEnabled, store.session?.completed != true, !footage.userPaused else { return }
+        footage.captureDesired = true
+        footage.sceneIsActive = playerScenePhase == .active
+        footage.startNextFragment(camera: coachingCamera)
+        if footage.didRecord, footage.timeline.isEmpty { noteFootageSegment() }
+    }
+
+    private func stopWorkoutRecording() {
+        let footage = CoachingWorkoutFootage.shared
+        footage.captureDesired = false
+        footage.setUserPaused(false)
+        coachingCamera.stopRecording()
+    }
+
+    private func noteFootageSegment(kind: CoachingTimelineMark.Kind? = nil) {
+        guard let seg = store.currentSegment else { return }
+        if case .exercise(let exercise, let setNumber, _, _, _, _, _) = seg.kind {
+            let resolved = kind ?? .exercise
+            CoachingWorkoutFootage.shared.note(kind: resolved, title: exercise.name, setNumber: setNumber)
+        } else if seg.isRest {
+            CoachingWorkoutFootage.shared.note(kind: kind ?? .rest, title: "Rest", setNumber: nil)
         }
-        coachingClip.arm(stepID: seg.stepId, setNumber: setNumber, relativePath: relative)
-        data.pendingCoachingClip = PendingCoachingClip(stepID: seg.stepId, setNumber: setNumber, path: relative)
-        coachingCamera.startRecording(to: url, relativePath: relative)
     }
 
     private func abandonUnconsumedClip() {
@@ -1074,12 +1129,7 @@ struct PlanPlayerScreen: View {
             }
             return
         }
-        guard let path = coachingCamera.activeRelativePath,
-              let url = CoachingRecordingStore.fileURL(relativePath: path),
-              FileManager.default.fileExists(atPath: url.path) else { return }
-        timelapseOfferURL = url
-        timelapseWatermarkHandled = false
-        timelapseDialogPresented = true
+        _ = coachingCamera.activeRelativePath
     }
 
     /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.
@@ -1125,17 +1175,71 @@ struct PlanPlayerScreen: View {
     }
 
     private func observeCameraReps() {
-        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
-              case .exercise(let exercise, let setNumber, _, let target, _, let duration, let countdown) = seg.kind else { return }
-        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
-        let countable = !countdown && duration == nil && movement.countsCameraReps
-        guard countable else { return }
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg) else { return }
+        let exerciseName: String
+        let movement: CoachingMovement
+        let countable: Bool
+        let setNumber: Int?
+        let target: Int?
+        let stepId: String?
+        if case .exercise(let exercise, let number, _, let reps, _, let duration, let countdown) = seg.kind {
+            exerciseName = exercise.name
+            movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+            countable = !countdown && duration == nil && movement.countsCameraReps
+            setNumber = number
+            target = reps
+            stepId = seg.stepId
+        } else {
+            exerciseName = "Rest"
+            movement = .other
+            countable = false
+            setNumber = nil
+            target = nil
+            stepId = nil
+        }
         let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
-        let sample = repCounter.observe(movement: movement, frame: frame, now: Date())
-        liveRepCount = sample.count
-        let decision = repPolicy.evaluate(count: sample.count, signal: sample.signal, now: Date(), enabled: true)
-        guard decision.shouldComplete else { return }
-        autoCompleteCameraSet(stepId: seg.stepId, setNumber: setNumber, counted: decision.reps, target: target)
+        let motion = captureMotion(frame)
+        let observation: CoachingRepObservation
+        if countable {
+            observation = repCounter.observe(movement: movement, frame: frame, now: Date())
+            liveRepCount = observation.count
+            if let stepId, let setNumber {
+                let decision = repPolicy.evaluate(count: observation.count, signal: observation.signal, now: Date(), enabled: true)
+                if decision.shouldComplete {
+                    autoCompleteCameraSet(stepId: stepId, setNumber: setNumber, counted: decision.reps, target: target)
+                }
+            }
+        } else if coachingCamera.personCount <= 0 {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .lost)
+        } else if motion > CoachingCutPlanner().stillMotion {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .working)
+        } else {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .lockout)
+        }
+        _ = exerciseName
+        CoachingWorkoutFootage.shared.appendSample(CoachingCaptureSample(
+            time: CoachingWorkoutFootage.shared.mediaTime,
+            personCount: coachingCamera.personCount,
+            signal: observation.signal,
+            repCount: observation.count,
+            motion: motion,
+            movement: movement))
+    }
+
+    private func captureMotion(_ frame: CoachingPoseFrame) -> Double {
+        let previous = coachingCamera.previousCaptureJoints
+        coachingCamera.previousCaptureJoints = frame.joints
+        guard !previous.isEmpty else { return 0 }
+        var total = 0.0
+        var count = 0
+        for (joint, point) in frame.joints {
+            guard let old = previous[joint] else { continue }
+            let dx = point.x - old.x
+            let dy = point.y - old.y
+            total += (dx * dx + dy * dy).squareRoot()
+            count += 1
+        }
+        return count == 0 ? 0 : total / Double(count)
     }
 
     private func autoCompleteCameraSet(stepId: String, setNumber: Int, counted: Int, target: Int?) {
@@ -1205,8 +1309,13 @@ struct PlanPlayerScreen: View {
                 .allowsHitTesting(false)
             }
             HStack(alignment: .top, spacing: 0) {
-            CoachingRecordButton(isRecording: coachingCamera.isRecording, startedAt: coachingCamera.recordingStartedAt) {
-                toggleCoachingRecording(seg)
+            CoachingRecordButton(
+                isRecording: coachingCamera.isRecording,
+                paused: CoachingWorkoutFootage.shared.userPaused,
+                baseElapsed: CoachingWorkoutFootage.shared.mediaOrigin,
+                segmentStartedAt: CoachingWorkoutFootage.shared.segmentStartedAt
+            ) {
+                toggleSessionRecording()
             }
             .frame(width: 44, alignment: .top)
             .disabled(timelapseExporting)
@@ -1461,6 +1570,11 @@ struct PlanPlayerScreen: View {
             }
         }
         if enabled { cameraNoticeDismissed = false }
+        if enabled {
+            beginWorkoutRecording()
+        } else {
+            stopWorkoutRecording()
+        }
         syncCoachingCamera()
     }
 
@@ -3961,6 +4075,8 @@ private struct CompletedView: View {
     @State private var showSavePrompt = false
     /// 练满 2 次时软问一次"要不要开召回提醒" (正向时刻, 全生命周期一次).
     @State private var showReminderOffer = false
+    @State private var showWorkoutVideo = false
+    @ObservedObject private var workoutFootage = CoachingWorkoutFootage.shared
 
     #if DEBUG
     /// A tiny fixture image so the photo opt-in can be rendered locally. Production passes no photo here.
@@ -4020,6 +4136,11 @@ private struct CompletedView: View {
             // The report entry stays outside the 60fps celebration timeline. While that
             // timeline is running, XCTest can miss the button for the whole wait.
             VStack(spacing: 8) {
+                if workoutFootage.didRecord {
+                    PrimaryActionButton(title: "Workout video", icon: "film", size: .large) { showWorkoutVideo = true }
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .accessibilityIdentifier("workout.completed.video")
+                }
                 PrimaryActionButton(title: "Workout report", icon: "chart.bar.xaxis", size: .large) { showWorkoutReport = true }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .accessibilityIdentifier("workout.completed.report")
@@ -4068,6 +4189,9 @@ private struct CompletedView: View {
                 }
                 .frame(maxWidth: ProcessInfo.processInfo.environment["MASO_TEST_NARROW"] == "1" ? 320 : .infinity)
                 .sessionReportSheetChrome()
+            }
+            .sheet(isPresented: $showWorkoutVideo) {
+                WorkoutVideoExportSheet(recordedSets: sessionRecords.count)
             }
             // 自由训练 (onSavePlan 非 nil): 分享页关掉后问一次是否存为 plan.
             .alert(NSLocalizedString("Save as plan?", comment: ""), isPresented: $showSavePrompt) {

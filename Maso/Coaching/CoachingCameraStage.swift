@@ -22,6 +22,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
     /// Bumps after each recording finishes so the player can attach or discard the file.
     @Published private(set) var clipFinishToken = 0
     @Published private(set) var lastClipSucceeded = false
+    var previousCaptureJoints: [CoachingJoint: CoachingJointPoint] = [:]
 
     private let sessionQueue = DispatchQueue(label: "maso.camera-coaching.session")
     private let visionQueue = DispatchQueue(label: "maso.camera-coaching.vision")
@@ -97,6 +98,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             guard let self else { return }
             guard self.session.isRunning, !self.movieOutput.isRecording else {
                 self.finishClip(false)
+                Task { @MainActor in CoachingWorkoutFootage.shared.cancelOpenFragment() }
                 return
             }
             if let connection = self.movieOutput.connection(with: .video) {
@@ -136,6 +138,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             self.videoOutput.setSampleBufferDelegate(self, queue: self.visionQueue)
             if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
             if self.session.canAddOutput(self.movieOutput) { self.session.addOutput(self.movieOutput) }
+            self.movieOutput.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
             self.session.commitConfiguration()
             let hasCamera = self.session.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true }
             Task { @MainActor in
@@ -198,6 +201,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             self.recordingStartedAt = nil
             self.lastClipSucceeded = finished
             self.clipFinishToken += 1
+            CoachingWorkoutFootage.shared.absorb(url: outputFileURL, succeeded: finished)
         }
     }
 
@@ -413,7 +417,9 @@ private struct CoachingIntroGlass: ViewModifier {
 
 struct CoachingRecordButton: View {
     var isRecording: Bool
-    var startedAt: Date?
+    var paused: Bool
+    var baseElapsed: TimeInterval
+    var segmentStartedAt: Date?
     let action: () -> Void
 
     var body: some View {
@@ -435,14 +441,16 @@ struct CoachingRecordButton: View {
                 .shadow(color: isRecording ? Color.red.opacity(0.35) : .clear, radius: 8)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isRecording ? Text("Stop recording") : Text("Record set"))
+            .accessibilityLabel(isRecording ? Text("Pause recording") : Text(paused ? "Resume recording" : "Record"))
             .accessibilityIdentifier("workout.camera.record")
-            if isRecording, let startedAt {
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(startedAt)))), format: .time(pattern: .minuteSecond))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
-                }
+            Text("REC")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(isRecording ? Color.red : Color.white.opacity(0.75))
+            TimelineView(.periodic(from: segmentStartedAt ?? Date(), by: 1)) { context in
+                let extra = (isRecording && segmentStartedAt != nil) ? context.date.timeIntervalSince(segmentStartedAt!) : 0
+                Text(Duration.seconds(max(0, baseElapsed + extra)), format: .time(pattern: .minuteSecond))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white)
             }
         }
     }
