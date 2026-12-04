@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 // On-device camera coaching for the set that is already in progress.
 // Cues, framing, and the headphone gate live here so they can be tested
@@ -967,5 +968,184 @@ enum CoachingTimelapseExporter {
             try? FileManager.default.removeItem(at: temp)
             return false
         }
+    }
+}
+
+/// Share-card logo and name burned onto a delivered coaching clip. Not the live preview.
+enum CoachingRecordingWatermark {
+    enum Corner: String, Equatable, CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+    }
+
+    struct Quartile: Equatable {
+        var start: Double
+        var end: Double
+        var corner: Corner
+    }
+
+    static let markPointSize: CGFloat = 32
+    static let markColorName = "MasoColor.accent"
+    static let name = "MASSO"
+    static let namePointSize: CGFloat = 13
+    static let nameWeight = "heavy"
+    static let nameTracking: CGFloat = 2
+    static let nameColorName = "MasoColor.text"
+    static let spacing: CGFloat = 10
+    static let includesSlogan = false
+    static let markFractionOfShorterSide: CGFloat = 0.08
+    static let marginFractionOfShorterSide: CGFloat = 0.04
+    /// Physical corners across the four quarters of the delivered duration.
+    static let cornerOrder: [Corner] = [.topLeft, .bottomRight, .bottomLeft, .topRight]
+    static let appliesAfterTimelapseExport = true
+    static let appliesToOriginalSpeed = true
+    static let appliesDuringLivePreview = false
+
+    static func quartiles(duration: Double) -> [Quartile] {
+        let slice = duration / 4
+        return cornerOrder.enumerated().map { index, corner in
+            Quartile(start: slice * Double(index), end: slice * Double(index + 1), corner: corner)
+        }
+    }
+
+    static func shorterSide(_ size: CGSize) -> CGFloat { min(size.width, size.height) }
+    static func markSide(videoSize: CGSize) -> CGFloat { shorterSide(videoSize) * markFractionOfShorterSide }
+    static func uniformScale(videoSize: CGSize) -> CGFloat { markSide(videoSize: videoSize) / markPointSize }
+    static func margin(videoSize: CGSize) -> CGFloat { shorterSide(videoSize) * marginFractionOfShorterSide }
+
+    /// Top-left origin, y downward, in the upright video. `designSize` is the unscaled lockup.
+    static func lockupFrame(videoSize: CGSize, designSize: CGSize, corner: Corner) -> CGRect {
+        let scale = uniformScale(videoSize: videoSize)
+        let size = CGSize(width: designSize.width * scale, height: designSize.height * scale)
+        let inset = margin(videoSize: videoSize)
+        let x: CGFloat
+        let y: CGFloat
+        switch corner {
+        case .topLeft:
+            x = inset
+            y = inset
+        case .topRight:
+            x = videoSize.width - inset - size.width
+            y = inset
+        case .bottomLeft:
+            x = inset
+            y = videoSize.height - inset - size.height
+        case .bottomRight:
+            x = videoSize.width - inset - size.width
+            y = videoSize.height - inset - size.height
+        }
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
+    /// Moves the preferred-transform box onto the origin so overlay corners match upright playback.
+    static func uprightVideo(naturalSize: CGSize, preferredTransform: CGAffineTransform) -> (renderSize: CGSize, transform: CGAffineTransform) {
+        let rect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+        let renderSize = CGSize(width: abs(rect.width), height: abs(rect.height))
+        let transform = preferredTransform.concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        return (renderSize, transform)
+    }
+
+    private static let gate = NSLock()
+    private static var started: Set<URL> = []
+
+    /// Burns the lockup into the file that will be kept. A second call for the same URL does nothing
+    /// unless `afterExport` replaces a watermark that ran on the pre-compression file.
+    static func burnIn(url: URL, afterExport: Bool = false) async {
+        gate.lock()
+        if afterExport { started.remove(url) }
+        if started.contains(url) {
+            gate.unlock()
+            return
+        }
+        started.insert(url)
+        gate.unlock()
+        let rendered = await MainActor.run { renderLockup() }
+        guard let rendered else { return }
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maso-watermark-\(UUID().uuidString).mov")
+        do {
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            guard CMTimeGetSeconds(duration) > 0,
+                  let source = try await asset.loadTracks(withMediaType: .video).first else { return }
+            let natural = try await source.load(.naturalSize)
+            let preferred = try await source.load(.preferredTransform)
+            let upright = uprightVideo(naturalSize: natural, preferredTransform: preferred)
+            let composition = AVMutableComposition()
+            guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return }
+            let range = CMTimeRange(start: .zero, duration: duration)
+            try track.insertTimeRange(range, of: source, at: .zero)
+            if let audio = try await asset.loadTracks(withMediaType: .audio).first,
+               let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                try? audioTrack.insertTimeRange(range, of: audio, at: .zero)
+            }
+            let videoComposition = AVMutableVideoComposition()
+            videoComposition.renderSize = upright.renderSize
+            videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = range
+            let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+            layerInstruction.setTransform(upright.transform, at: .zero)
+            instruction.layerInstructions = [layerInstruction]
+            videoComposition.instructions = [instruction]
+            videoComposition.animationTool = animationTool(
+                renderSize: upright.renderSize,
+                duration: CMTimeGetSeconds(duration),
+                image: rendered.image,
+                designSize: rendered.designSize)
+            guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return }
+            session.videoComposition = videoComposition
+            try await session.export(to: temp, as: .mov)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+        }
+    }
+
+    private static func animationTool(renderSize: CGSize, duration: Double, image: CGImage, designSize: CGSize) -> AVVideoCompositionCoreAnimationTool {
+        let parent = CALayer()
+        parent.frame = CGRect(origin: .zero, size: renderSize)
+        parent.isGeometryFlipped = true
+        let video = CALayer()
+        video.frame = parent.frame
+        parent.addSublayer(video)
+        for quartile in quartiles(duration: duration) {
+            let layer = CALayer()
+            layer.contents = image
+            layer.frame = lockupFrame(videoSize: renderSize, designSize: designSize, corner: quartile.corner)
+            layer.opacity = 0
+            let show = CABasicAnimation(keyPath: "opacity")
+            show.fromValue = 1
+            show.toValue = 1
+            show.beginTime = AVCoreAnimationBeginTimeAtZero + quartile.start
+            show.duration = max(0, quartile.end - quartile.start)
+            show.fillMode = .removed
+            show.isRemovedOnCompletion = true
+            layer.add(show, forKey: "quartile")
+            parent.addSublayer(layer)
+        }
+        return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: parent)
+    }
+
+    @MainActor
+    private static func renderLockup() -> (image: CGImage, designSize: CGSize)? {
+        let renderer = ImageRenderer(content: CoachingWatermarkLockup().environment(\.layoutDirection, .leftToRight))
+        renderer.scale = 2
+        renderer.isOpaque = false
+        guard let image = renderer.uiImage, let cg = image.cgImage else { return nil }
+        return (cg, image.size)
+    }
+}
+
+private struct CoachingWatermarkLockup: View {
+    var body: some View {
+        HStack(spacing: CoachingRecordingWatermark.spacing) {
+            MasoMarkIcon(color: MasoColor.accent)
+                .frame(width: CoachingRecordingWatermark.markPointSize, height: CoachingRecordingWatermark.markPointSize)
+            Text(verbatim: CoachingRecordingWatermark.name)
+                .font(.system(size: CoachingRecordingWatermark.namePointSize, weight: .heavy))
+                .tracking(CoachingRecordingWatermark.nameTracking)
+                .foregroundStyle(MasoColor.text)
+        }
+        .fixedSize()
     }
 }

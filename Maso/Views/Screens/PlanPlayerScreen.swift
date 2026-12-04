@@ -136,6 +136,7 @@ struct PlanPlayerScreen: View {
     /// Kept separate from the dialog flag so dismissing the dialog cannot clear the file before the button reads it.
     @State private var timelapseOfferURL: URL?
     @State private var timelapseDialogPresented = false
+    @State private var timelapseWatermarkHandled = false
     @State private var timelapseExporting = false
     /// P0#5-①: 休息屏"刚才: 8 × 55 kg · 调整"入口 — 存正在修正的那条 SetRecord, 弹 AdjustLastSetSheet.
     @State private var adjustingRecord: SetRecord? = nil
@@ -915,12 +916,17 @@ struct PlanPlayerScreen: View {
         }
         .sheet(item: $clipToPlay) { CoachingClipPlayer(url: $0.url) }
         .confirmationDialog("Save as time-lapse?", isPresented: $timelapseDialogPresented, titleVisibility: .visible) {
-            Button("Original speed") {}
+            Button("Original speed") { deliverClipWithoutSpeedChange() }
             Button("2× time-lapse") { startTimelapse(speed: 2) }
             Button("4× time-lapse") { startTimelapse(speed: 4) }
             Button("8× time-lapse") { startTimelapse(speed: 8) }
         } message: {
             Text("Speed up this clip as a time-lapse, or keep the original speed.")
+        }
+        .onChange(of: timelapseDialogPresented) { _, presented in
+            guard !presented else { return }
+            if !timelapseWatermarkHandled { deliverClipWithoutSpeedChange() }
+            timelapseWatermarkHandled = false
         }
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
@@ -1072,16 +1078,25 @@ struct PlanPlayerScreen: View {
               let url = CoachingRecordingStore.fileURL(relativePath: path),
               FileManager.default.fileExists(atPath: url.path) else { return }
         timelapseOfferURL = url
+        timelapseWatermarkHandled = false
         timelapseDialogPresented = true
     }
 
     /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.
+    private func deliverClipWithoutSpeedChange() {
+        timelapseWatermarkHandled = true
+        guard let fileURL = timelapseOfferURL else { return }
+        Task { await CoachingRecordingWatermark.burnIn(url: fileURL) }
+    }
+
     private func startTimelapse(speed: Double) {
+        timelapseWatermarkHandled = true
         let fileURL = timelapseOfferURL
         guard let fileURL else { return }
         timelapseExporting = true
         Task {
             _ = await CoachingTimelapseExporter.exportInPlace(url: fileURL, speed: speed)
+            await CoachingRecordingWatermark.burnIn(url: fileURL, afterExport: true)
             timelapseExporting = false
         }
     }
