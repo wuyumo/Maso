@@ -1,27 +1,10 @@
 Masso workout-video music
-All 16 tracks are CC0 1.0 (public domain). They were downloaded from the file URLs in the
-2026-12-04 shortlist and transcoded to AAC (.m4a) so the app does not stream them at export time.
+Both tracks are CC0 1.0 (public domain). They were downloaded from the file URLs below
+and transcoded to AAC (.m4a) so the app does not stream them at export time.
 
-No track is credited on the video. "Rock my shirt off" is credited in the app as
-Alex McCulloch / Pro Sensory, because the author asked for a project credit.
-Aerobics Synth Wave and Synth Wave mention Alex McCulloch and say that credit is not mandatory.
+Neither track requires a credit on the video or in the app.
 
-These files were not listened through for vocals before bundling. Skip a replacement if a
-later listen finds prominent vocals.
+These files were not listened through for vocals before bundling.
 
-Bravery Run — MintoDog — https://opengameart.org/content/bravery-run
 Happy Happy HardPopCoreTastic — Mesostic — https://commons.wikimedia.org/wiki/File:Happy_Happy_HardPopCoreTastic.ogg
-Aerobics Synth Wave — Pro Sensory (Alex McCulloch) — https://opengameart.org/content/aerobics-synth-wave
-Mom's Workout CD — Zane Little Music — https://opengameart.org/content/moms-workout-cd
-Vengeance Electro — Of Far Different Nature — https://opengameart.org/content/vengeance-electro
-Rock my shirt off — Pro Sensory (Alex McCulloch) — https://opengameart.org/content/rock-my-shirt-off
-Action Track — LushoGames — https://opengameart.org/content/action-track
-Midnight Explosion — iamoneabe — https://opengameart.org/content/midnight-explosion
 Synth pop with 4 on the floor — Mesostic — https://commons.wikimedia.org/wiki/File:Synth_pop_with_4_on_the_floor.ogg
-Bouncer — Of Far Different Nature — https://opengameart.org/content/bouncer-0
-Technomania101 — Fupi — https://opengameart.org/content/technomania101-2000s-europop-electronic-dance-music
-Cyber Runner — ansimuz — https://opengameart.org/content/cyber-runner-music
-Slampe — Fupi — https://opengameart.org/content/slampe-synthwave-house
-Synth Wave — Pro Sensory (Alex McCulloch) — https://opengameart.org/content/synth-wave
-Winning the Race — section31 — https://opengameart.org/content/winning-the-race
-Midnight Drive — congusbongus — https://opengameart.org/content/midnight-drive

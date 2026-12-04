@@ -61,22 +61,8 @@
 		A1C0AC110000000000000002 /* CameraCoachingLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0AC110000000000000001 /* CameraCoachingLogic.swift */; };
 		B1C0AC110000000000000002 /* CoachingCameraStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C0AC110000000000000001 /* CoachingCameraStage.swift */; };
 		E1C0AC110000000000000002 /* CoachingWorkoutVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */; };
-		C0EDC0010000000000000001 /* action-track.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0010000000000000001 /* action-track.m4a */; };
-		C0EDC0020000000000000001 /* aerobics-synth-wave.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0020000000000000001 /* aerobics-synth-wave.m4a */; };
-		C0EDC0030000000000000001 /* bouncer.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0030000000000000001 /* bouncer.m4a */; };
-		C0EDC0040000000000000001 /* bravery-run.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0040000000000000001 /* bravery-run.m4a */; };
-		C0EDC0050000000000000001 /* cyber-runner.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0050000000000000001 /* cyber-runner.m4a */; };
 		C0EDC0060000000000000001 /* happy-happy.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0060000000000000001 /* happy-happy.m4a */; };
-		C0EDC0070000000000000001 /* midnight-drive.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0070000000000000001 /* midnight-drive.m4a */; };
-		C0EDC0080000000000000001 /* midnight-explosion.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0080000000000000001 /* midnight-explosion.m4a */; };
-		C0EDC0090000000000000001 /* moms-workout.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0090000000000000001 /* moms-workout.m4a */; };
-		C0EDC00A0000000000000001 /* rock-my-shirt-off.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00A0000000000000001 /* rock-my-shirt-off.m4a */; };
-		C0EDC00B0000000000000001 /* slampe.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00B0000000000000001 /* slampe.m4a */; };
 		C0EDC00C0000000000000001 /* synth-pop.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00C0000000000000001 /* synth-pop.m4a */; };
-		C0EDC00D0000000000000001 /* synth-wave.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00D0000000000000001 /* synth-wave.m4a */; };
-		C0EDC00E0000000000000001 /* technomania.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00E0000000000000001 /* technomania.m4a */; };
-		C0EDC00F0000000000000001 /* vengeance-electro.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB00F0000000000000001 /* vengeance-electro.m4a */; };
-		C0EDC0100000000000000001 /* winning-the-race.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0100000000000000001 /* winning-the-race.m4a */; };
 		C0EDC0110000000000000001 /* LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0110000000000000001 /* LICENSE.txt */; };
 		D1C0AC110000000000000002 /* CameraCoachingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C0AC110000000000000001 /* CameraCoachingTests.swift */; };
 		B1D4F3C85E304B7C9F1D2E32 /* FullBodyLoadEstimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D4F3C85E304B7C9F1D2E31 /* FullBodyLoadEstimate.swift */; };
@@ -563,22 +549,8 @@
 		A1C0AC110000000000000001 /* CameraCoachingLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCoachingLogic.swift; sourceTree = "<group>"; };
 		B1C0AC110000000000000001 /* CoachingCameraStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachingCameraStage.swift; sourceTree = "<group>"; };
 		E1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachingWorkoutVideo.swift; sourceTree = "<group>"; };
-		C0EDB0010000000000000001 /* action-track.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = action-track.m4a; sourceTree = "<group>"; };
-		C0EDB0020000000000000001 /* aerobics-synth-wave.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = aerobics-synth-wave.m4a; sourceTree = "<group>"; };
-		C0EDB0030000000000000001 /* bouncer.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = bouncer.m4a; sourceTree = "<group>"; };
-		C0EDB0040000000000000001 /* bravery-run.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = bravery-run.m4a; sourceTree = "<group>"; };
-		C0EDB0050000000000000001 /* cyber-runner.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = cyber-runner.m4a; sourceTree = "<group>"; };
 		C0EDB0060000000000000001 /* happy-happy.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = happy-happy.m4a; sourceTree = "<group>"; };
-		C0EDB0070000000000000001 /* midnight-drive.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = midnight-drive.m4a; sourceTree = "<group>"; };
-		C0EDB0080000000000000001 /* midnight-explosion.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = midnight-explosion.m4a; sourceTree = "<group>"; };
-		C0EDB0090000000000000001 /* moms-workout.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = moms-workout.m4a; sourceTree = "<group>"; };
-		C0EDB00A0000000000000001 /* rock-my-shirt-off.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = rock-my-shirt-off.m4a; sourceTree = "<group>"; };
-		C0EDB00B0000000000000001 /* slampe.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = slampe.m4a; sourceTree = "<group>"; };
 		C0EDB00C0000000000000001 /* synth-pop.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = synth-pop.m4a; sourceTree = "<group>"; };
-		C0EDB00D0000000000000001 /* synth-wave.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = synth-wave.m4a; sourceTree = "<group>"; };
-		C0EDB00E0000000000000001 /* technomania.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = technomania.m4a; sourceTree = "<group>"; };
-		C0EDB00F0000000000000001 /* vengeance-electro.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = vengeance-electro.m4a; sourceTree = "<group>"; };
-		C0EDB0100000000000000001 /* winning-the-race.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = winning-the-race.m4a; sourceTree = "<group>"; };
 		C0EDB0110000000000000001 /* LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE.txt; sourceTree = "<group>"; };
 		D1C0AC110000000000000001 /* CameraCoachingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCoachingTests.swift; sourceTree = "<group>"; };
 		B1D4F3C85E304B7C9F1D2E31 /* FullBodyLoadEstimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullBodyLoadEstimate.swift; sourceTree = "<group>"; };
@@ -1136,22 +1108,8 @@
 		C0EDD0010000000000000001 /* CoachingMusic */ = {
 			isa = PBXGroup;
 			children = (
-				C0EDB0010000000000000001 /* action-track.m4a */,
-				C0EDB0020000000000000001 /* aerobics-synth-wave.m4a */,
-				C0EDB0030000000000000001 /* bouncer.m4a */,
-				C0EDB0040000000000000001 /* bravery-run.m4a */,
-				C0EDB0050000000000000001 /* cyber-runner.m4a */,
 				C0EDB0060000000000000001 /* happy-happy.m4a */,
-				C0EDB0070000000000000001 /* midnight-drive.m4a */,
-				C0EDB0080000000000000001 /* midnight-explosion.m4a */,
-				C0EDB0090000000000000001 /* moms-workout.m4a */,
-				C0EDB00A0000000000000001 /* rock-my-shirt-off.m4a */,
-				C0EDB00B0000000000000001 /* slampe.m4a */,
 				C0EDB00C0000000000000001 /* synth-pop.m4a */,
-				C0EDB00D0000000000000001 /* synth-wave.m4a */,
-				C0EDB00E0000000000000001 /* technomania.m4a */,
-				C0EDB00F0000000000000001 /* vengeance-electro.m4a */,
-				C0EDB0100000000000000001 /* winning-the-race.m4a */,
 				C0EDB0110000000000000001 /* LICENSE.txt */,
 			);
 			path = CoachingMusic;
@@ -1438,22 +1396,8 @@
 				8C457E70C558D8A9DF93DB1F /* MuscleBodyMapping.json in Resources */,
 				A8ADD0D5AB7BBA43162FA3C2 /* PrivacyInfo.xcprivacy in Resources */,
 				BED9F344CD532DC779D8FE86 /* SplashMotion.json in Resources */,
-				C0EDC0010000000000000001 /* action-track.m4a in Resources */,
-				C0EDC0020000000000000001 /* aerobics-synth-wave.m4a in Resources */,
-				C0EDC0030000000000000001 /* bouncer.m4a in Resources */,
-				C0EDC0040000000000000001 /* bravery-run.m4a in Resources */,
-				C0EDC0050000000000000001 /* cyber-runner.m4a in Resources */,
 				C0EDC0060000000000000001 /* happy-happy.m4a in Resources */,
-				C0EDC0070000000000000001 /* midnight-drive.m4a in Resources */,
-				C0EDC0080000000000000001 /* midnight-explosion.m4a in Resources */,
-				C0EDC0090000000000000001 /* moms-workout.m4a in Resources */,
-				C0EDC00A0000000000000001 /* rock-my-shirt-off.m4a in Resources */,
-				C0EDC00B0000000000000001 /* slampe.m4a in Resources */,
 				C0EDC00C0000000000000001 /* synth-pop.m4a in Resources */,
-				C0EDC00D0000000000000001 /* synth-wave.m4a in Resources */,
-				C0EDC00E0000000000000001 /* technomania.m4a in Resources */,
-				C0EDC00F0000000000000001 /* vengeance-electro.m4a in Resources */,
-				C0EDC0100000000000000001 /* winning-the-race.m4a in Resources */,
 				C0EDC0110000000000000001 /* LICENSE.txt in Resources */,
 				ADBC9C78C12E2CE85A8A9699 /* WorkoutCelebration.json in Resources */,
 				DAA6215D14E413F8E24063CA /* _anatomy-research.md in Resources */,

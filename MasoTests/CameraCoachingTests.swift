@@ -752,16 +752,15 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertLessThan(plan.keptSeconds, 3)
     }
 
-    func testCutThresholdsMatchAutoCompleteAndMusicDefaultsToBraveryRun() {
+    func testCutThresholdsMatchAutoCompleteAndMusicDefaultsToHappyHappy() {
         let policy = CoachingAutoCompletePolicy()
         let planner = CoachingCutPlanner()
         XCTAssertEqual(planner.lockoutWaste, policy.lockoutIdle)
         XCTAssertEqual(planner.lostWaste, policy.lostDuration)
         XCTAssertEqual(planner.seatedWaste, policy.seatedDuration)
-        XCTAssertEqual(CoachingMusicTrack.catalog.count, 16)
-        XCTAssertEqual(CoachingMusicTrack.defaultID, "bravery-run")
-        XCTAssertEqual(CoachingMusicTrack.catalog.filter { $0.credit != nil }.map(\.id), ["rock-my-shirt-off"])
-        XCTAssertEqual(CoachingMusicTrack.catalog.first { $0.id == "rock-my-shirt-off" }?.credit, "Alex McCulloch / Pro Sensory")
+        XCTAssertEqual(CoachingMusicTrack.catalog.map(\.id), ["happy-happy", "synth-pop"])
+        XCTAssertEqual(CoachingMusicTrack.defaultID, "happy-happy")
+        XCTAssertTrue(CoachingMusicTrack.catalog.allSatisfy { $0.credit == nil })
     }
 
     private func captureSample(

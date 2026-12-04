@@ -138,24 +138,10 @@ struct CoachingMusicTrack: Identifiable, Equatable, Sendable {
     var credit: String?
 
     static let none = "none"
-    static let defaultID = "bravery-run"
+    static let defaultID = "happy-happy"
     static let catalog: [CoachingMusicTrack] = [
-        CoachingMusicTrack(id: "bravery-run", title: "Bravery Run", credit: nil),
         CoachingMusicTrack(id: "happy-happy", title: "Happy Happy HardPopCoreTastic", credit: nil),
-        CoachingMusicTrack(id: "aerobics-synth-wave", title: "Aerobics Synth Wave", credit: nil),
-        CoachingMusicTrack(id: "moms-workout", title: "Mom's Workout CD", credit: nil),
-        CoachingMusicTrack(id: "vengeance-electro", title: "Vengeance Electro", credit: nil),
-        CoachingMusicTrack(id: "rock-my-shirt-off", title: "Rock my shirt off", credit: "Alex McCulloch / Pro Sensory"),
-        CoachingMusicTrack(id: "action-track", title: "Action Track", credit: nil),
-        CoachingMusicTrack(id: "midnight-explosion", title: "Midnight Explosion", credit: nil),
-        CoachingMusicTrack(id: "synth-pop", title: "Synth pop with 4 on the floor", credit: nil),
-        CoachingMusicTrack(id: "bouncer", title: "Bouncer", credit: nil),
-        CoachingMusicTrack(id: "technomania", title: "Technomania101", credit: nil),
-        CoachingMusicTrack(id: "cyber-runner", title: "Cyber Runner", credit: nil),
-        CoachingMusicTrack(id: "slampe", title: "Slampe", credit: nil),
-        CoachingMusicTrack(id: "synth-wave", title: "Synth Wave", credit: nil),
-        CoachingMusicTrack(id: "winning-the-race", title: "Winning the Race", credit: nil),
-        CoachingMusicTrack(id: "midnight-drive", title: "Midnight Drive", credit: nil)
+        CoachingMusicTrack(id: "synth-pop", title: "Synth pop with 4 on the floor", credit: nil)
     ]
 
     static func fileURL(id: String) -> URL? {
