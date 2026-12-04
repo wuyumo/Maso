@@ -992,10 +992,14 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(instructions.count, 2)
         let workout = tracks[0]
         let card = tracks[1]
-        for instruction in instructions {
+        for raw in instructions {
+            guard let instruction = raw as? AVVideoCompositionInstruction else {
+                XCTFail("expected AVVideoCompositionInstruction")
+                continue
+            }
             let ids = Set(instruction.layerInstructions.map(\.trackID))
-            let hitsWorkout = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, workout.timeRange).duration, .zero) > 0
-            let hitsCard = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, card.timeRange).duration, .zero) > 0
+            let hitsWorkout = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, otherRange: workout.timeRange).duration, .zero) > 0
+            let hitsCard = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, otherRange: card.timeRange).duration, .zero) > 0
             if hitsWorkout {
                 XCTAssertTrue(ids.contains(workout.trackID))
                 XCTAssertFalse(ids.contains(card.trackID))
