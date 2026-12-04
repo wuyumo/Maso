@@ -211,7 +211,9 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .ascending, languageCode: "zh-Hans"), "往上推")
         XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .press, phase: .lockout, languageCode: "en"))
-        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .row, phase: .descending, languageCode: "en"))
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .descending, languageCode: "en"), "pull back")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .ascending, languageCode: "zh-Hans"), "缓慢放开")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
         XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .other, phase: .ascending, languageCode: "zh-Hans"))
         for movement in [CoachingMovement.squat, .lunge, .press, .curl, .hinge] {
             for phase in [CoachingRepPhase.descending, .ascending, .lockout] {
@@ -233,10 +235,11 @@ final class CameraCoachingTests: XCTestCase {
             previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
             cameraOn: false, repRecognized: true, hasExternalAudioRoute: true, resting: false,
             languageCode: "en", now: now))
-        XCTAssertNil(coach.utterance(
+        XCTAssertEqual(coach.utterance(
             previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
-            languageCode: "zh-Hans", now: now))
+            languageCode: "zh-Hans", now: now), "缓慢下降")
+        XCTAssertFalse(CoachingSpeechPolicy.decision(hasExternalAudioRoute: false).speak)
         XCTAssertNil(coach.utterance(
             previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .lost,
             cameraOn: true, repRecognized: false, hasExternalAudioRoute: true, resting: false,
@@ -957,6 +960,43 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(kept.clips.count, 1)
         XCTAssertEqual(kept.clips[0].end, 7, accuracy: 0.01)
         XCTAssertFalse(kept.offerFullRecording)
+    }
+
+    func testEdgeJointDoesNotStopAReadableRepAndARowCounts() {
+        var joints: [CoachingJoint: CoachingJointPoint] = [:]
+        for joint in CoachingMovement.squat.repJoints {
+            joints[joint] = CoachingJointPoint(x: 0.5, y: 0.5, confidence: 0.9)
+        }
+        joints[.leftAnkle] = CoachingJointPoint(x: 0.5, y: 0.01, confidence: 0.9)
+        XCTAssertTrue(CoachingPoseFraming.isUsable(
+            CoachingPoseFrame(personCount: 1, joints: joints), required: CoachingMovement.squat.repJoints))
+        joints[.leftAnkle] = CoachingJointPoint(x: 0.5, y: 0.01, confidence: 0.2)
+        XCTAssertFalse(CoachingPoseFraming.isUsable(
+            CoachingPoseFrame(personCount: 1, joints: joints), required: CoachingMovement.squat.repJoints))
+
+        func arms(straight: Bool) -> CoachingPoseFrame {
+            let wristY: Double = straight ? 0.25 : 0.62
+            let wristX: Double = straight ? 0.45 : 0.55
+            return CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: CoachingJointPoint(x: 0.40, y: 0.75, confidence: 0.95),
+                .rightShoulder: CoachingJointPoint(x: 0.60, y: 0.75, confidence: 0.95),
+                .leftElbow: CoachingJointPoint(x: 0.40, y: 0.55, confidence: 0.95),
+                .rightElbow: CoachingJointPoint(x: 0.60, y: 0.55, confidence: 0.95),
+                .leftWrist: CoachingJointPoint(x: straight ? 0.40 : 0.48, y: wristY, confidence: 0.95),
+                .rightWrist: CoachingJointPoint(x: straight ? 0.60 : wristX, y: wristY, confidence: 0.95)
+            ])
+        }
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 4_000)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: true), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: false), now: start.addingTimeInterval(0.5)).signal, .working)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: true), now: start.addingTimeInterval(1.1)).count, 1)
+        var coach = CoachingVoiceCoach()
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .hinge, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start), "髋后坐")
+        XCTAssertFalse(CoachingSpeechPolicy.decision(hasExternalAudioRoute: false).speak)
     }
 
     func testHistoryPlaybackUsesTheStoredCut() {

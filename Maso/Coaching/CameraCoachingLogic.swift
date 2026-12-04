@@ -264,11 +264,11 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         languageCode: String,
         now: Date
     ) -> String? {
-        let speak = cameraOn && repRecognized && !resting
+        let visible = cameraOn && repRecognized && !resting
             && signal != .lost && signal != .seated
-            && CoachingSpeechPolicy.decision(hasExternalAudioRoute: hasExternalAudioRoute).speak
+        _ = hasExternalAudioRoute
         defer { self.phase = phase }
-        guard speak else { return nil }
+        guard visible else { return nil }
         if let number = CoachingRepAnnouncer.announcement(
             previousCount: previousCount, count: count, cameraOn: true, repRecognized: true,
             hasExternalAudioRoute: true, languageCode: languageCode) {
@@ -298,7 +298,9 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         case (.curl, .ascending): return zh ? "缓慢放下" : "lower slowly"
         case (.hinge, .descending): return zh ? "髋后坐" : "hips back"
         case (.hinge, .ascending): return zh ? "站直" : "stand tall"
-        case (_, .lockout), (.row, _), (.other, _): return nil
+        case (.row, .descending): return zh ? "向后拉" : "pull back"
+        case (.row, .ascending): return zh ? "缓慢放开" : "release slowly"
+        case (_, .lockout), (.other, _): return nil
         }
     }
 
@@ -997,18 +999,18 @@ extension CoachingMovement {
     /// Row and unrecognized movements are not auto-counted in v1.
     var countsCameraReps: Bool {
         switch self {
-        case .squat, .lunge, .press, .curl, .hinge: return true
-        case .row, .other: return false
+        case .squat, .lunge, .press, .curl, .hinge, .row: return true
+        case .other: return false
         }
     }
 
     var repJoints: [CoachingJoint] {
         switch self {
-        case .press, .curl:
+        case .press, .curl, .row:
             return [.leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftWrist, .rightWrist]
         case .squat, .lunge, .hinge:
             return [.leftShoulder, .rightShoulder, .leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle]
-        case .row, .other:
+        case .other:
             return []
         }
     }
@@ -1016,12 +1018,11 @@ extension CoachingMovement {
 
 enum CoachingPoseFraming {
     static func isUsable(_ frame: CoachingPoseFrame, required: [CoachingJoint], minimumConfidence: Double = 0.65, edgeMargin: Double = 0.04) -> Bool {
+        _ = edgeMargin
         guard frame.personCount == 1 else { return false }
         for joint in required {
             guard let point = frame.joints[joint], point.confidence >= minimumConfidence else { return false }
-            if point.x < edgeMargin || point.x > 1 - edgeMargin || point.y < edgeMargin || point.y > 1 - edgeMargin {
-                return false
-            }
+            if point.x < -0.05 || point.x > 1.05 || point.y < -0.05 || point.y > 1.05 { return false }
         }
         return true
     }
@@ -1056,7 +1057,8 @@ struct CoachingRepCounter: Sendable {
         case .press: updatePress(frame, now: now)
         case .curl: updateCurl(frame, now: now)
         case .hinge: updateHinge(frame, now: now)
-        case .row, .other: break
+        case .row: updateRow(frame, now: now)
+        case .other: break
         }
         // A squat or hinge held at the bottom also bends the hips and knees.
         // Only call that seated rest after the lifter has stood back up.
@@ -1084,6 +1086,12 @@ struct CoachingRepCounter: Sendable {
     }
 
     private mutating func updateCurl(_ frame: CoachingPoseFrame, now: Date) {
+        guard let angle = bilateralElbow(frame) else { return }
+        cycle(isLockout: angle > 155, isDescending: angle < 120, isDepth: angle < 80, now: now)
+    }
+
+    /// A row is an elbow bend with the same depth gate as a curl. Shoulders stay readable.
+    private mutating func updateRow(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
         cycle(isLockout: angle > 155, isDescending: angle < 120, isDepth: angle < 80, now: now)
     }

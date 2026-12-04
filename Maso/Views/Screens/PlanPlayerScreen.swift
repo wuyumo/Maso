@@ -141,6 +141,7 @@ struct PlanPlayerScreen: View {
     @State private var formEngine = FormCueEngine()
     @State private var repCounter = CoachingRepCounter()
     @State private var voiceCoach = CoachingVoiceCoach()
+    @State private var cameraGuidance: String?
     @State private var repPolicy = CoachingAutoCompletePolicy()
     @State private var liveRepCount = 0
     @State private var autoCompletedSetKey: String?
@@ -1214,6 +1215,7 @@ struct PlanPlayerScreen: View {
     private func resetRepTracking() {
         repCounter.reset()
         voiceCoach = CoachingVoiceCoach()
+        cameraGuidance = nil
         repPolicy.reset()
         liveRepCount = 0
         autoCompletedSetKey = nil
@@ -1286,6 +1288,7 @@ struct PlanPlayerScreen: View {
 
     private func announceCameraCoach(previous: Int, observation: CoachingRepObservation, movement: CoachingMovement, now: Date) {
         let recognized = observation.signal != .lost && coachingCamera.personCount == 1
+        let route = CoachingAudioRoute.currentHasExternalOutput
         guard let phrase = voiceCoach.utterance(
             previousCount: previous,
             count: observation.count,
@@ -1294,11 +1297,16 @@ struct PlanPlayerScreen: View {
             signal: observation.signal,
             cameraOn: true,
             repRecognized: recognized,
-            hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput,
+            hasExternalAudioRoute: route,
             resting: false,
             languageCode: LanguageManager.currentLanguageCode,
             now: now
-        ) else { return }
+        ) else {
+            cameraGuidance = nil
+            return
+        }
+        cameraGuidance = phrase
+        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: route).speak else { return }
         SpeechManager.shared.speak(
             steps: [phrase],
             locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
@@ -1762,8 +1770,15 @@ struct PlanPlayerScreen: View {
 
     private func cameraDemoChrome(_ exercise: Exercise, seg: Segment) -> some View {
         let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
+        let guidance = cameraGuidance
         return cameraHeadingChrome(exercise: exercise, stepId: seg.stepId) {
-            if let cue, !cue.title.isEmpty {
+            if let guidance, !guidance.isEmpty {
+                Text(verbatim: guidance)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(MasoColor.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("workout.camera.guidance")
+            } else if let cue, !cue.title.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(cue.title)
                         .font(.system(size: 13, weight: .bold))
