@@ -27,6 +27,10 @@ final class CoachingCameraController: NSObject, ObservableObject,
 
     /// False as soon as the user taps stop, including before the movie file closes.
     private let recordingWanted = OSAllocatedUnfairLock(initialState: false)
+    private let requestedZoom = OSAllocatedUnfairLock(initialState: CGFloat(1))
+    private var pinchTracking = false
+    private var pinchOrigin: CGFloat = 1
+    @Published private(set) var zoomFactor: CGFloat = 1
     private let sessionQueue = DispatchQueue(label: "maso.camera-coaching.session")
     private let visionQueue = DispatchQueue(label: "maso.camera-coaching.vision")
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -180,6 +184,41 @@ final class CoachingCameraController: NSObject, ObservableObject,
             return
         }
         session.addInput(input)
+        applyRequestedZoom(on: device)
+    }
+
+    /// Two-finger scale is relative to 1 at the start of the pinch.
+    func updatePinch(scale: CGFloat) {
+        if !pinchTracking {
+            pinchTracking = true
+            pinchOrigin = requestedZoom.withLock { $0 }
+        }
+        requestedZoom.withLock { $0 = pinchOrigin * scale }
+        sessionQueue.async { [weak self] in self?.applyRequestedZoom() }
+    }
+
+    func endPinch() {
+        pinchTracking = false
+    }
+
+    private func applyRequestedZoom(on explicit: AVCaptureDevice? = nil) {
+        guard let device = explicit ?? session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first?.device else { return }
+        let requested = requestedZoom.withLock { $0 }
+        let clamped = CoachingCameraZoom.clamped(
+            requested,
+            deviceMinimum: device.minAvailableVideoZoomFactor,
+            deviceMaximum: device.activeFormat.videoMaxZoomFactor)
+        if requested != clamped { requestedZoom.withLock { $0 = clamped } }
+        guard abs(device.videoZoomFactor - clamped) > 0.001 else {
+            Task { @MainActor in self.zoomFactor = clamped }
+            return
+        }
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = clamped
+            device.unlockForConfiguration()
+            Task { @MainActor in self.zoomFactor = clamped }
+        } catch {}
     }
 
     nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {

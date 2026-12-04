@@ -768,6 +768,21 @@ enum CameraSessionLayout {
     }
 }
 
+/// Pinch zoom is applied on the capture device, so the preview and the movie share one crop.
+enum CoachingCameraZoom {
+    static let minimum: CGFloat = 1
+    static let preferredMaximum: CGFloat = 5
+    static let recordingUsesDeviceZoom = true
+
+    static func clamped(_ factor: CGFloat, deviceMinimum: CGFloat = 1, deviceMaximum: CGFloat) -> CGFloat {
+        let lower = max(minimum, deviceMinimum.isFinite ? deviceMinimum : minimum)
+        let hardwareMax = deviceMaximum.isFinite ? deviceMaximum : lower
+        let upper = max(lower, min(preferredMaximum, hardwareMax))
+        guard factor.isFinite else { return lower }
+        return min(upper, max(lower, factor))
+    }
+}
+
 enum CameraSessionParameterSummary {
     /// Camera-on entry. Total sets only. Duration fills the reps slot when reps are absent.
     static func text(setNumber: Int, totalSets: Int, reps: Int?, weight: String?, duration: String?, languageCode: String = LanguageManager.currentLanguageCode) -> String {

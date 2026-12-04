@@ -890,6 +890,13 @@ struct PlanPlayerScreen: View {
         }
         .environment(\.cameraCoachingGlass, cameraOn)
         .preferredColorScheme(cameraOn ? .dark : nil)
+        .applyIf(cameraOn) { view in
+            view.simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { scale in coachingCamera.updatePinch(scale: scale) }
+                    .onEnded { _ in coachingCamera.endPinch() }
+            )
+        }
         .onAppear {
             if cameraStageEnabled { cameraChromeHeld = true }
             let camera = coachingCamera

@@ -471,6 +471,12 @@ final class CameraCoachingTests: XCTestCase {
             "60 kg、8 个 reps、3 个 sets")
         XCTAssertTrue(CameraSessionLayout.cameraRestUsesExerciseParameterChip)
         XCTAssertTrue(CameraSessionLayout.poseDrawsAboveCameraCard)
+        XCTAssertTrue(CoachingCameraZoom.recordingUsesDeviceZoom)
+        XCTAssertEqual(CoachingCameraZoom.clamped(0.2, deviceMaximum: 10), 1)
+        XCTAssertEqual(CoachingCameraZoom.clamped(8, deviceMaximum: 10), 5)
+        XCTAssertEqual(CoachingCameraZoom.clamped(3, deviceMaximum: 2), 2)
+        XCTAssertEqual(CoachingCameraZoom.clamped(2.5, deviceMaximum: 10), 2.5)
+        XCTAssertEqual(CoachingCameraZoom.clamped(.nan, deviceMaximum: 10), 1)
         let portrait = CoachingPoseProjector.viewPoint(
             normalizedX: 0.5, normalizedY: 0.5,
             buffer: CGSize(width: 720, height: 1280), view: CGSize(width: 390, height: 844), mirrored: false)
