@@ -546,7 +546,7 @@ enum CameraSessionLayout {
     /// Camera-on top time and live reps, including colon, slash, and the second number.
     static let cameraOnTopReadoutColorName = "MasoColor.text"
     /// Camera-on exercise video and demo. The glass card is separate.
-    static let cameraDemoOpacity: Double = 0.30
+    static let cameraDemoOpacity: Double = 0.70
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
     /// The camera-on demo must not paint a color fill behind the video.
