@@ -222,6 +222,8 @@ struct SetRecord: Identifiable, Hashable, Codable, Sendable {
     /// Camera-coaching clip for this set, relative to Documents. Nil when the set was not recorded.
     /// The file is the camera only; the player UI is not burned in. Missing on older records.
     var coachingVideoRelativePath: String? = nil
+    /// Whole-session camera files, in recording order. The same list is stored on each set of that session.
+    var coachingSessionVideoPaths: [String]? = nil
     var hasConfirmedSixRM: Bool {
         sixRMReference?.protocolID == "bench-press-6rm-2013-v1" && reps == 6
             && weight == sixRMReference?.kilograms && (weight ?? 0) > 0

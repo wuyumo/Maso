@@ -145,6 +145,9 @@ final class CoachingWorkoutFootage: ObservableObject {
         camera.startRecording(to: url, relativePath: relative)
     }
 
+    /// Export keeps the camera files so history can open them later. A later recording still drops files older than a week.
+    static let retainsFilesAfterExport = true
+
     func deleteRawFiles() {
         for fragment in fragments {
             try? FileManager.default.removeItem(at: fragment.url)
@@ -565,7 +568,7 @@ struct WorkoutVideoExportSheet: View {
         Task {
             do {
                 let url = try await handle.export(composition, item: item)
-                if clipURLs.isEmpty { footage.deleteRawFiles() }
+                if !CoachingWorkoutFootage.retainsFilesAfterExport && clipURLs.isEmpty { footage.deleteRawFiles() }
                 exporting = false
                 shareURL = url
             } catch is CancellationError {

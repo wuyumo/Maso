@@ -213,8 +213,11 @@ struct WorkoutSessionReportScreen: View {
     }
 
     private var historyClipURLs: [URL] {
-        let ordered = records.sorted { $0.performedAt < $1.performedAt }.map(\.coachingVideoRelativePath)
-        return WorkoutHistoryVideo.clipURLs(paths: ordered) { path in
+        let ordered = records.sorted { $0.performedAt < $1.performedAt }
+        return WorkoutHistoryVideo.clipURLs(
+            paths: ordered.map(\.coachingVideoRelativePath),
+            sessionPaths: ordered.compactMap(\.coachingSessionVideoPaths)
+        ) { path in
             guard let url = CoachingRecordingStore.fileURL(relativePath: path) else { return false }
             return FileManager.default.fileExists(atPath: url.path)
         }

@@ -531,6 +531,11 @@ enum CoachingPoseProjector {
 enum CoachingRecordingStore {
     static let directoryName = "CameraCoaching"
 
+    static func relativePath(forFile url: URL) -> String? {
+        let relative = "\(directoryName)/\(url.lastPathComponent)"
+        return fileURL(relativePath: relative) == nil ? nil : relative
+    }
+
     static func relativePath(setKey: String) -> String {
         let safeScalars = setKey.unicodeScalars.map { scalar -> Character in
             if CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_" {
@@ -1458,14 +1463,40 @@ struct CoachingCutClip: Identifiable, Equatable, Sendable {
 enum WorkoutHistoryVideo: Equatable, Sendable {
     case exportSheet
 
-    static func entry(paths: [String?], fileExists: (String) -> Bool) -> WorkoutHistoryVideo? {
-        clipURLs(paths: paths, fileExists: fileExists).isEmpty ? nil : .exportSheet
+    static func entry(paths: [String?], sessionPaths: [[String]] = [], fileExists: (String) -> Bool) -> WorkoutHistoryVideo? {
+        clipURLs(paths: paths, sessionPaths: sessionPaths, fileExists: fileExists).isEmpty ? nil : .exportSheet
     }
 
-    static func clipURLs(paths: [String?], fileExists: (String) -> Bool) -> [URL] {
-        paths.compactMap { path in
-            guard let path, let url = CoachingRecordingStore.fileURL(relativePath: path), fileExists(path) else { return nil }
+    /// The history report shows the button. The finish report does not.
+    static func showsOnHistoryReport(isHistory: Bool, paths: [String?], sessionPaths: [[String]] = [], fileExists: (String) -> Bool) -> Bool {
+        isHistory && entry(paths: paths, sessionPaths: sessionPaths, fileExists: fileExists) != nil
+    }
+
+    static func orderedPaths(setPaths: [String?], sessionPaths: [[String]]) -> [String] {
+        var ordered: [String] = []
+        if let list = sessionPaths.first(where: { !$0.isEmpty }) {
+            for path in list where !ordered.contains(path) { ordered.append(path) }
+        }
+        for path in setPaths.compactMap({ $0 }) where !ordered.contains(path) { ordered.append(path) }
+        return ordered
+    }
+
+    static func clipURLs(paths: [String?], sessionPaths: [[String]] = [], fileExists: (String) -> Bool) -> [URL] {
+        orderedPaths(setPaths: paths, sessionPaths: sessionPaths).compactMap { path in
+            guard let url = CoachingRecordingStore.fileURL(relativePath: path), fileExists(path) else { return nil }
             return url
+        }
+    }
+}
+
+enum CoachingSessionVideoAttachment {
+    static func applying(paths: [String], sessionID: String, to records: [SetRecord]) -> [SetRecord] {
+        guard !paths.isEmpty else { return records }
+        return records.map { record in
+            guard record.workoutSessionID == sessionID else { return record }
+            var copy = record
+            copy.coachingSessionVideoPaths = paths
+            return copy
         }
     }
 }

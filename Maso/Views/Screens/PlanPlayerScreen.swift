@@ -606,7 +606,10 @@ struct PlanPlayerScreen: View {
         .onChange(of: store.plan, initial: true) { _, _ in store.refreshLoadSuggestions(using: data) }
         .onChange(of: store.session?.completed == true) { _, isCompleted in
             if !isCompleted { planSaveDecisionMade = false }
-            if isCompleted { stopWorkoutRecording() }
+            if isCompleted {
+            stopWorkoutRecording()
+            attachSessionRecording()
+        }
         }
         .onChange(of: store.workoutSessionID) { old, new in
             guard let new, new != old, store.session?.completed != true else { return }
@@ -1167,6 +1170,16 @@ struct PlanPlayerScreen: View {
             return
         }
         _ = coachingCamera.activeRelativePath
+        attachSessionRecording()
+    }
+
+    /// The session movie is not stored on the set unless we copy its file paths here.
+    private func attachSessionRecording() {
+        guard let sessionID = store.workoutSessionID else { return }
+        let paths = CoachingWorkoutFootage.shared.fragments.compactMap {
+            CoachingRecordingStore.relativePath(forFile: $0.url)
+        }
+        data.attachCoachingSessionVideos(sessionID: sessionID, paths: paths)
     }
 
     /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.

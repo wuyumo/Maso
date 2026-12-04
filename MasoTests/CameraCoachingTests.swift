@@ -970,6 +970,25 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(WorkoutHistoryVideo.entry(paths: [nil, nil], fileExists: { _ in true }))
         XCTAssertNil(WorkoutHistoryVideo.entry(paths: ["../secret.mov", "/tmp/a.mov"], fileExists: { _ in true }))
         XCTAssertNil(WorkoutHistoryVideo.entry(paths: [saved], fileExists: { _ in false }))
+        let sessionFile = "CameraCoaching/session-today.mov"
+        XCTAssertEqual(
+            WorkoutHistoryVideo.entry(paths: [nil], sessionPaths: [[sessionFile]], fileExists: { $0 == sessionFile }),
+            .exportSheet)
+        XCTAssertFalse(WorkoutHistoryVideo.showsOnHistoryReport(
+            isHistory: false, paths: [nil], sessionPaths: [[sessionFile]], fileExists: { _ in true }))
+        XCTAssertTrue(WorkoutHistoryVideo.showsOnHistoryReport(
+            isHistory: true, paths: [nil], sessionPaths: [[sessionFile]], fileExists: { $0 == sessionFile }))
+        XCTAssertTrue(CoachingWorkoutFootage.retainsFilesAfterExport)
+        var recorded = SetRecord(id: "set-1", exerciseId: "squat", exerciseName: "Squat", category: .strength, reps: 5, performedAt: Date())
+        recorded.workoutSessionID = "today"
+        var other = SetRecord(id: "set-2", exerciseId: "curl", exerciseName: "Curl", category: .strength, reps: 8, performedAt: Date())
+        other.workoutSessionID = "other"
+        let attached = CoachingSessionVideoAttachment.applying(paths: [sessionFile], sessionID: "today", to: [recorded, other])
+        XCTAssertEqual(attached[0].coachingSessionVideoPaths, [sessionFile])
+        XCTAssertNil(attached[1].coachingSessionVideoPaths)
+        XCTAssertEqual(
+            CoachingRecordingStore.relativePath(forFile: URL(fileURLWithPath: "/tmp/CameraCoaching/session-today.mov")),
+            sessionFile)
         let first = URL(fileURLWithPath: "/tmp/a.mov")
         let second = URL(fileURLWithPath: "/tmp/b.mov")
         let stitched = CoachingWorkoutVideoAssembler.pieces(fileURLs: [first, second], durations: [4, 6])

@@ -1361,6 +1361,13 @@ final class DataStore {
         }
     }
 
+    func attachCoachingSessionVideos(sessionID: String, paths: [String]) {
+        let next = CoachingSessionVideoAttachment.applying(paths: paths, sessionID: sessionID, to: sets)
+        guard next != sets else { return }
+        sets = next
+        save()
+    }
+
     private func deleteCoachingVideo(_ record: SetRecord) {
         guard let path = record.coachingVideoRelativePath else { return }
         CoachingRecordingStore.delete(relativePath: path)
@@ -1375,6 +1382,11 @@ final class DataStore {
            pending.stepID == record.stepID, pending.setNumber == record.setNumber {
             record.coachingVideoRelativePath = pending.path
             pendingCoachingClip = nil
+        }
+        if let sessionID = record.workoutSessionID,
+           let paths = sets.first(where: { $0.workoutSessionID == sessionID })?.coachingSessionVideoPaths,
+           !paths.isEmpty {
+            record.coachingSessionVideoPaths = paths
         }
         // workout_day_first: 当这条 set 让"有训练记录的日历日"集合首次新增这一天时, 报一次
         // (drives 留存"returned" 信号). 用插入前后的 distinct-day count 判断, 无 PII.
