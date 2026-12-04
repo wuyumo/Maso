@@ -67,6 +67,7 @@ struct ShareCardFooter: View {
     var qrSize: CGFloat = ShareLayout.footerQRSize
     var photo: UIImage? = nil
     var photoSelectionID: String? = nil
+    var callToAction: String? = nil
     private var visiblePhoto: UIImage? {
         if let photoSelectionID, selection?.includes(photoSelectionID) == false { return nil }
         return photo
@@ -98,6 +99,12 @@ struct ShareCardFooter: View {
                         .environment(\.layoutDirection, contentDirection)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("share.footer.brand")
+                    if let callToAction {
+                        Text(callToAction)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MasoColor.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
                 if let photo = visiblePhoto {

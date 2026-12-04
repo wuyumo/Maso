@@ -549,6 +549,16 @@ enum CameraSessionLayout {
     static let cameraDemoOpacity: Double = 0.70
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
+    /// Camera-on demo maps Rec.709 luma to alpha instead of one flat fade.
+    static let cameraDemoUsesLumaKey = true
+    static let cameraDemoLumaAlphaAtBlack: Double = 0.18
+    static let cameraDemoLumaAlphaAtWhite: Double = 0.95
+    /// Smoothstep from black (see-through) to white (solid). `luma` is 0...1.
+    static func cameraDemoAlpha(luma: Double) -> Double {
+        let t = min(1, max(0, luma))
+        let smooth = t * t * (3 - 2 * t)
+        return cameraDemoLumaAlphaAtBlack + (cameraDemoLumaAlphaAtWhite - cameraDemoLumaAlphaAtBlack) * smooth
+    }
     /// The camera-on demo must not paint a color fill behind the video.
     static let cameraDemoShowsColorBackdrop = false
     /// The demo no longer copies `cameraCardOpacity`.

@@ -449,6 +449,17 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(prescribedStepLine(varied, languageCode: "en"), "38/40 kg, 12/10 reps, 2 sets")
         let timed = PlanStep(id: "plank", exerciseId: "plank", sets: 4, duration: 45)
         XCTAssertEqual(prescribedStepLine(timed, languageCode: "zh-Hans"), "45s、4 个 sets")
+        let record = SetRecord(id: "set", exerciseId: "squat", exerciseName: "Squat", category: .strength,
+                               weight: 60, reps: 8, duration: nil, performedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        let payload = WorkoutShareLink.qrPayload(records: [record], workoutName: "Legs")
+        XCTAssertTrue(WorkoutShareLink.carriesPlan(payload))
+        XCTAssertTrue(payload.contains("#ps="))
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: true, languageCode: "zh-Hans"), "扫描获取同一训练计划 →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: true, languageCode: "en"), "Scan for the same routine →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "zh-Hans"), "扫描下载 Masso →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "en"), "Scan to download Masso →")
+        XCTAssertFalse(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "en").contains("same routine"))
+        XCTAssertEqual(WorkoutShareLink.exerciseNames(["Squat", "Row", "Squat"]), ["Squat", "Row"])
     }
 
     func testCameraStageStaysUpDuringRestAndDropsWhenTheSessionEnds() {
@@ -564,6 +575,12 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.text")
         XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
         XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.70)
+        XCTAssertTrue(CameraSessionLayout.cameraDemoUsesLumaKey)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(luma: 0), 0.18, accuracy: 0.0001)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(luma: 1), 0.95, accuracy: 0.0001)
+        let quarter = CameraSessionLayout.cameraDemoAlpha(luma: 0.25)
+        let linearQuarter = 0.18 + (0.95 - 0.18) * 0.25
+        XCTAssertLessThan(quarter, linearQuarter)
         XCTAssertFalse(CameraSessionLayout.cameraDemoShowsColorBackdrop)
         XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraDemoOpacity)

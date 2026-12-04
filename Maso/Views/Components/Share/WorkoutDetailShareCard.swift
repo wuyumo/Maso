@@ -141,6 +141,11 @@ struct WorkoutDetailShareCard: View {
         String(format: NSLocalizedString("Volume %@", comment: "total lifted volume — %@ = kg/lb"), WeightUnitProvider.current.label)
     }
 
+    private var shareCallToAction: String? {
+        guard qrPayload != nil else { return nil }
+        return WorkoutShareLink.callToAction(carriesPlan: WorkoutShareLink.carriesPlan(qrPayload ?? ""), languageCode: LanguageManager.currentLanguageCode)
+    }
+
     /// Selfie exports use the magazine cover. Excluding the photo returns the detailed card.
     private var coverPhoto: UIImage? {
         if selection?.includes("workout-photo") == false { return nil }
@@ -158,7 +163,9 @@ struct WorkoutDetailShareCard: View {
                     volumeLabel: volumeLabel,
                     volumeTitle: volumeTitle,
                     durationLabel: durationLabel,
+                    exerciseNames: WorkoutShareLink.exerciseNames(detail.map(\.name)),
                     qrPayload: qrPayload,
+                    callToAction: shareCallToAction,
                     onTapAddPhoto: onTapAddPhoto)
             } else {
                 detailedCard
@@ -246,7 +253,7 @@ struct WorkoutDetailShareCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // QR 放大到 104pt — 分享卡被转发/压缩后仍能扫 (审查发现 76pt 在重压缩后密度不足).
-            ShareCardFooter(qrPayload: qrPayload, qrSize: footerQRSize, photo: userPhoto, photoSelectionID: "workout-photo")
+            ShareCardFooter(qrPayload: qrPayload, qrSize: footerQRSize, photo: userPhoto, photoSelectionID: "workout-photo", callToAction: shareCallToAction)
         }
         .background(MasoColor.background)
     }
@@ -273,6 +280,26 @@ struct WorkoutDetailShareCard: View {
     }
 }
 
+enum WorkoutShareLink {
+    static func qrPayload(records: [SetRecord], workoutName: String?) -> String {
+        SessionMuscleReport.planQRPayload(records: records, workoutName: workoutName) ?? MasoLinks.appStore
+    }
+
+    static func carriesPlan(_ payload: String) -> Bool { payload.contains("#ps=") }
+
+    static func callToAction(carriesPlan: Bool, languageCode: String) -> String {
+        if carriesPlan {
+            return languageCode.hasPrefix("zh") ? "扫描获取同一训练计划 →" : "Scan for the same routine →"
+        }
+        return languageCode.hasPrefix("zh") ? "扫描下载 Masso →" : "Scan to download Masso →"
+    }
+
+    static func exerciseNames(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        return names.filter { seen.insert($0).inserted }
+    }
+}
+
 /// Magazine cover for a finished workout that has a selfie. The no-photo card stays detailed.
 private struct WorkoutPhotoCoverCard: View {
     let photo: UIImage
@@ -282,7 +309,9 @@ private struct WorkoutPhotoCoverCard: View {
     let volumeLabel: String
     let volumeTitle: String
     let durationLabel: String
+    let exerciseNames: [String]
     let qrPayload: String?
+    let callToAction: String?
     var onTapAddPhoto: (() -> Void)? = nil
 
     var body: some View {
@@ -354,12 +383,25 @@ private struct WorkoutPhotoCoverCard: View {
                         coverChip("\(setCount) \(NSLocalizedString("Sets", comment: "").uppercased())")
                         coverChip("\(volumeLabel) \(volumeTitle.uppercased())")
                     }
+                    if !exerciseNames.isEmpty {
+                        Text(exerciseNames.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(MasoColor.textDim)
+                            .lineLimit(3)
+                            .accessibilityIdentifier("share.cover.exercises")
+                    }
                     HStack(spacing: 10) {
                         MasoMarkIcon(color: MasoColor.accent).frame(width: 32, height: 32)
                         Text(verbatim: "MASSO")
                             .font(.system(size: 13, weight: .heavy))
                             .tracking(2)
                             .foregroundStyle(MasoColor.text)
+                    }
+                    if let callToAction {
+                        Text(callToAction)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MasoColor.textDim)
+                            .accessibilityIdentifier("share.cover.cta")
                     }
                 }
                 Spacer(minLength: 8)
@@ -421,11 +463,12 @@ struct RecordedWorkoutShareCard: View {
     var body: some View {
         let snapshot = RecordedWorkoutShareSnapshot(data: data, session: session)
         let date = session.firstPerformedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute().locale(LanguageManager.currentLocale))
+        let payload = WorkoutShareLink.qrPayload(records: snapshot.records, workoutName: session.planName)
         WorkoutDetailShareCard(dateLabel: date, planName: session.planName ?? NSLocalizedString("Free workout", comment: ""),
             muscles: snapshot.muscles, detail: snapshot.detail, setCount: snapshot.records.count,
             totalVolumeKg: snapshot.volumeKg,
             durationLabel: MassoDurationFormatter.sleep(Double(snapshot.durationMinutes), locale: LanguageManager.currentLocale),
-            qrPayload: MasoLinks.appStore, userPhoto: userPhoto, onTapAddPhoto: onTapAddPhoto,
+            qrPayload: payload, userPhoto: userPhoto, onTapAddPhoto: onTapAddPhoto,
             recordedSets: snapshot.records, footerQRSize: 64)
     }
 }

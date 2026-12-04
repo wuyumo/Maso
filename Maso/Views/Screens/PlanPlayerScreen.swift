@@ -1491,9 +1491,10 @@ struct PlanPlayerScreen: View {
                 exercise: exercise,
                 playbackEnabled: !coachingCamera.isRecording,
                 contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
-                mediaOpacity: CGFloat(CameraSessionLayout.cameraDemoOpacity),
-                segmentPeople: true,
-                showsColorBackdrop: CameraSessionLayout.cameraDemoShowsColorBackdrop
+                mediaOpacity: CameraSessionLayout.cameraDemoUsesLumaKey ? 1 : CGFloat(CameraSessionLayout.cameraDemoOpacity),
+                segmentPeople: !CameraSessionLayout.cameraDemoUsesLumaKey,
+                showsColorBackdrop: CameraSessionLayout.cameraDemoShowsColorBackdrop,
+                lumaKeyedOpacity: CameraSessionLayout.cameraDemoUsesLumaKey
             )
             .frame(width: side, height: side)
             .clipShape(UnevenRoundedRectangle(

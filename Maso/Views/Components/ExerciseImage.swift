@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import CoreImage
 import ImageIO
 import Vision
 
@@ -172,6 +173,8 @@ struct FullBleedExerciseImage: View {
     var segmentPeople = false
     /// Camera-on card passes false so the live preview is not covered by a color fill.
     var showsColorBackdrop = true
+    /// Camera-on card. Dark pixels stay see-through; light pixels stay solid.
+    var lumaKeyedOpacity = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -204,9 +207,9 @@ struct FullBleedExerciseImage: View {
                 case .approvedMotion:
                     if let url = motionURL {
                         if url.pathExtension.lowercased() == "gif" {
-                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity)
+                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: lumaKeyedOpacity ? 1 : mediaOpacity, lumaKeyed: lumaKeyedOpacity)
                         } else {
-                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: mediaOpacity, segmentPeople: segmentPeople)
+                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: lumaKeyedOpacity ? 1 : mediaOpacity, segmentPeople: segmentPeople && !lumaKeyedOpacity, lumaKeyed: lumaKeyedOpacity)
                         }
                     }
                 case .approvedPoster:
@@ -215,8 +218,8 @@ struct FullBleedExerciseImage: View {
                     }
                 case .legacyFrames:
                     if let folder = exercise.imageFolder {
-                        CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
-                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
+                            CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
+                            .applyIf(!lumaKeyedOpacity && mediaOpacity < 1) { $0.opacity(mediaOpacity) }
                     }
                 case .youtubeThumbnail:
                     if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
@@ -262,12 +265,50 @@ struct FullBleedExerciseImage: View {
 
     @ViewBuilder
     private func demoPhoto(_ image: UIImage) -> some View {
-        if segmentPeople {
+        if lumaKeyedOpacity {
+            ExerciseAspectFillPhoto(image: CameraDemoLumaKey.uiImage(image), contentMode: contentMode)
+        } else if segmentPeople {
             SegmentedExercisePhoto(image: image, contentMode: contentMode)
         } else {
             ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
                 .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
         }
+    }
+}
+
+enum CameraDemoLumaKey {
+    private static let context = CIContext(options: [.workingColorSpace: NSNull()])
+    private static let kernel: CIColorKernel? = CIColorKernel(source: """
+        kernel vec4 cameraLuma(__sample image, float blackA, float whiteA) {
+            float y = dot(image.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float t = clamp(y, 0.0, 1.0);
+            float smooth = t * t * (3.0 - 2.0 * t);
+            float a = mix(blackA, whiteA, smooth);
+            float srcA = max(image.a, 0.001);
+            vec3 rgb = image.rgb / srcA;
+            return premultiply(vec4(rgb, a));
+        }
+        """)
+
+    static func image(_ input: CIImage) -> CIImage {
+        guard let kernel else { return input }
+        return kernel.apply(extent: input.extent, arguments: [
+            input,
+            CameraSessionLayout.cameraDemoLumaAlphaAtBlack,
+            CameraSessionLayout.cameraDemoLumaAlphaAtWhite
+        ]) ?? input
+    }
+
+    static func uiImage(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let output = self.image(CIImage(cgImage: cg))
+        guard let rendered = context.createCGImage(output, from: output.extent) else { return image }
+        return UIImage(cgImage: rendered, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    static func cgImage(_ image: CGImage) -> CGImage {
+        let output = self.image(CIImage(cgImage: image))
+        return context.createCGImage(output, from: output.extent) ?? image
     }
 }
 
