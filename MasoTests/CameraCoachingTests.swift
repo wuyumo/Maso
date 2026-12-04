@@ -158,6 +158,103 @@ final class CameraCoachingTests: XCTestCase {
             hasExternalAudioRoute: true, languageCode: "zh-Hans"), "一")
     }
 
+    func testMidRepCuesFollowThePhaseAndLeaveTheCountAlone() {
+        var coach = CoachingVoiceCoach()
+        let start = Date(timeIntervalSince1970: 9_000)
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start), "lower slowly")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.25)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.8)), "push up")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4)), "one")
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(2)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance)), "nice")
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance + 1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance + CoachingVoiceCoach.encouragementGap)), "nice")
+
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .descending, languageCode: "en"), "sit down slowly")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .ascending, languageCode: "en"), "stand up")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .ascending, languageCode: "zh-Hans"), "站起来")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .descending, languageCode: "zh-Hans"), "缓慢下蹲")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .ascending, languageCode: "en"), "stand up")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .ascending, languageCode: "en"), "lower slowly")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .descending, languageCode: "zh-Hans"), "髋后坐")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .ascending, languageCode: "en"), "stand tall")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .ascending, languageCode: "zh-Hans"), "往上推")
+        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .press, phase: .lockout, languageCode: "en"))
+        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .row, phase: .descending, languageCode: "en"))
+        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .other, phase: .ascending, languageCode: "zh-Hans"))
+        for movement in [CoachingMovement.squat, .lunge, .press, .curl, .hinge] {
+            for phase in [CoachingRepPhase.descending, .ascending, .lockout] {
+                let line = CoachingVoiceCoach.phaseCue(movement: movement, phase: phase, languageCode: "en") ?? ""
+                XCTAssertFalse(line.localizedCaseInsensitiveContains("get ready"))
+                XCTAssertFalse(line.localizedCaseInsensitiveContains("set started"))
+            }
+        }
+    }
+
+    func testAssistSpeechStaysQuietUntilWorkIsUnderway() {
+        var coach = CoachingVoiceCoach()
+        let now = Date(timeIntervalSince1970: 9_100)
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .squat, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
+            cameraOn: false, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .squat, signal: .seated,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: true,
+            languageCode: "en", now: now))
+        XCTAssertEqual(CoachingVoiceCoach.encouragement(count: 1, languageCode: "zh-Hans"), "很好")
+        XCTAssertEqual(CoachingVoiceCoach.encouragement(count: 2, languageCode: "en"), "keep going")
+        XCTAssertEqual(CoachingVoiceCoach.encouragementGap, 12)
+        XCTAssertEqual(CoachingVoiceCoach.countClearance, 4)
+    }
+
     func testRepSpeechStaysQuietWhenCameraIsOffOrNothingIsRecognized() {
         XCTAssertNil(CoachingRepAnnouncer.announcement(
             previousCount: 0, count: 1, cameraOn: false, repRecognized: true,

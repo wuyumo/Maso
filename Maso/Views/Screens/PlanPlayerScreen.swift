@@ -140,6 +140,7 @@ struct PlanPlayerScreen: View {
     @StateObject private var coachingCamera = CoachingCameraController()
     @State private var formEngine = FormCueEngine()
     @State private var repCounter = CoachingRepCounter()
+    @State private var voiceCoach = CoachingVoiceCoach()
     @State private var repPolicy = CoachingAutoCompletePolicy()
     @State private var liveRepCount = 0
     @State private var autoCompletedSetKey: String?
@@ -1197,6 +1198,7 @@ struct PlanPlayerScreen: View {
 
     private func resetRepTracking() {
         repCounter.reset()
+        voiceCoach = CoachingVoiceCoach()
         repPolicy.reset()
         liveRepCount = 0
         autoCompletedSetKey = nil
@@ -1238,9 +1240,11 @@ struct PlanPlayerScreen: View {
         let observation: CoachingRepObservation
         if countable {
             let previousCount = repCounter.count
-            observation = repCounter.observe(movement: movement, frame: frame, now: Date())
+            let now = Date()
+            observation = repCounter.observe(movement: movement, frame: frame, now: now)
             liveRepCount = observation.count
-            announceCountedRep(previous: previousCount, count: observation.count, recognized: observation.signal != .lost && coachingCamera.personCount == 1)
+            announceCameraCoach(
+                previous: previousCount, observation: observation, movement: movement, now: now)
             if let stepId, let setNumber {
                 let decision = repPolicy.evaluate(count: observation.count, signal: observation.signal, now: Date(), enabled: true)
                 if decision.shouldComplete {
@@ -1265,19 +1269,25 @@ struct PlanPlayerScreen: View {
             personBox: CoachingExportFraming.personBox(joints: coachingCamera.joints, personCount: coachingCamera.personCount)))
     }
 
-    private func announceCountedRep(previous: Int, count: Int, recognized: Bool) {
-        guard let phrase = CoachingRepAnnouncer.announcement(
+    private func announceCameraCoach(previous: Int, observation: CoachingRepObservation, movement: CoachingMovement, now: Date) {
+        let recognized = observation.signal != .lost && coachingCamera.personCount == 1
+        guard let phrase = voiceCoach.utterance(
             previousCount: previous,
-            count: count,
+            count: observation.count,
+            phase: observation.phase,
+            movement: movement,
+            signal: observation.signal,
             cameraOn: true,
             repRecognized: recognized,
             hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput,
-            languageCode: LanguageManager.currentLanguageCode
+            resting: false,
+            languageCode: LanguageManager.currentLanguageCode,
+            now: now
         ) else { return }
         SpeechManager.shared.speak(
             steps: [phrase],
             locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
-            source: "camera-rep")
+            source: observation.count > previous ? "camera-rep" : "camera-assist")
     }
 
     private func captureMotion(_ frame: CoachingPoseFrame) -> Double {

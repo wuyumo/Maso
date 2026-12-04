@@ -241,6 +241,74 @@ enum CoachingRepAnnouncer {
     }
 }
 
+/// Mid-rep speech. Counts stay on `CoachingRepAnnouncer`. Setup voices stay out.
+struct CoachingVoiceCoach: Equatable, Sendable {
+    var phase: CoachingRepPhase = .lockout
+    var lastEncouragementAt: Date?
+    var lastCountAt: Date?
+    /// A short praise line, not on the rep that was just counted.
+    static let encouragementGap: TimeInterval = 12
+    /// Long enough for the spoken number to finish before another line starts.
+    static let countClearance: TimeInterval = 4
+
+    mutating func utterance(
+        previousCount: Int,
+        count: Int,
+        phase: CoachingRepPhase,
+        movement: CoachingMovement,
+        signal: CoachingRestSignal,
+        cameraOn: Bool,
+        repRecognized: Bool,
+        hasExternalAudioRoute: Bool,
+        resting: Bool,
+        languageCode: String,
+        now: Date
+    ) -> String? {
+        let speak = cameraOn && repRecognized && !resting
+            && signal != .lost && signal != .seated
+            && CoachingSpeechPolicy.decision(hasExternalAudioRoute: hasExternalAudioRoute).speak
+        defer { self.phase = phase }
+        guard speak else { return nil }
+        if let number = CoachingRepAnnouncer.announcement(
+            previousCount: previousCount, count: count, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: languageCode) {
+            lastCountAt = now
+            return number
+        }
+        if phase != self.phase, let cue = Self.phaseCue(movement: movement, phase: phase, languageCode: languageCode) {
+            return cue
+        }
+        guard signal == .lockout, phase == .lockout, count >= 1, count == previousCount else { return nil }
+        if let lastCountAt, now.timeIntervalSince(lastCountAt) < Self.countClearance { return nil }
+        if let lastEncouragementAt, now.timeIntervalSince(lastEncouragementAt) < Self.encouragementGap { return nil }
+        lastEncouragementAt = now
+        return Self.encouragement(count: count, languageCode: languageCode)
+    }
+
+    static func phaseCue(movement: CoachingMovement, phase: CoachingRepPhase, languageCode: String) -> String? {
+        let zh = languageCode.lowercased().hasPrefix("zh")
+        switch (movement, phase) {
+        case (.press, .descending): return zh ? "缓慢下降" : "lower slowly"
+        case (.press, .ascending): return zh ? "往上推" : "push up"
+        case (.squat, .descending): return zh ? "缓慢下降" : "sit down slowly"
+        case (.squat, .ascending): return zh ? "站起来" : "stand up"
+        case (.lunge, .descending): return zh ? "缓慢下蹲" : "lower slowly"
+        case (.lunge, .ascending): return zh ? "站起来" : "stand up"
+        case (.curl, .descending): return zh ? "向上弯" : "curl up"
+        case (.curl, .ascending): return zh ? "缓慢放下" : "lower slowly"
+        case (.hinge, .descending): return zh ? "髋后坐" : "hips back"
+        case (.hinge, .ascending): return zh ? "站直" : "stand tall"
+        case (_, .lockout), (.row, _), (.other, _): return nil
+        }
+    }
+
+    static func encouragement(count: Int, languageCode: String) -> String {
+        let zh = languageCode.lowercased().hasPrefix("zh")
+        if count % 2 == 1 { return zh ? "很好" : "nice" }
+        return zh ? "继续" : "keep going"
+    }
+}
+
 enum CoachingAudioRoute {
     static func isExternal(_ port: AVAudioSession.Port) -> Bool {
         switch port {
@@ -863,9 +931,14 @@ enum CoachingRestSignal: Equatable, Sendable {
     case seated
 }
 
+enum CoachingRepPhase: Equatable, Sendable {
+    case lockout, descending, ascending
+}
+
 struct CoachingRepObservation: Equatable, Sendable {
     var count: Int
     var signal: CoachingRestSignal
+    var phase: CoachingRepPhase = .lockout
 }
 
 struct CoachingAutoCompleteDecision: Equatable, Sendable {
@@ -914,7 +987,7 @@ struct CoachingRepCounter: Sendable {
     var minimumConfidence = 0.65
     var edgeMargin = 0.04
     var minimumCycle: TimeInterval = 0.4
-    private var phase = Phase.lockout
+    private var phase = CoachingRepPhase.lockout
     private var cycleStartedAt: Date?
     private var sawDepth = false
 
@@ -928,7 +1001,7 @@ struct CoachingRepCounter: Sendable {
     mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) -> CoachingRepObservation {
         guard movement.countsCameraReps,
               CoachingPoseFraming.isUsable(frame, required: movement.repJoints, minimumConfidence: minimumConfidence, edgeMargin: edgeMargin) else {
-            return CoachingRepObservation(count: count, signal: .lost)
+            return CoachingRepObservation(count: count, signal: .lost, phase: phase)
         }
         let seated = isSeated(frame)
         switch movement {
@@ -941,8 +1014,8 @@ struct CoachingRepCounter: Sendable {
         }
         // A squat or hinge held at the bottom also bends the hips and knees.
         // Only call that seated rest after the lifter has stood back up.
-        if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated) }
-        return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working)
+        if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated, phase: phase) }
+        return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working, phase: phase)
     }
 
     private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
@@ -987,14 +1060,27 @@ struct CoachingRepCounter: Sendable {
         case .descending:
             if isDepth { sawDepth = true }
             if isLockout {
-                if sawDepth, let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
-                    count += 1
-                }
-                phase = .lockout
-                sawDepth = false
-                cycleStartedAt = nil
+                finish(now: now)
+            } else if sawDepth && !isDepth {
+                phase = .ascending
+            }
+        case .ascending:
+            if isDepth {
+                sawDepth = true
+                phase = .descending
+            } else if isLockout {
+                finish(now: now)
             }
         }
+    }
+
+    private mutating func finish(now: Date) {
+        if sawDepth, let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
+            count += 1
+        }
+        phase = .lockout
+        sawDepth = false
+        cycleStartedAt = nil
     }
 
     private func isSeated(_ frame: CoachingPoseFrame) -> Bool {
@@ -1041,7 +1127,6 @@ struct CoachingRepCounter: Sendable {
         return coachingJointAngle(at: hip, a: shoulder, b: knee)
     }
 
-    private enum Phase { case lockout, descending }
     private enum BodySide {
         case left, right
         var hip: CoachingJoint { self == .left ? .leftHip : .rightHip }
