@@ -1215,8 +1215,10 @@ struct PlanPlayerScreen: View {
         let motion = captureMotion(frame)
         let observation: CoachingRepObservation
         if countable {
+            let previousCount = repCounter.count
             observation = repCounter.observe(movement: movement, frame: frame, now: Date())
             liveRepCount = observation.count
+            announceCountedRep(previous: previousCount, count: observation.count, recognized: observation.signal != .lost && coachingCamera.personCount == 1)
             if let stepId, let setNumber {
                 let decision = repPolicy.evaluate(count: observation.count, signal: observation.signal, now: Date(), enabled: true)
                 if decision.shouldComplete {
@@ -1238,6 +1240,21 @@ struct PlanPlayerScreen: View {
             repCount: observation.count,
             motion: motion,
             movement: movement))
+    }
+
+    private func announceCountedRep(previous: Int, count: Int, recognized: Bool) {
+        guard let phrase = CoachingRepAnnouncer.announcement(
+            previousCount: previous,
+            count: count,
+            cameraOn: true,
+            repRecognized: recognized,
+            hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput,
+            languageCode: LanguageManager.currentLanguageCode
+        ) else { return }
+        SpeechManager.shared.speak(
+            steps: [phrase],
+            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
+            source: "camera-rep")
     }
 
     private func captureMotion(_ frame: CoachingPoseFrame) -> Double {

@@ -194,6 +194,53 @@ enum CoachingSpeechPolicy {
     }
 }
 
+/// Speaks only a rep the counter just accepted. Setup cues and set-start countdowns stay out.
+enum CoachingRepAnnouncer {
+    static func announcement(
+        previousCount: Int,
+        count: Int,
+        cameraOn: Bool,
+        repRecognized: Bool,
+        hasExternalAudioRoute: Bool,
+        languageCode: String
+    ) -> String? {
+        guard cameraOn, repRecognized, count > previousCount, count >= 1 else { return nil }
+        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: hasExternalAudioRoute).speak else { return nil }
+        return spokenCount(count, languageCode: languageCode)
+    }
+
+    static func spokenCount(_ count: Int, languageCode: String) -> String {
+        if languageCode.hasPrefix("zh") { return chinese(count) }
+        return english(count)
+    }
+
+    private static let englishOnes = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+    private static let englishTens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+    private static let chineseDigits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
+
+    private static func english(_ count: Int) -> String {
+        if (1..<20).contains(count) { return englishOnes[count] }
+        if count < 100 {
+            let tens = englishTens[count / 10]
+            let ones = count % 10
+            return ones == 0 ? tens : "\(tens) \(englishOnes[ones])"
+        }
+        return String(count)
+    }
+
+    private static func chinese(_ count: Int) -> String {
+        if (1..<10).contains(count) { return chineseDigits[count] }
+        if count == 10 { return "十" }
+        if count < 20 { return "十" + chineseDigits[count - 10] }
+        if count < 100 {
+            let tens = chineseDigits[count / 10] + "十"
+            let ones = count % 10
+            return ones == 0 ? tens : tens + chineseDigits[ones]
+        }
+        return String(count)
+    }
+}
+
 enum CoachingAudioRoute {
     static func isExternal(_ port: AVAudioSession.Port) -> Bool {
         switch port {

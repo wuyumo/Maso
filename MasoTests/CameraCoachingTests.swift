@@ -116,6 +116,44 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(evaluateCue(movement: .other, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
     }
 
+    func testCountedRepsAreSpokenAndRestartEachSet() {
+        let heard = CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en")
+        XCTAssertEqual(heard, "one")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 1, count: 2, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "two")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 3, count: 4, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "four")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "one")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(1, languageCode: "zh-Hans"), "一")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(2, languageCode: "zh-Hans"), "二")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(3, languageCode: "zh-Hans"), "三")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(4, languageCode: "zh-Hans"), "四")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "zh-Hans"), "一")
+    }
+
+    func testRepSpeechStaysQuietWhenCameraIsOffOrNothingIsRecognized() {
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: false, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: false,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 2, count: 2, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: false, languageCode: "zh-Hans"))
+    }
+
     func testTextAlwaysShowsAndSpeechRequiresARoutedOutput() {
         let speaker = CoachingSpeechPolicy.decision(hasExternalAudioRoute: false)
         XCTAssertTrue(speaker.showText)
