@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import os
 import SwiftUI
 import UIKit
 import Vision
@@ -24,6 +25,8 @@ final class CoachingCameraController: NSObject, ObservableObject,
     @Published private(set) var lastClipSucceeded = false
     var previousCaptureJoints: [CoachingJoint: CoachingJointPoint] = [:]
 
+    /// False as soon as the user taps stop, including before the movie file closes.
+    private let recordingWanted = OSAllocatedUnfairLock(initialState: false)
     private let sessionQueue = DispatchQueue(label: "maso.camera-coaching.session")
     private let visionQueue = DispatchQueue(label: "maso.camera-coaching.vision")
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -94,8 +97,13 @@ final class CoachingCameraController: NSObject, ObservableObject,
 
     func startRecording(to url: URL, relativePath: String) {
         activeRelativePath = relativePath
+        recordingWanted.withLock { $0 = true }
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            guard self.recordingWanted.withLock({ $0 }) else {
+                Task { @MainActor in CoachingWorkoutFootage.shared.cancelOpenFragment() }
+                return
+            }
             guard self.session.isRunning, !self.movieOutput.isRecording else {
                 self.finishClip(false)
                 Task { @MainActor in CoachingWorkoutFootage.shared.cancelOpenFragment() }
@@ -109,7 +117,12 @@ final class CoachingCameraController: NSObject, ObservableObject,
                 }
             }
             self.movieOutput.startRecording(to: url, recordingDelegate: self)
+            guard self.recordingWanted.withLock({ $0 }) else {
+                if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+                return
+            }
             Task { @MainActor in
+                guard self.recordingWanted.withLock({ $0 }) else { return }
                 self.isRecording = true
                 self.recordingStartedAt = Date()
             }
@@ -117,6 +130,12 @@ final class CoachingCameraController: NSObject, ObservableObject,
     }
 
     func stopRecording() {
+        recordingWanted.withLock { $0 = false }
+        isRecording = false
+        recordingStartedAt = nil
+        MainActor.assumeIsolated {
+            CoachingWorkoutFootage.shared.freezeRecordingClock()
+        }
         sessionQueue.async { [weak self] in
             guard let self, self.movieOutput.isRecording else { return }
             self.movieOutput.stopRecording()
@@ -197,8 +216,10 @@ final class CoachingCameraController: NSObject, ObservableObject,
     nonisolated func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
         let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? (error == nil)
         Task { @MainActor in
-            self.isRecording = false
-            self.recordingStartedAt = nil
+            if !self.recordingWanted.withLock({ $0 }) {
+                self.isRecording = false
+                self.recordingStartedAt = nil
+            }
             self.lastClipSucceeded = finished
             self.clipFinishToken += 1
             CoachingWorkoutFootage.shared.absorb(url: outputFileURL, succeeded: finished)

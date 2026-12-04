@@ -1285,36 +1285,56 @@ struct PlanPlayerScreen: View {
         CameraSessionLayout.cameraOnTopReadoutColorName == "MasoColor.text" ? MasoColor.text : MasoColor.text
     }
 
-    /// REC sits with the training clock only after the user has started, including a pause.
+    /// Recording time stays visible after a mid-session stop. It is absent until the user records.
     private var showsRecordingReadout: Bool {
         coachingCamera.isRecording || CoachingWorkoutFootage.shared.userPaused
     }
 
-    private var recordingReadout: some View {
+    /// Blinking red dot, recording time, slash, workout time. The dot blinks only while capturing.
+    private var recordingWorkoutReadout: some View {
         let footage = CoachingWorkoutFootage.shared
         let recording = coachingCamera.isRecording
-        return HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
-            Text("REC")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(recording ? Color.red : Color.white.opacity(0.75))
-            TimelineView(.periodic(from: footage.segmentStartedAt ?? Date(), by: 1)) { context in
-                let extra = (recording && footage.segmentStartedAt != nil) ? context.date.timeIntervalSince(footage.segmentStartedAt!) : 0
-                Text(Duration.seconds(max(0, footage.mediaOrigin + extra)), format: .time(pattern: .minuteSecond))
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.white)
+        let started = store.session?.startedAt
+        return HStack(spacing: 6) {
+            if recording {
+                TimelineView(.periodic(from: .now, by: 0.55)) { context in
+                    let on = Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 6, height: 6)
+                        .opacity(on ? 1 : 0.25)
+                }
+                .accessibilityHidden(true)
             }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let extra = (recording && footage.segmentStartedAt != nil)
+                    ? context.date.timeIntervalSince(footage.segmentStartedAt!) : 0
+                let recorded = max(0, Int(footage.mediaOrigin + extra))
+                let workout = max(0, Int(context.date.timeIntervalSince(started ?? context.date)))
+                let recordedText = Duration.seconds(recorded).formatted(.time(pattern: .minuteSecond))
+                let workoutText = Duration.seconds(workout).formatted(.time(pattern: .minuteSecond))
+                ProgressFractionText(
+                    numerator: recordedText,
+                    denominator: workoutText,
+                    separator: "/",
+                    numeratorColor: Self.cameraOnTopReadoutColor,
+                    denominatorColor: Self.cameraOnTopReadoutColor
+                )
+                .font(.headline)
+            }
+            .accessibilityIdentifier("workout.elapsed")
         }
-        .accessibilityIdentifier("workout.camera.rec")
     }
 
     private func coachingCameraTopBar(_ seg: Segment) -> some View {
         ZStack {
             if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
                 HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
-                    sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
-                        .accessibilityIdentifier("workout.elapsed")
                     if showsRecordingReadout {
-                        recordingReadout
+                        recordingWorkoutReadout
+                    } else {
+                        sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
+                            .accessibilityIdentifier("workout.elapsed")
                     }
                     if let rep = cameraLiveRep(seg),
                        CameraSessionLayout.liveRepPlacement(cameraStageOn: true) == "topBar.center" {

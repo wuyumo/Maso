@@ -60,11 +60,14 @@ final class CoachingWorkoutFootage: ObservableObject {
     }
 
     func setUserPaused(_ paused: Bool) {
-        if paused {
-            mediaOrigin = mediaTime
-            segmentStartedAt = nil
-        }
+        if paused { freezeRecordingClock() }
         userPaused = paused
+    }
+
+    /// Stop the recording clock now. A later file-close must not start it again.
+    func freezeRecordingClock() {
+        mediaOrigin = mediaTime
+        segmentStartedAt = nil
     }
 
     func noteGap() {

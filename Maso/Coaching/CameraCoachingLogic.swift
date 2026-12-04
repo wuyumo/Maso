@@ -579,15 +579,21 @@ enum CameraSessionLayout {
     static let cameraDemoOpacity: Double = 0.70
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
-    /// Camera-on demo maps Rec.709 luma to alpha instead of one flat fade.
+    /// Camera-on demo keys gray backdrop pixels instead of one flat fade.
     static let cameraDemoUsesLumaKey = true
-    static let cameraDemoLumaAlphaAtBlack: Double = 0.18
-    static let cameraDemoLumaAlphaAtWhite: Double = 0.95
-    /// Smoothstep from black (see-through) to white (solid). `luma` is 0...1.
-    static func cameraDemoAlpha(luma: Double) -> Double {
-        let t = min(1, max(0, luma))
+    /// Low-chroma backdrop. The colored person stays fully opaque.
+    static let cameraDemoBackgroundAlpha: Double = 0.20
+    static let cameraDemoKeyedPersonAlpha: Double = 1
+    /// Chroma (max−min RGB) at the start and end of the soft edge.
+    static let cameraDemoGrayChroma: Double = 0.04
+    static let cameraDemoPersonChroma: Double = 0.18
+    /// `chroma` is max(rgb)−min(rgb), 0...1. Gray stays at the backdrop alpha.
+    static func cameraDemoAlpha(chroma: Double) -> Double {
+        let c = min(1, max(0, chroma))
+        let span = cameraDemoPersonChroma - cameraDemoGrayChroma
+        let t = span > 0 ? min(1, max(0, (c - cameraDemoGrayChroma) / span)) : 1
         let smooth = t * t * (3 - 2 * t)
-        return cameraDemoLumaAlphaAtBlack + (cameraDemoLumaAlphaAtWhite - cameraDemoLumaAlphaAtBlack) * smooth
+        return cameraDemoBackgroundAlpha + (cameraDemoKeyedPersonAlpha - cameraDemoBackgroundAlpha) * smooth
     }
     /// The camera-on demo must not paint a color fill behind the video.
     static let cameraDemoShowsColorBackdrop = false

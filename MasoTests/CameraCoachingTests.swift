@@ -576,10 +576,14 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
         XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.70)
         XCTAssertTrue(CameraSessionLayout.cameraDemoUsesLumaKey)
-        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(luma: 0), 0.18, accuracy: 0.0001)
-        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(luma: 1), 0.95, accuracy: 0.0001)
-        let quarter = CameraSessionLayout.cameraDemoAlpha(luma: 0.25)
-        let linearQuarter = 0.18 + (0.95 - 0.18) * 0.25
+        XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundAlpha, 0.20)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoKeyedPersonAlpha, 1)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(chroma: 0), 0.20, accuracy: 0.0001)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(chroma: 1), 1, accuracy: 0.0001)
+        let ramp = CameraSessionLayout.cameraDemoGrayChroma
+            + 0.25 * (CameraSessionLayout.cameraDemoPersonChroma - CameraSessionLayout.cameraDemoGrayChroma)
+        let quarter = CameraSessionLayout.cameraDemoAlpha(chroma: ramp)
+        let linearQuarter = 0.20 + (1 - 0.20) * 0.25
         XCTAssertLessThan(quarter, linearQuarter)
         XCTAssertFalse(CameraSessionLayout.cameraDemoShowsColorBackdrop)
         XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)

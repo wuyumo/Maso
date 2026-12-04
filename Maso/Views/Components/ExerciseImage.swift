@@ -279,13 +279,16 @@ struct FullBleedExerciseImage: View {
 enum CameraDemoLumaKey {
     private static let context = CIContext(options: [.workingColorSpace: NSNull()])
     private static let kernel: CIColorKernel? = CIColorKernel(source: """
-        kernel vec4 cameraLuma(__sample image, float blackA, float whiteA) {
-            float y = dot(image.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float t = clamp(y, 0.0, 1.0);
-            float smooth = t * t * (3.0 - 2.0 * t);
-            float a = mix(blackA, whiteA, smooth);
+        kernel vec4 cameraGray(__sample image, float grayA, float personA, float grayC, float personC) {
             float srcA = max(image.a, 0.001);
             vec3 rgb = image.rgb / srcA;
+            float maxc = max(rgb.r, max(rgb.g, rgb.b));
+            float minc = min(rgb.r, min(rgb.g, rgb.b));
+            float chroma = maxc - minc;
+            float span = max(personC - grayC, 0.001);
+            float t = clamp((chroma - grayC) / span, 0.0, 1.0);
+            float smooth = t * t * (3.0 - 2.0 * t);
+            float a = mix(grayA, personA, smooth);
             return premultiply(vec4(rgb, a));
         }
         """)
@@ -294,8 +297,10 @@ enum CameraDemoLumaKey {
         guard let kernel else { return input }
         return kernel.apply(extent: input.extent, arguments: [
             input,
-            CameraSessionLayout.cameraDemoLumaAlphaAtBlack,
-            CameraSessionLayout.cameraDemoLumaAlphaAtWhite
+            CameraSessionLayout.cameraDemoBackgroundAlpha,
+            CameraSessionLayout.cameraDemoKeyedPersonAlpha,
+            CameraSessionLayout.cameraDemoGrayChroma,
+            CameraSessionLayout.cameraDemoPersonChroma
         ]) ?? input
     }
 
