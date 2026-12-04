@@ -432,6 +432,12 @@ final class CameraCoachingTests: XCTestCase {
             CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil, languageCode: "zh-Hans"),
             "60 kg、8 个 reps、3 个 sets")
         XCTAssertTrue(CameraSessionLayout.cameraRestUsesExerciseParameterChip)
+        XCTAssertTrue(CameraSessionLayout.poseDrawsAboveCameraCard)
+        let portrait = CoachingPoseProjector.viewPoint(
+            normalizedX: 0.5, normalizedY: 0.5,
+            buffer: CGSize(width: 720, height: 1280), view: CGSize(width: 390, height: 844), mirrored: false)
+        XCTAssertEqual(portrait.x, 195, accuracy: 1)
+        XCTAssertEqual(portrait.y, 422, accuracy: 1)
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45", languageCode: "en"),
             "45s, 4 sets")

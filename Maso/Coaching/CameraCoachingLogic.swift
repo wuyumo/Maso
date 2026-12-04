@@ -605,6 +605,8 @@ enum CameraSessionLayout {
     static let cameraParameterEntryShowsFullText = true
     /// Camera-on rest uses the in-set parameter chip. Camera-off rest keeps its own panel.
     static let cameraRestUsesExerciseParameterChip = true
+    /// The live preview is full screen. The card covers its middle, so the skeleton must paint above the card.
+    static let poseDrawsAboveCameraCard = true
     /// The entry opens the existing exercise-parameter sheet (`EditCurrentStepSheet`).
     static let cameraParameterEntryPresentsExistingSheet = true
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.

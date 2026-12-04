@@ -668,9 +668,11 @@ struct PlanPlayerScreen: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(CameraSessionLayout.cameraPreviewAllowsHitTesting)
                     .accessibilityIdentifier("workout.camera.preview")
-                CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+                if !CameraSessionLayout.poseDrawsAboveCameraCard {
+                    CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
             }
             VStack(spacing: 0) {
             GeometryReader { geo in
@@ -853,6 +855,12 @@ struct PlanPlayerScreen: View {
             }
             .applyIf(CameraStageSwitch.usesSharedStageSheet && !cameraOn) {
                 $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+            }
+            if cameraOn, CameraSessionLayout.poseDrawsAboveCameraCard {
+                CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("workout.camera.pose")
             }
             if CameraCoachingPolicy.showsCameraFallback(
                 enabled: cameraStageEnabled,
