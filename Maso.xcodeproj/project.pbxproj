@@ -60,7 +60,7 @@
 		A9C3E1B74D2F4A6B8E0C1D22 /* WeightUnitDefaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9C3E1B74D2F4A6B8E0C1D21 /* WeightUnitDefaultTests.swift */; };
 		A1C0AC110000000000000002 /* CameraCoachingLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0AC110000000000000001 /* CameraCoachingLogic.swift */; };
 		B1C0AC110000000000000002 /* CoachingCameraStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C0AC110000000000000001 /* CoachingCameraStage.swift */; };
-		D1C0AC110000000000000002 /* CoachingWorkoutVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */; };
+		E1C0AC110000000000000002 /* CoachingWorkoutVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */; };
 		C0EDC0010000000000000001 /* action-track.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0010000000000000001 /* action-track.m4a */; };
 		C0EDC0020000000000000001 /* aerobics-synth-wave.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0020000000000000001 /* aerobics-synth-wave.m4a */; };
 		C0EDC0030000000000000001 /* bouncer.m4a in Resources */ = {isa = PBXBuildFile; fileRef = C0EDB0030000000000000001 /* bouncer.m4a */; };
@@ -562,7 +562,7 @@
 		A9C3E1B74D2F4A6B8E0C1D21 /* WeightUnitDefaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightUnitDefaultTests.swift; sourceTree = "<group>"; };
 		A1C0AC110000000000000001 /* CameraCoachingLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCoachingLogic.swift; sourceTree = "<group>"; };
 		B1C0AC110000000000000001 /* CoachingCameraStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachingCameraStage.swift; sourceTree = "<group>"; };
-		D1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachingWorkoutVideo.swift; sourceTree = "<group>"; };
+		E1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachingWorkoutVideo.swift; sourceTree = "<group>"; };
 		C0EDB0010000000000000001 /* action-track.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = action-track.m4a; sourceTree = "<group>"; };
 		C0EDB0020000000000000001 /* aerobics-synth-wave.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = aerobics-synth-wave.m4a; sourceTree = "<group>"; };
 		C0EDB0030000000000000001 /* bouncer.m4a */ = {isa = PBXFileReference; lastKnownFileType = audio.mp4; path = bouncer.m4a; sourceTree = "<group>"; };
@@ -1162,7 +1162,7 @@
 			children = (
 				A1C0AC110000000000000001 /* CameraCoachingLogic.swift */,
 				B1C0AC110000000000000001 /* CoachingCameraStage.swift */,
-				D1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */,
+				E1C0AC110000000000000001 /* CoachingWorkoutVideo.swift */,
 			);
 			path = Coaching;
 			sourceTree = "<group>";
@@ -1671,7 +1671,7 @@
 				2D2BA8727CE9F97CB82972D4 /* SpeechManager.swift in Sources */,
 				A1C0AC110000000000000002 /* CameraCoachingLogic.swift in Sources */,
 				B1C0AC110000000000000002 /* CoachingCameraStage.swift in Sources */,
-				D1C0AC110000000000000002 /* CoachingWorkoutVideo.swift in Sources */,
+				E1C0AC110000000000000002 /* CoachingWorkoutVideo.swift in Sources */,
 				FF90D3253FAF4F45542D0ED5 /* SplashScreen.swift in Sources */,
 				A9CEFA227C6E9AEFB349111A /* SubscriptionManager.swift in Sources */,
 				692DD540E336629461989253 /* SwipeableRow.swift in Sources */,
