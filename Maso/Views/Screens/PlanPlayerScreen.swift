@@ -1477,7 +1477,8 @@ struct PlanPlayerScreen: View {
                 playbackEnabled: !coachingCamera.isRecording,
                 contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
                 mediaOpacity: CGFloat(CameraSessionLayout.cameraDemoOpacity),
-                segmentPeople: true
+                segmentPeople: true,
+                showsColorBackdrop: CameraSessionLayout.cameraDemoShowsColorBackdrop
             )
             .frame(width: side, height: side)
             .clipShape(UnevenRoundedRectangle(

@@ -170,6 +170,8 @@ struct FullBleedExerciseImage: View {
     var mediaOpacity: CGFloat = 1
     /// Camera card only. Stills try a person mask; video and GIF stay at `mediaOpacity`.
     var segmentPeople = false
+    /// Camera-on card passes false so the live preview is not covered by a color fill.
+    var showsColorBackdrop = true
 
     var body: some View {
         GeometryReader { geometry in
@@ -186,8 +188,10 @@ struct FullBleedExerciseImage: View {
                 photoReady: exercise.photoURL != nil
             )
             ZStack {
-                LinearGradient(colors: [Color(white: 0.18), MasoColor.background],
-                               startPoint: .top, endPoint: .bottom)
+                if showsColorBackdrop {
+                    LinearGradient(colors: [Color(white: 0.18), MasoColor.background],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 switch source {
                 case .customImage:
                     if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {

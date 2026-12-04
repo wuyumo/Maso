@@ -548,6 +548,8 @@ enum CameraSessionLayout {
     static let cameraDemoOpacity: Double = 0.30
     static let cameraDemoPersonOpacity: Double = cameraDemoOpacity
     static let cameraDemoBackgroundOpacity: Double = cameraDemoOpacity
+    /// The camera-on demo must not paint a color fill behind the video.
+    static let cameraDemoShowsColorBackdrop = false
     /// The demo no longer copies `cameraCardOpacity`.
     static let cameraDemoFollowsCardOpacity = false
     /// Extra space under the expanded card's controls. The card's screen inset stays `bottomInset`.

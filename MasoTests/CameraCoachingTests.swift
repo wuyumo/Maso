@@ -539,6 +539,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.text")
         XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
         XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.30)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoShowsColorBackdrop)
         XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraDemoOpacity)
         XCTAssertNotEqual(CameraSessionLayout.cameraDemoPersonOpacity, 0.9)
