@@ -2084,6 +2084,7 @@ struct PlanPlayerScreen: View {
             RestNextHint(
                 next: next,
                 compact: false,
+                usesCameraParameterChip: cameraStageEnabled && CameraSessionLayout.cameraRestUsesExerciseParameterChip,
                 nextReps: targets.reps,
                 nextWeight: targets.weight,
                 nextSetNumber: targets.setNumber,
@@ -2775,6 +2776,8 @@ private struct RestNextHint: View {
     let next: Exercise
     @State private var detailOpen = false
     var compact = false
+    /// Camera-on rest uses the in-set summary chip. Camera-off rest keeps the metric panel.
+    var usesCameraParameterChip = false
     /// 下一动作的目标 reps / weight — 让用户休息时提前知道下一组上多少.
     var nextReps: Int? = nil
     var nextWeight: Double? = nil
@@ -2804,8 +2807,30 @@ private struct RestNextHint: View {
         return store.plan?.steps.first { $0.id == segment.stepId }?.isSuggested(parameter) == true
     }
 
+    private var cameraChipSummary: String {
+        CameraSessionParameterSummary.text(
+            setNumber: nextSetNumber ?? 1,
+            totalSets: max(nextTotalSets ?? 1, 1),
+            reps: nextReps,
+            weight: nextWeight.map(weightLabel),
+            duration: nextDurationLabel
+        )
+    }
+
+    /// Timed next sets put duration in the same slot the in-set chip uses when reps are absent.
+    private var nextDurationLabel: String? {
+        guard nextReps == nil, let index = store.session?.segmentIndex else { return nil }
+        for segment in store.segments.dropFirst(index + 1) {
+            if case .exercise(let exercise, _, _, _, _, let seconds, let countdown) = segment.kind, exercise.id == next.id {
+                guard countdown, let seconds else { return nil }
+                return PrescribedParameters.durationLabel(seconds)
+            }
+        }
+        return nil
+    }
+
     var body: some View {
-        PlayerExerciseInfoLayout(compact: compact) {
+        PlayerExerciseInfoLayout(compact: compact, expandsParameters: usesCameraParameterChip) {
             PlayerExerciseHeading(exercise: next, compact: compact, onDetail: { detailOpen = true },
                                   onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
         } status: {
@@ -2813,7 +2838,9 @@ private struct RestNextHint: View {
                 .font(.system(size: 11, weight: .bold)).tracking(2).textCase(.uppercase)
                 .foregroundStyle(MasoColor.accent).lineLimit(1)
         } parameters: {
-            if let onEdit {
+            if usesCameraParameterChip {
+                CameraParameterChip(summary: cameraChipSummary) { onEdit?() }
+            } else if let onEdit {
                 PlayerParameterPanel(title: "Edit next exercise", onEdit: { Haptics.tap(); onEdit() }) {
                     HStack(alignment: .center, spacing: 0) {
                         if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {

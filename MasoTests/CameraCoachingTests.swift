@@ -431,6 +431,7 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil, languageCode: "zh-Hans"),
             "60 kg、8 个 reps、3 个 sets")
+        XCTAssertTrue(CameraSessionLayout.cameraRestUsesExerciseParameterChip)
         XCTAssertEqual(
             CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45", languageCode: "en"),
             "45s, 4 sets")

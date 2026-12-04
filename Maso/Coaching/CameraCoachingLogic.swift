@@ -603,6 +603,8 @@ enum CameraSessionLayout {
     static let cameraCardContentBottomInset: CGFloat = 16
     /// Camera-on parameter entry shows the full summary, including every part, with no truncation.
     static let cameraParameterEntryShowsFullText = true
+    /// Camera-on rest uses the in-set parameter chip. Camera-off rest keeps its own panel.
+    static let cameraRestUsesExerciseParameterChip = true
     /// The entry opens the existing exercise-parameter sheet (`EditCurrentStepSheet`).
     static let cameraParameterEntryPresentsExistingSheet = true
     /// YouTube and playlist stay on the camera-off player. The camera card does not keep an empty transport row.
