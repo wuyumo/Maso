@@ -213,6 +213,14 @@ enum CoachingWorkoutVideoAssembler {
         return result
     }
 
+    /// Saved set files, in order, each played from the start. No per-clip switch.
+    static func pieces(fileURLs: [URL], durations: [Double]) -> [Piece] {
+        zip(fileURLs, durations).compactMap { url, duration in
+            guard duration.isFinite, duration > 0.05 else { return nil }
+            return Piece(url: url, sourceStart: 0, duration: duration)
+        }
+    }
+
     @MainActor
     static func makeItem(
         pieces: [Piece], speed: Double, pixelHeight: Int, musicURL: URL?, includeEndCard: Bool
@@ -410,6 +418,8 @@ final class CoachingVideoExportHandle: ObservableObject {
 
 struct WorkoutVideoExportSheet: View {
     var recordedSets: Int
+    /// Saved recordings for a past workout. Empty uses the live session footage.
+    var clipURLs: [URL] = []
     @ObservedObject private var footage = CoachingWorkoutFootage.shared
     @Environment(\.dismiss) private var dismiss
     @State private var speed = 1.0
@@ -463,7 +473,7 @@ struct WorkoutVideoExportSheet: View {
                 }
                 Section {
                     Button(exporting ? "Exporting…" : "Export") { startExport() }
-                        .disabled(exporting || selectedPieces.isEmpty)
+                        .disabled(exporting || (clipURLs.isEmpty ? selectedPieces.isEmpty : composition == nil))
                         .accessibilityIdentifier("workout.video.export")
                     if exporting {
                         ProgressView(value: handle.progress)
@@ -508,16 +518,29 @@ struct WorkoutVideoExportSheet: View {
     }
 
     private func reloadPreview() {
-        let pieces = selectedPieces
         previewToken += 1
         let token = previewToken
-        guard !pieces.isEmpty else {
-            player = nil
-            composition = nil
-            item = nil
-            return
-        }
+        let saved = clipURLs
+        let livePieces = saved.isEmpty ? selectedPieces : []
         Task {
+            let pieces: [CoachingWorkoutVideoAssembler.Piece]
+            if saved.isEmpty {
+                pieces = livePieces
+            } else {
+                var durations: [Double] = []
+                for url in saved {
+                    let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+                    durations.append(seconds)
+                }
+                pieces = CoachingWorkoutVideoAssembler.pieces(fileURLs: saved, durations: durations)
+            }
+            guard !pieces.isEmpty else {
+                guard token == previewToken else { return }
+                player = nil
+                composition = nil
+                item = nil
+                return
+            }
             do {
                 let built = try await CoachingWorkoutVideoAssembler.makeItem(
                     pieces: pieces, speed: speed, pixelHeight: pixelHeight,
@@ -542,7 +565,7 @@ struct WorkoutVideoExportSheet: View {
         Task {
             do {
                 let url = try await handle.export(composition, item: item)
-                footage.deleteRawFiles()
+                if clipURLs.isEmpty { footage.deleteRawFiles() }
                 exporting = false
                 shareURL = url
             } catch is CancellationError {

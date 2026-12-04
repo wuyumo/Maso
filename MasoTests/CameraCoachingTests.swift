@@ -959,6 +959,25 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testHistoryShowsTheVideoEntryOnlyWhenARecordingExists() {
+        let saved = "CameraCoaching/session-1.mov"
+        XCTAssertEqual(
+            WorkoutHistoryVideo.entry(paths: [saved], fileExists: { $0 == saved }),
+            .exportSheet)
+        XCTAssertEqual(
+            WorkoutHistoryVideo.clipURLs(paths: [saved, "CameraCoaching/session-2.mov"], fileExists: { $0 == saved }).count,
+            1)
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: [nil, nil], fileExists: { _ in true }))
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: ["../secret.mov", "/tmp/a.mov"], fileExists: { _ in true }))
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: [saved], fileExists: { _ in false }))
+        let first = URL(fileURLWithPath: "/tmp/a.mov")
+        let second = URL(fileURLWithPath: "/tmp/b.mov")
+        let stitched = CoachingWorkoutVideoAssembler.pieces(fileURLs: [first, second], durations: [4, 6])
+        XCTAssertEqual(stitched.map(\.url), [first, second])
+        XCTAssertEqual(stitched.map(\.duration), [4, 6])
+        XCTAssertTrue(stitched.allSatisfy { $0.sourceStart == 0 })
+    }
+
     func testCompletionPrimaryIsVideoOnlyAfterARecording() {
         XCTAssertEqual(WorkoutCompletionAction.primary(didRecord: true), .video)
         XCTAssertNotEqual(WorkoutCompletionAction.primary(didRecord: true), .summary)

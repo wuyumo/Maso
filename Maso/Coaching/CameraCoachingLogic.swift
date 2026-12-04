@@ -1454,6 +1454,22 @@ struct CoachingCutClip: Identifiable, Equatable, Sendable {
     var included: Bool
 }
 
+/// History opens the existing export sheet only when a saved recording file is still there.
+enum WorkoutHistoryVideo: Equatable, Sendable {
+    case exportSheet
+
+    static func entry(paths: [String?], fileExists: (String) -> Bool) -> WorkoutHistoryVideo? {
+        clipURLs(paths: paths, fileExists: fileExists).isEmpty ? nil : .exportSheet
+    }
+
+    static func clipURLs(paths: [String?], fileExists: (String) -> Bool) -> [URL] {
+        paths.compactMap { path in
+            guard let path, let url = CoachingRecordingStore.fileURL(relativePath: path), fileExists(path) else { return nil }
+            return url
+        }
+    }
+}
+
 /// Completion-page entry. A recorded session leads with the video; otherwise the report stays primary.
 enum WorkoutCompletionAction: Equatable, Sendable {
     case video
