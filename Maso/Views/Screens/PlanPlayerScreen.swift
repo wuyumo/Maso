@@ -144,6 +144,8 @@ struct PlanPlayerScreen: View {
     @State private var cameraGuidance: String?
     @State private var repPolicy = CoachingAutoCompletePolicy()
     @State private var liveRepCount = 0
+    @State private var repBurstCount = 0
+    @State private var repBurstToken = 0
     @State private var autoCompletedSetKey: String?
     @State private var coachingClip = CoachingClipLedger()
     @State private var visibleFormCue: FormCue?
@@ -857,6 +859,13 @@ struct PlanPlayerScreen: View {
                         cameraStageBottom(seg, width: geo.size.width)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if cameraOn, repBurstToken > 0 {
+                        CoachingRepBurst(count: repBurstCount, token: repBurstToken)
+                            .padding(.bottom, cameraCardOcclusionHeight(containerWidth: geo.size.width) + 28)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             if !cameraOn {
             VStack(spacing: 0) {
@@ -1255,6 +1264,12 @@ struct PlanPlayerScreen: View {
             let now = Date()
             observation = repCounter.observe(movement: movement, frame: frame, now: now)
             liveRepCount = observation.count
+            if let feedback = CoachingRepFeedback.make(
+                previous: previousCount, count: observation.count,
+                muted: data.settings.isCameraCoachSpeechMuted) {
+                repBurstCount = feedback.count
+                repBurstToken += 1
+            }
             announceCameraCoach(
                 previous: previousCount, observation: observation, movement: movement, now: now)
             if let stepId, let setNumber {
@@ -1412,6 +1427,33 @@ struct PlanPlayerScreen: View {
                 .font(.headline)
             }
             .accessibilityIdentifier("workout.elapsed")
+        }
+    }
+
+    /// Grows on a new count, then fades. Sits in the open camera area above the card.
+    private struct CoachingRepBurst: View {
+        var count: Int
+        var token: Int
+        @State private var grown = false
+        @State private var faded = false
+
+        var body: some View {
+            Text(verbatim: String(count))
+                .font(.system(size: 88, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+                .scaleEffect(grown ? 1 : 0.35)
+                .opacity(faded ? 0 : 1)
+                .onAppear { play() }
+                .onChange(of: token) { _, _ in play() }
+                .accessibilityIdentifier("workout.camera.countBurst")
+        }
+
+        private func play() {
+            grown = false
+            faded = false
+            withAnimation(.easeOut(duration: 0.32)) { grown = true }
+            withAnimation(.easeIn(duration: 0.55).delay(0.32)) { faded = true }
         }
     }
 

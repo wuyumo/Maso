@@ -1064,6 +1064,18 @@ struct CoachingRepObservation: Equatable, Sendable {
     var phase: CoachingRepPhase = .lockout
 }
 
+/// Big number above the camera card. Speech follows mute; the number does not.
+struct CoachingRepFeedback: Equatable, Sendable {
+    var count: Int
+    var showsVisual: Bool
+    var speaks: Bool
+
+    static func make(previous: Int, count: Int, muted: Bool) -> CoachingRepFeedback? {
+        guard count > previous, count >= 1 else { return nil }
+        return CoachingRepFeedback(count: count, showsVisual: true, speaks: !muted)
+    }
+}
+
 struct CoachingAutoCompleteDecision: Equatable, Sendable {
     var shouldComplete: Bool
     /// The counted reps to store. This is not clamped to the planned target.
@@ -1302,7 +1314,7 @@ struct CoachingRepCounter: Sendable {
 
     private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralKnee(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 145, isDepth: angle < 130, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 145, isDepth: angle < 140, now: now)
     }
 
     private mutating func updateLunge(_ frame: CoachingPoseFrame, now: Date) {
@@ -1310,30 +1322,30 @@ struct CoachingRepCounter: Sendable {
         // Both knees bending together is a squat, not two walking-lunge steps.
         guard abs(left - right) > 8 else { return }
         let front = min(left, right)
-        cycle(isLockout: front >= 145, isDescending: front < 145, isDepth: front < 130, now: now)
+        cycle(isLockout: front >= 145, isDescending: front < 145, isDepth: front < 140, now: now)
     }
 
     private mutating func updatePress(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 150, isDescending: angle < 145, isDepth: angle < 130, now: now)
+        cycle(isLockout: angle >= 150, isDescending: angle < 145, isDepth: angle < 140, now: now)
     }
 
     private mutating func updateCurl(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 100, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 130, now: now)
     }
 
     /// A row is an elbow bend with the same depth gate as a curl. Shoulders stay readable.
     private mutating func updateRow(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 100, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 130, now: now)
     }
 
     private mutating func updateHinge(_ frame: CoachingPoseFrame, now: Date) {
         guard let knee = bilateralKnee(frame), let hip = bilateralHip(frame) else { return }
         // Knees have to stay relatively straight or this is a squat, not a hinge.
         guard knee > 140 else { return }
-        cycle(isLockout: hip >= 145, isDescending: hip < 145, isDepth: hip < 130, now: now)
+        cycle(isLockout: hip >= 145, isDescending: hip < 145, isDepth: hip < 140, now: now)
     }
 
     private mutating func cycle(isLockout: Bool, isDescending: Bool, isDepth: Bool, now: Date) {

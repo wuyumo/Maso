@@ -1194,6 +1194,35 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNotEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: false), 2)
     }
 
+    func testAShallowRepCountsAndTheBurstShowsEvenWhenMuted() {
+        func pose(hip: (Double, Double), knee: (Double, Double), ankle: (Double, Double)) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: point(0.40, 0.82), .rightShoulder: point(0.60, 0.82),
+                .leftHip: point(hip.0, hip.1), .rightHip: point(1 - hip.0, hip.1),
+                .leftKnee: point(knee.0, knee.1), .rightKnee: point(1 - knee.0, knee.1),
+                .leftAnkle: point(ankle.0, ankle.1), .rightAnkle: point(1 - ankle.0, ankle.1)
+            ])
+        }
+        // About 135° at the knee: clearly a rep on camera, above the old 130° depth.
+        let stand = pose(hip: (0.48, 0.70), knee: (0.48, 0.40), ankle: (0.48, 0.16))
+        let shallow = pose(hip: (0.34, 0.54), knee: (0.48, 0.40), ankle: (0.48, 0.16))
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 8_400)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stand, now: start).count, 0)
+        counter.observe(movement: .squat, frame: shallow, now: start.addingTimeInterval(0.5))
+        let counted = counter.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(1.1))
+        XCTAssertEqual(counted.count, 1)
+        let heard = CoachingRepFeedback.make(previous: 0, count: counted.count, muted: false)
+        XCTAssertEqual(heard, CoachingRepFeedback(count: 1, showsVisual: true, speaks: true))
+        let quiet = CoachingRepFeedback.make(previous: 0, count: counted.count, muted: true)
+        XCTAssertEqual(quiet, CoachingRepFeedback(count: 1, showsVisual: true, speaks: false))
+        var twitch = CoachingRepCounter()
+        twitch.observe(movement: .squat, frame: stand, now: start)
+        twitch.observe(movement: .squat, frame: shallow, now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(twitch.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(0.2)).count, 0)
+        XCTAssertNil(CoachingRepFeedback.make(previous: 0, count: 0, muted: false))
+    }
+
     func testMidRangeRepsCountAndATwitchDoesNot() {
         func torso(hipX: Double, hipY: Double, knee: (Double, Double), ankle: (Double, Double)) -> CoachingPoseFrame {
             CoachingPoseFrame(personCount: 1, joints: [
