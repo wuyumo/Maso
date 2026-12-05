@@ -1886,7 +1886,8 @@ struct CoachingCutPlan: Equatable, Sendable {
     }
 }
 
-/// Recording-first edit. The session timeline only labels clips and hints at boundaries.
+/// Recording-first edit. Motion and the set/rest timeline decide the spans.
+/// The live rep signal is only a hint.
 struct CoachingCutPlanner: Sendable {
     var padding: Double = 0.75
     var mergeGap: Double = 2
@@ -1911,7 +1912,7 @@ struct CoachingCutPlanner: Sendable {
         for index in points.indices {
             let sample = points[index]
             let end = index + 1 < points.count ? points[index + 1].time : duration
-            let tag = tag(sample, previousRep: previousRep)
+            let tag = tag(sample, previousRep: previousRep, timeline: timeline)
             previousRep = max(previousRep, sample.repCount)
             guard end > sample.time else { continue }
             if var last = runs.last, last.tag == tag {
@@ -1981,21 +1982,39 @@ struct CoachingCutPlanner: Sendable {
 
     private enum Tag { case keep, lockout, seated, lost, still, uncertain }
 
-    private func tag(_ sample: CoachingCaptureSample, previousRep: Int) -> Tag {
-        if sample.personCount > 1 { return .uncertain }
-        if sample.personCount <= 0 { return .lost }
-        if sample.signal == .seated { return .seated }
-        if sample.movement.countsCameraReps {
-            if sample.repCount > previousRep || sample.signal == .working { return .keep }
-            if sample.signal == .lockout {
-                // A moving person is training even when the rep counter never left lockout.
-                if sample.motion > stillMotion { return .keep }
-                return .lockout
+    private enum Window { case open, exercise, rest }
+
+    /// Rest and a completed set are not training. An exercise mark opens a set.
+    private func window(at time: Double, timeline: [CoachingTimelineMark]) -> Window {
+        guard !timeline.isEmpty else { return .open }
+        var window = Window.open
+        for mark in timeline.sorted(by: { $0.time < $1.time }) where mark.time <= time + 0.001 {
+            switch mark.kind {
+            case .exercise, .undo: window = .exercise
+            case .rest, .pause, .setCompleted: window = .rest
+            case .gap: break
             }
-            if sample.signal == .lost { return .uncertain }
-            return .still
         }
-        if sample.motion > stillMotion { return .keep }
+        return window
+    }
+
+    private func tag(_ sample: CoachingCaptureSample, previousRep: Int, timeline: [CoachingTimelineMark]) -> Tag {
+        switch window(at: sample.time, timeline: timeline) {
+        case .rest:
+            return .seated
+        case .exercise, .open:
+            if sample.personCount > 1 { return .uncertain }
+            if sample.motion > stillMotion { return .keep }
+            if sample.repCount > previousRep || sample.signal == .working { return .keep }
+            return poseTag(sample)
+        }
+    }
+
+    private func poseTag(_ sample: CoachingCaptureSample) -> Tag {
+        if sample.personCount > 1 { return .uncertain }
+        if sample.personCount <= 0 || sample.signal == .lost { return .lost }
+        if sample.signal == .seated { return .seated }
+        if sample.signal == .lockout { return .lockout }
         return .still
     }
 

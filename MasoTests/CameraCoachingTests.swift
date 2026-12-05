@@ -963,8 +963,8 @@ final class CameraCoachingTests: XCTestCase {
         let working = (0..<5).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
         let restingTimeline = [CoachingTimelineMark(time: 0, kind: .rest, title: "Rest", setNumber: nil)]
         let kept = CoachingCutPlanner().plan(samples: working, timeline: restingTimeline, duration: 5)
-        XCTAssertEqual(kept.clips.count, 1)
-        XCTAssertGreaterThan(kept.keptSeconds, 3)
+        XCTAssertFalse(CoachingCutTimeline.marks(kept.clips).contains { $0.training })
+        XCTAssertTrue(kept.clips.contains { $0.kind == .idle && !$0.included })
 
         var mixed: [CoachingCaptureSample] = []
         mixed += (0..<3).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
@@ -1432,6 +1432,37 @@ final class CameraCoachingTests: XCTestCase {
             fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 20)])
         XCTAssertEqual(fullPieces.count, 1)
         XCTAssertEqual(fullPieces[0].duration, 20, accuracy: 0.05)
+    }
+
+    func testMovingSetWithoutCountsStaysTrainingAndRestStaysIdle() {
+        let timeline = [
+            CoachingTimelineMark(time: 0, kind: .exercise, title: "Squat", setNumber: 1),
+            CoachingTimelineMark(time: 10, kind: .setCompleted, title: "Squat", setNumber: 1),
+            CoachingTimelineMark(time: 10, kind: .rest, title: "Rest", setNumber: nil)
+        ]
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<10 {
+            samples.append(captureSample(
+                time: Double(second), personCount: 0, signal: .lost, reps: 0, movement: .squat, motion: 0.05))
+        }
+        for second in 10..<16 {
+            samples.append(captureSample(
+                time: Double(second), signal: .working, reps: 0, movement: .other, motion: 0.08))
+        }
+        for second in 16..<28 {
+            samples.append(captureSample(
+                time: Double(second), signal: .lockout, reps: 0, movement: .squat, motion: 0))
+        }
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: timeline, duration: 28)
+        let marks = CoachingCutTimeline.marks(plan.clips)
+        XCTAssertTrue(marks.contains { $0.training && $0.start < 1 && $0.end > 8 })
+        XCTAssertTrue(marks.contains { !$0.training && $0.start >= 9 })
+        XCTAssertFalse(marks.contains { $0.training && $0.start >= 12 })
+        let splice = CoachingCutTimeline.splice(plan.exportClips(recordingDuration: 28))
+        XCTAssertFalse(splice.isEmpty)
+        XCTAssertFalse(splice.contains { $0.kind == .idle || !$0.included })
+        XCTAssertLessThan(splice.map(\.end).max() ?? 0, 12)
+        XCTAssertEqual(CoachingCutTimeline.marks(plan.exportClips(recordingDuration: 28)).filter(\.training).count, marks.filter(\.training).count)
     }
 
     func testCutTimelineShowsTrainingAndIdleWhileTheSpliceDropsIdle() {
