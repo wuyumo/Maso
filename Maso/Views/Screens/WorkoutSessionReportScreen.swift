@@ -34,6 +34,7 @@ struct WorkoutSessionReportScreen: View {
     @State private var planSaved = false
     @State private var showReminder = false
     @State private var activity: ShareImageBox?
+    @State private var showWorkoutVideo = false
 
     private var model: SessionMuscleReport {
         var samples: [String: [SessionMuscleReport.HeartPoint]] = [:]
@@ -56,6 +57,25 @@ struct WorkoutSessionReportScreen: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ReportPhotoPickerButton(photo: displayedPhoto, onChange: updatePhoto)
                     sessionHeading
+                    if presentation == .history, !historyClipURLs.isEmpty {
+                        Button { showWorkoutVideo = true } label: {
+                            HStack(spacing: 4) {
+                                Text("Workout video")
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .flipsForRightToLeftLayoutDirection(true)
+                                    .accessibilityHidden(true)
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(MasoColor.text)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .glassCapsuleButtonBackground(fallback: MasoColor.surfaceHi)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("workout.history.video")
+                    }
                     bodyStage(report)
                     SessionReportStats(report: report)
                         .contentCardChrome()
@@ -109,6 +129,9 @@ struct WorkoutSessionReportScreen: View {
             }
         }
         .sheet(isPresented: $showingPreview) { sharePreview(report) }
+        .sheet(isPresented: $showWorkoutVideo) {
+            WorkoutVideoExportSheet(recordedSets: records.count, clipURLs: historyClipURLs, savedCut: historyCut)
+        }
         .alert(NSLocalizedString("Save as plan?", comment: ""), isPresented: $showSavePrompt) {
             Button(NSLocalizedString("Save as plan", comment: "")) {
                 onSavePlan?()
@@ -187,6 +210,21 @@ struct WorkoutSessionReportScreen: View {
             Text(title)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var historyCut: [CoachingCutClip] {
+        records.compactMap(\.coachingSessionCut).first ?? []
+    }
+
+    private var historyClipURLs: [URL] {
+        let ordered = records.sorted { $0.performedAt < $1.performedAt }
+        return WorkoutHistoryVideo.clipURLs(
+            paths: ordered.map(\.coachingVideoRelativePath),
+            sessionPaths: ordered.compactMap(\.coachingSessionVideoPaths)
+        ) { path in
+            guard let url = CoachingRecordingStore.fileURL(relativePath: path) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
+        }
     }
 
     private var sessionHeading: some View {

@@ -421,15 +421,7 @@ private struct RoutineRevisionDetails: View {
     }
 
     private func targetSummary(_ step: PlanStep) -> String {
-        if let duration = step.duration, step.reps == nil {
-            return "\(step.sets) × \(duration)s"
-        }
-        let reps = step.reps.map(String.init) ?? "–"
-        var summary = "\(step.sets) × \(reps)"
-        if let weight = step.weight, weight > 0 {
-            summary += " · \(weight.formatted(.number.precision(.fractionLength(0...1)))) kg"
-        }
-        return summary
+        prescribedStepLine(step)
     }
 }
 

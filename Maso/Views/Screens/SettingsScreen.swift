@@ -97,10 +97,47 @@ struct SettingsScreen: View {
                         get: { data.settings.showCalendarRecovery ?? false },
                         set: { data.settings.showCalendarRecovery = $0; data.save() }
                     )).toggleStyle(.switch).tint(MasoColor.toggleAccent)
+                    Toggle("Camera coaching", isOn: Binding(
+                        get: { data.settings.isCameraCoachingEnabled },
+                        set: { on in
+                            data.settings.cameraCoachingEnabled = on
+                            data.save()
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .tint(MasoColor.toggleAccent)
+                    .accessibilityIdentifier("settings.cameraCoaching")
+                    let coachLanguage = languageManager.effectiveLanguage.rawValue
+                    let coachVoices = CoachingCoachSpeech.installed(languageCode: coachLanguage)
+                    if !coachVoices.isEmpty {
+                        LabeledContent("Coach voice") {
+                            Picker("Coach voice", selection: Binding(
+                                get: {
+                                    CoachingCoachSpeech.resolved(
+                                        stored: data.settings.cameraCoachVoiceIdentifier,
+                                        languageCode: coachLanguage,
+                                        installed: coachVoices) ?? coachVoices[0].identifier
+                                },
+                                set: { id in
+                                    data.settings.cameraCoachVoiceIdentifier = id
+                                    data.save()
+                                }
+                            )) {
+                                ForEach(coachVoices, id: \.identifier) { voice in
+                                    Text(verbatim: voice.name).tag(voice.identifier)
+                                }
+                            }
+                            .labelsHidden()
+                        }
+                        .accessibilityIdentifier("settings.cameraCoachVoice")
+                    }
                 } header: {
                     Text("Training")
                 } footer: {
-                    Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
+                        Text("Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen.")
+                    }
                 }
 
                 .onChange(of: data.settings.globalExerciseParamSyncEnabled) { _, on in

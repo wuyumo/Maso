@@ -323,7 +323,7 @@ enum LocalRoutineRules {
             return e.isEmpty || e.contains("body") || e.contains("none")
         }
 
-        let adjusted = stripped.map { plan -> Plan in
+        let adjusted = stripped.enumerated().map { index, plan -> Plan in
             var p = plan
             var steps = p.steps
 
@@ -389,9 +389,16 @@ enum LocalRoutineRules {
                 }.map(\.element)
             }
 
-            // 4. 时长 → 动作数上限
+            // 4. 时长 → 动作数上限. 没有聚焦/避开覆盖时, 先保住这一天的必练大项.
             if let cap = intent.maxExercises, steps.count > cap {
-                steps = Array(steps.prefix(cap))
+                let override = !intent.focusSections.isEmpty || !intent.avoidSections.isEmpty || !settings.wantStrengthen.isEmpty
+                if override {
+                    steps = Array(steps.prefix(cap))
+                } else {
+                    let week = TrainingPlanRules.kinds(forDays: settings.weeklyTrainingDays)
+                    let kind = week.indices.contains(index) ? week[index] : .fullBody
+                    steps = TrainingPlanRules.frontLoad(steps, cap: cap, kind: kind, days: settings.weeklyTrainingDays, exById: exById)
+                }
             }
 
             // 5. 重新过一遍科学化 (复合优先 / 同区 ≤2 / push≥pull) —— 上面动过顺序和成员

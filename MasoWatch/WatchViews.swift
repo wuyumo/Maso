@@ -198,13 +198,13 @@ struct WatchPlayerView: View {
             Group {
                 if state.mode != .rest && state.manualConfirm {
                     HStack(spacing: 0) {
-                        parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps, rowHeight: page.parameterHeight)
-                            .layoutPriority(1)
                         if state.expectsWeight == true {
-                            Divider().frame(height: min(16, page.parameterHeight - 4))
                             parameter(state.weightUnit == "lb" ? "lb" : "kg", value: weightText, page: .weight, rowHeight: page.parameterHeight)
                                 .layoutPriority(1)
+                            Divider().frame(height: min(16, page.parameterHeight - 4))
                         }
+                        parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps, rowHeight: page.parameterHeight)
+                            .layoutPriority(1)
                     }.background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                 } else {
                     WatchCountdown(state: state, big: false, digitSize: min(22, max(16, page.parameterHeight - 2)))
@@ -260,8 +260,10 @@ struct WatchPlayerView: View {
         return value.formatted(.number.precision(.fractionLength(0...1)))
     }
     private var prescriptionText: String {
-        [state.reps.map { String(format: NSLocalizedString("%d reps", comment: ""), $0) },
-         state.weight.map { _ in weightText + " " + (state.weightUnit ?? "kg") }].compactMap { $0 }.joined(separator: " · ")
+        let language = Locale.current.language.languageCode?.identifier ?? "en"
+        let weight = state.weight.flatMap { $0 > 0 ? weightText + " " + (state.weightUnit ?? "kg") : nil }
+        let work = state.reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: language) }
+        return PrescribedParameters.text(weight: weight, work: work, sets: state.setTotal > 0 ? state.setTotal : nil, languageCode: language)
     }
     @ViewBuilder private var pinnedPrimary: some View {
         if state.mode == .rest {

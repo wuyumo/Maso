@@ -834,7 +834,7 @@ struct ExerciseDetailSheet: View {
             ZStack(alignment: .top) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        ExerciseMediaHero(exercise: exercise, width: geometry.size.width, allowsYouTubePlayback: !demoVideoUnavailable, showsTutorial: false)
+                        ExerciseMediaHero(exercise: exercise, width: geometry.size.width, allowsYouTubePlayback: !demoVideoUnavailable)
                         .padding(.horizontal, -MasoMetrics.pagePaddingHorizontal)
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -881,17 +881,11 @@ struct ExerciseDetailSheet: View {
 
                     // Instructions — 默认显示简化版 (LLM 提取的 2-3 个关键要点 / fallback 截断).
                     // 用户想看完整原文 → 点 "Show full instructions" 展开.
-                    if !exercise.instructions.isEmpty || (!demoVideoUnavailable && ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil) {
+                    if !exercise.instructions.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .center, spacing: 8) {
-                                Text("How to do it")
-                                    .font(.headline).foregroundStyle(MasoColor.text)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if !demoVideoUnavailable, ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil, let url = exercise.videoURL {
-                                    ExerciseYouTubeLink(url: url, exercise: exercise, compact: true)
-                                        .accessibilityIdentifier("exercise.youtube")
-                                }
-                            }
+                            Text("How to do it")
+                                .font(.headline).foregroundStyle(MasoColor.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
                             // 展示数据源: 折叠状态 = simplified; 展开 = 原 instructions
                             let lines = showFullInstructions

@@ -321,9 +321,12 @@ final class AIWorkoutService {
             let locked = payload.selectionFavoriteIDs.union(explicitlyRequestedExerciseIDs(in: query, library: library))
             let coverageIntent = LocalRoutineRules.parse(query)
             let coverageApplication = LocalRoutineRules.application(for: coverageIntent, generatedPlanCount: count)
+            let structureDays = payload.wantStrengthen.isEmpty && coverageIntent.focusSections.isEmpty && coverageIntent.avoidSections.isEmpty
+                ? payload.daysPerWeek : nil
             let plans = try await requestValidatedPlans(candidates: candidates, expectedCount: count,
                 maxExercises: maxExercises, surface: surface, preferredIDs: locked, settings: settings,
-                coverageIntent: coverageIntent, coverageApplication: coverageApplication) { correction in
+                coverageIntent: coverageIntent, coverageApplication: coverageApplication,
+                trainingDays: structureDays) { correction in
                 try await self.callDeepSeekRoutines(payload: payload, library: candidates,
                     count: count, perRoutine: maxExercises, correction: correction)
             }
@@ -1259,7 +1262,8 @@ final class AIWorkoutService {
             """
         } else {
             sessionRules = """
-            - Balance muscle groups across the week with >=48h recovery — avoid hitting the same primary muscle as yesterday. At 1-3 days/wk make this a full-body session; at 4-5 days/wk an upper/lower or push/pull split; at 6+ days/wk a Push/Pull/Legs rotation.
+            \(TrainingPlanRules.promptParagraph(days: p.daysPerWeek))
+            - Balance muscle groups across the week with >=48h recovery — avoid hitting the same primary muscle as yesterday.
             - The session MUST start with a COMPOUND (multi-joint) movement for its primary muscle. NEVER put an isolation exercise in slot 1. Order compound-first, then isolation; within compounds put the heaviest/most technical lift first (squat/deadlift/bench/row/press before machines or single-joint work).
             - Do NOT place an isolation exercise for a small muscle before a compound that uses it as a helper (no curls before rows/pulldowns; no triceps extensions before presses; no lateral raises before overhead press).
             - MUSCLE BALANCE: no more than 2 exercises whose PRIMARY muscle is the same in this session (never 3 chest moves in one day). If two exercises share a primary muscle, they must differ in angle, equipment, or movement plane. Isolation exercises must be at most 40% of the session. Prefer including a pull for every push.
@@ -1383,7 +1387,8 @@ final class AIWorkoutService {
         \(recent)\(p.bestSetsBlock)\(revisionContext)
 
         GUIDELINES\(revisionRules)
-        - The \(count) routines MUST together form a balanced weekly split with >=48h before the same muscle is trained hard again. Use Push/Pull/Legs only at 5-6 days, Upper/Lower at 4 days, and full-body A/B/C at <=3 days. Never output \(count) near-copies.
+        \(TrainingPlanRules.promptParagraph(days: p.daysPerWeek))
+        - The \(count) routines MUST together form the weekly structure above, with >=48h before the same muscle is trained hard again when the schedule allows it. Never output \(count) near-copies.
         - Every routine MUST start with a COMPOUND (multi-joint) movement for its primary muscle. NEVER put an isolation exercise in slot 1. Order each routine compound-first, then isolation; within compounds put the heaviest/most technical lift first (squat/deadlift/bench/row/press before machines or single-joint work).
         - Do NOT place an isolation exercise for a small muscle before a compound that uses it as a helper (no curls before rows/pulldowns; no triceps extensions before presses; no lateral raises before overhead press).
         - MUSCLE BALANCE: no more than 2 exercises whose PRIMARY muscle is the same in one routine (never 3 chest moves in one day). If two exercises share a primary muscle, they must differ in angle, equipment, or movement plane — no two near-identical presses. Isolation exercises must be at most 40% of each routine.
@@ -1554,20 +1559,25 @@ final class AIWorkoutService {
                                settings: UserSettings = UserSettings(),
                                coverageIntent: LocalRoutineRules.Intent? = nil,
                                coverageApplication: LocalRoutineRules.CoverageApplication = .weekUnion,
+                               trainingDays: Int? = nil,
                                request: (String?) async throws -> String) async throws -> [Plan] {
         guard !candidates.isEmpty else { throw invalidRoutineOutput() }
         var correction: String?
+        var salvage: [Plan]?
         for attempt in 0...1 {
             try Task.checkCancellation()
             let raw = try await request(correction)
             try Task.checkCancellation()
             let validation = validateRoutineOutput(raw, candidates: candidates, expectedCount: expectedCount,
                                                   maxExercises: maxExercises, single: single, preferredIDs: preferredIDs, settings: settings,
-                                                  coverageIntent: coverageIntent, coverageApplication: coverageApplication)
+                                                  coverageIntent: coverageIntent, coverageApplication: coverageApplication,
+                                                  trainingDays: trainingDays)
             if let plans = validation.plans { return plans }
+            if let candidate = validation.salvage { salvage = candidate }
             let reason = validation.feedback.contains("JSON schema") ? "schema" :
                 (validation.feedback.contains("Strength coverage") ? "strength_coverage" :
-                    (validation.feedback.contains("routines;") ? "routine_count" : "catalog_or_group_count"))
+                    (validation.feedback.contains("DEFAULT WEEKLY") ? "weekly_structure" :
+                    (validation.feedback.contains("routines;") ? "routine_count" : "catalog_or_group_count")))
             Analytics.shared.track("ai_routine_contract_rejected", ["surface": .string(surface),
                 "reason": .string(reason), "attempt": .int(attempt + 1),
                 "catalog_count": .int(candidates.count)])
@@ -1576,6 +1586,7 @@ final class AIWorkoutService {
             correction = validation.feedback + " Allowed exercise_id values: " + candidates.map(\.id).joined(separator: ", ")
             Analytics.shared.track("ai_routine_output_retry", ["surface": .string(surface), "reason": .string("output_validation")])
         }
+        if let salvage { return salvage }
         throw invalidRoutineOutput()
     }
 
@@ -1597,10 +1608,11 @@ final class AIWorkoutService {
     private func validateRoutineOutput(_ raw: String, candidates: [Exercise], expectedCount: Int?,
                                        maxExercises: Int, single: Bool, preferredIDs: Set<String>, settings: UserSettings = UserSettings(),
                                        coverageIntent: LocalRoutineRules.Intent? = nil,
-                                       coverageApplication: LocalRoutineRules.CoverageApplication = .weekUnion) -> (plans: [Plan]?, feedback: String, retryable: Bool) {
+                                       coverageApplication: LocalRoutineRules.CoverageApplication = .weekUnion,
+                                       trainingDays: Int? = nil) -> (plans: [Plan]?, feedback: String, retryable: Bool, salvage: [Plan]?) {
         let routines: [AIResponse]
         do { routines = single ? [try parseResponse(raw)] : try parseRoutinesResponse(raw) }
-        catch { return (nil, "The response did not match the required JSON schema. Include name and steps, and the routines array for a weekly plan.", true) }
+        catch { return (nil, "The response did not match the required JSON schema. Include name and steps, and the routines array for a weekly plan.", true, nil) }
         var problems: [String] = []
         if routines.isEmpty { problems.append("The routines array was empty.") }
         if let expectedCount, routines.count != expectedCount {
@@ -1641,13 +1653,20 @@ final class AIWorkoutService {
                 retryable = coverage.retryable || catalogProblems
             }
         }
+        var structureOnly = false
+        if !single, problems.isEmpty, let trainingDays,
+           !TrainingPlanRules.hasOverride(settings: settings, intent: coverageIntent ?? .init()),
+           let structure = TrainingPlanRules.issues(plans: plans, days: trainingDays, cap: maxExercises, exById: byID, pool: candidates) {
+            problems.append(structure)
+            structureOnly = true
+        }
         guard problems.isEmpty else {
             // A rejected attempt must not leave a memory proposal attached to a
             // plan ID that a corrected response may reuse in the same second.
             for plan in plans { memoryProposals.removeValue(forKey: plan.id) }
-            return (nil, problems.joined(separator: "\n"), retryable)
+            return (nil, problems.joined(separator: "\n"), retryable, structureOnly ? plans : nil)
         }
-        return (plans, "", true)
+        return (plans, "", true, nil)
     }
 
     /// Runs response validation without a network request; also used by catalog contract tests.

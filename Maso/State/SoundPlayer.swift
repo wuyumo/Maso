@@ -52,6 +52,18 @@ enum AppAudioSession {
             return true
         } catch { return false }
     }
+
+    /// Playback, not ambient, so a coach line is heard with the silent switch on.
+    static func activateForCoachSpeech() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if session.category != .playback || session.mode != .spokenAudio {
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            }
+            try session.setActive(true)
+            return true
+        } catch { return false }
+    }
 }
 
 /// Shared training feedback: synthesized click/tick, approved glass completion cue,

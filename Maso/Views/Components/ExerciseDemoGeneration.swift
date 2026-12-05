@@ -112,18 +112,24 @@ struct GeneratedExerciseGIF: UIViewRepresentable {
     var playbackEnabled = true
     var maxPixelSize = 720
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
+    var lumaKeyed = false
 
     func makeUIView(context: Context) -> GIFView {
         let view = GIFView()
-        view.load(url, maxPixelSize: maxPixelSize)
+        view.load(url, maxPixelSize: maxPixelSize, lumaKeyed: lumaKeyed)
         view.setPlaybackEnabled(playbackEnabled)
         view.layer.contentsGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = lumaKeyed ? 1 : mediaOpacity
+        view.layer.allowsGroupOpacity = false
         return view
     }
     func updateUIView(_ view: GIFView, context: Context) {
-        if view.url != url { view.load(url, maxPixelSize: maxPixelSize) }
+        if view.url != url { view.load(url, maxPixelSize: maxPixelSize, lumaKeyed: lumaKeyed) }
         view.setPlaybackEnabled(playbackEnabled)
         view.layer.contentsGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = lumaKeyed ? 1 : mediaOpacity
+        view.layer.allowsGroupOpacity = false
     }
     static func dismantleUIView(_ view: GIFView, coordinator: ()) { view.stop() }
 
@@ -139,16 +145,19 @@ struct GeneratedExerciseGIF: UIViewRepresentable {
             layer.contentsGravity = .resizeAspectFill
             clipsToBounds = true
             isUserInteractionEnabled = false
+            layer.allowsGroupOpacity = false
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        func load(_ url: URL, maxPixelSize: Int) {
+        private var keyed = false
+        func load(_ url: URL, maxPixelSize: Int, lumaKeyed: Bool = false) {
             stop()
             self.url = url
+            keyed = lumaKeyed
             decode = Task { [weak self] in
                 let result = await Task.detached(priority: .utility) { Self.decodeGIF(url, maxPixelSize: maxPixelSize) }.value
                 guard !Task.isCancelled, let self, self.url == url else { return }
-                self.frames = result.0
+                self.frames = self.keyed ? result.0.map { CameraDemoLumaKey.cgImage($0) } : result.0
                 self.delays = result.1
                 self.showFrames()
             }
@@ -218,6 +227,9 @@ struct GeneratedExerciseVideo: View {
     let url: URL
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
+    var segmentPeople = false
+    var lumaKeyed = false
     @State private var pair: [UIImage] = []
     @State private var interval: TimeInterval = 0.9
     @State private var started = Date()
@@ -229,10 +241,17 @@ struct GeneratedExerciseVideo: View {
                     let step = max(interval, 0.1)
                     let raw = Int((context.date.timeIntervalSince(started) / step).rounded(.down))
                     let index = playbackEnabled ? ((raw % pair.count) + pair.count) % pair.count : 0
-                    ExerciseAspectFillPhoto(image: pair[index], contentMode: contentMode)
+                    Group {
+                        let frame = lumaKeyed ? CameraDemoLumaKey.uiImage(pair[index]) : pair[index]
+                        if segmentPeople && !lumaKeyed {
+                            SegmentedExercisePhoto(image: frame, contentMode: contentMode)
+                        } else {
+                            ExerciseAspectFillPhoto(image: frame, contentMode: contentMode)
+                        }
+                    }
                 }
             } else {
-                GeneratedExercisePlayer(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                GeneratedExercisePlayer(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: lumaKeyed ? 1 : mediaOpacity, lumaKeyed: lumaKeyed)
             }
         }
         .task(id: url) {
@@ -294,16 +313,22 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
     let url: URL
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    var mediaOpacity: CGFloat = 1
+    var lumaKeyed = false
     func makeUIView(context: Context) -> PlayerView {
-        let view = PlayerView(); view.play(url)
+        let view = PlayerView(); view.play(url, lumaKeyed: lumaKeyed)
         if !playbackEnabled { view.player?.pause() }
         (view.layer as? AVPlayerLayer)?.videoGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = lumaKeyed ? 1 : mediaOpacity
+        view.layer.allowsGroupOpacity = false
         return view
     }
     func updateUIView(_ view: PlayerView, context: Context) {
-        if view.url != url { view.play(url) }
+        if view.url != url || view.lumaKeyed != lumaKeyed { view.play(url, lumaKeyed: lumaKeyed) }
         if playbackEnabled { view.player?.play() } else { view.player?.pause() }
         (view.layer as? AVPlayerLayer)?.videoGravity = contentMode == .fit ? .resizeAspect : .resizeAspectFill
+        view.alpha = lumaKeyed ? 1 : mediaOpacity
+        view.layer.allowsGroupOpacity = false
     }
     static func dismantleUIView(_ view: PlayerView, coordinator: ()) { view.player?.pause(); view.looper = nil }
     final class PlayerView: UIView {
@@ -311,20 +336,35 @@ struct GeneratedExercisePlayer: UIViewRepresentable {
         var player: AVQueuePlayer?
         var looper: AVPlayerLooper?
         var url: URL?
+        var lumaKeyed = false
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .clear }
-        func play(_ url: URL) {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+            layer.allowsGroupOpacity = false
+        }
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+        func play(_ url: URL, lumaKeyed: Bool = false) {
             player?.pause(); looper = nil; player = nil; self.url = nil
             (layer as? AVPlayerLayer)?.player = nil
             guard AppAudioSession.configure() else { return }
             self.url = url
+            self.lumaKeyed = lumaKeyed
             let player = AVQueuePlayer()
             player.isMuted = true
             player.volume = 0
             player.allowsExternalPlayback = false
             self.player = player
-            looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            let item = AVPlayerItem(url: url)
+            if lumaKeyed {
+                item.videoComposition = AVVideoComposition(asset: AVURLAsset(url: url), applyingCIFiltersWithHandler: { request in
+                    request.finish(with: CameraDemoLumaKey.image(request.sourceImage), context: nil)
+                })
+            }
+            looper = AVPlayerLooper(player: player, templateItem: item)
             (layer as? AVPlayerLayer)?.player = player; (layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill
+            layer.allowsGroupOpacity = false
             player.play()
         }
     }

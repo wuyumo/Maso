@@ -1,6 +1,8 @@
 import SwiftUI
 import AVFoundation
+import CoreImage
 import ImageIO
+import Vision
 
 /// Rendering ownership is independent of historical image-folder aliases.
 /// A legacy two-frame asset belongs to one exact exercise; variants use their
@@ -134,36 +136,103 @@ func demoPresentation(_ id: String) -> CoreExerciseDemos.DemoPresentation {
     ExerciseDemoService.shared.presentation(for: id)
 }
 
+/// One source order for the camera-off player and the camera-on card.
+enum WorkoutDemoSource: Equatable {
+    case customImage, approvedStill, approvedMotion, approvedPoster, legacyFrames, youtubeThumbnail, photo, none
+
+    static func select(
+        hasCustomImage: Bool,
+        presentation: CoreExerciseDemos.DemoPresentation,
+        stillReady: Bool,
+        motionFileReady: Bool,
+        posterReady: Bool,
+        legacyOwned: Bool,
+        youTubeReady: Bool,
+        photoReady: Bool
+    ) -> WorkoutDemoSource {
+        if hasCustomImage { return .customImage }
+        if presentation == .approvedStill, stillReady { return .approvedStill }
+        if presentation == .approvedMotion, motionFileReady { return .approvedMotion }
+        if presentation == .approvedMotion, posterReady { return .approvedPoster }
+        if legacyOwned { return .legacyFrames }
+        if youTubeReady { return .youtubeThumbnail }
+        if photoReady { return .photo }
+        return .none
+    }
+}
+
 /// The player and both exercise-detail heroes share measured bounds, centered
 /// aspect-fill cropping, and media loading. Screen-specific fades stay outside.
 struct FullBleedExerciseImage: View {
     let exercise: Exercise
     var playbackEnabled = true
     var contentMode: ContentMode = .fill
+    /// 1 everywhere except the camera card, whose video layer ignores a parent SwiftUI opacity.
+    var mediaOpacity: CGFloat = 1
+    /// Camera card only. Stills try a person mask; video and GIF stay at `mediaOpacity`.
+    var segmentPeople = false
+    /// Camera-on card passes false so the live preview is not covered by a color fill.
+    var showsColorBackdrop = true
+    /// Camera-on card. Dark pixels stay see-through; light pixels stay solid.
+    var lumaKeyedOpacity = false
 
     var body: some View {
         GeometryReader { geometry in
+            let presentation = demoPresentation(exercise.id)
+            let motionURL = ExerciseDemoService.shared.files[exercise.id]
+            let source = WorkoutDemoSource.select(
+                hasCustomImage: exercise.customImageData != nil,
+                presentation: presentation,
+                stillReady: CoreExerciseDemos.approvedStill(exercise.id) != nil,
+                motionFileReady: motionURL != nil,
+                posterReady: CoreExerciseDemos.thumbnail(exercise.id) != nil,
+                legacyOwned: exercise.imageFolder.map { ExerciseMediaPolicy.ownsLegacy(exercise.id, folder: $0) } ?? false,
+                youTubeReady: ExerciseMediaPolicy.youtubeThumbnail(for: exercise) != nil,
+                photoReady: exercise.photoURL != nil
+            )
             ZStack {
-                LinearGradient(colors: [Color(white: 0.18), MasoColor.background],
-                               startPoint: .top, endPoint: .bottom)
-                if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {
-                    ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
-                } else if demoPresentation(exercise.id) == .approvedStill, let image = CoreExerciseDemos.approvedStill(exercise.id) {
-                    ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
-                } else if demoPresentation(exercise.id) == .approvedMotion, let url = ExerciseDemoService.shared.files[exercise.id] {
-                    if url.pathExtension.lowercased() == "gif" {
-                        GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
-                    } else {
-                        GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode)
+                if showsColorBackdrop {
+                    LinearGradient(colors: [Color(white: 0.18), MasoColor.background],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                switch source {
+                case .customImage:
+                    if let bytes = exercise.customImageData, let image = UIImage(data: bytes) {
+                        demoPhoto(image)
                     }
-                } else if demoPresentation(exercise.id) == .approvedMotion, let thumbnail = CoreExerciseDemos.thumbnail(exercise.id) {
-                    ExerciseAspectFillPhoto(image: thumbnail, contentMode: contentMode)
-                } else if let folder = exercise.imageFolder, ExerciseMediaPolicy.ownsLegacy(exercise.id, folder: folder) {
-                    CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
-                } else if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
-                    CachedPhotoImage(urlString: thumbnail.absoluteString, contentMode: contentMode)
-                } else if let photoURL = exercise.photoURL {
-                    CachedPhotoImage(urlString: photoURL, contentMode: contentMode)
+                case .approvedStill:
+                    if let image = CoreExerciseDemos.approvedStill(exercise.id) {
+                        demoPhoto(image)
+                    }
+                case .approvedMotion:
+                    if let url = motionURL {
+                        if url.pathExtension.lowercased() == "gif" {
+                            GeneratedExerciseGIF(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: lumaKeyedOpacity ? 1 : mediaOpacity, lumaKeyed: lumaKeyedOpacity)
+                        } else {
+                            GeneratedExerciseVideo(url: url, playbackEnabled: playbackEnabled, contentMode: contentMode, mediaOpacity: lumaKeyedOpacity ? 1 : mediaOpacity, segmentPeople: segmentPeople && !lumaKeyedOpacity, lumaKeyed: lumaKeyedOpacity)
+                        }
+                    }
+                case .approvedPoster:
+                    if let thumbnail = CoreExerciseDemos.thumbnail(exercise.id) {
+                        demoPhoto(thumbnail)
+                    }
+                case .legacyFrames:
+                    if let folder = exercise.imageFolder {
+                            CrossFadeFrames(folder: folder, animated: playbackEnabled, contentMode: contentMode)
+                            .applyIf(!lumaKeyedOpacity && mediaOpacity < 1) { $0.opacity(mediaOpacity) }
+                    }
+                case .youtubeThumbnail:
+                    if let thumbnail = ExerciseMediaPolicy.youtubeThumbnail(for: exercise) {
+                        CachedPhotoImage(urlString: thumbnail.absoluteString, contentMode: contentMode)
+                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
+                    }
+                case .photo:
+                    if let photoURL = exercise.photoURL {
+                        CachedPhotoImage(urlString: photoURL, contentMode: contentMode)
+                            .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
+                    }
+                case .none:
+                    EmptyView()
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -191,6 +260,175 @@ struct FullBleedExerciseImage: View {
                 guard !Task.isCancelled, ExerciseDemoService.shared.files[exercise.id] == nil else { return }
                 await ExerciseDemoService.shared.loadMedia(exercise.id, force: true)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func demoPhoto(_ image: UIImage) -> some View {
+        if lumaKeyedOpacity {
+            ExerciseAspectFillPhoto(image: CameraDemoLumaKey.uiImage(image), contentMode: contentMode)
+        } else if segmentPeople {
+            SegmentedExercisePhoto(image: image, contentMode: contentMode)
+        } else {
+            ExerciseAspectFillPhoto(image: image, contentMode: contentMode)
+                .applyIf(mediaOpacity < 1) { $0.opacity(mediaOpacity) }
+        }
+    }
+}
+
+enum CameraDemoLumaKey {
+    private static let context = CIContext(options: [.workingColorSpace: NSNull()])
+    private static let kernel: CIColorKernel? = CIColorKernel(source: """
+        kernel vec4 cameraGray(__sample image, float grayA, float personA, float grayC, float personC) {
+            float srcA = max(image.a, 0.001);
+            vec3 rgb = image.rgb / srcA;
+            float maxc = max(rgb.r, max(rgb.g, rgb.b));
+            float minc = min(rgb.r, min(rgb.g, rgb.b));
+            float chroma = maxc - minc;
+            float span = max(personC - grayC, 0.001);
+            float t = clamp((chroma - grayC) / span, 0.0, 1.0);
+            float smooth = t * t * (3.0 - 2.0 * t);
+            float a = mix(grayA, personA, smooth);
+            return premultiply(vec4(rgb, a));
+        }
+        """)
+
+    static func image(_ input: CIImage) -> CIImage {
+        guard let kernel else { return input }
+        return kernel.apply(extent: input.extent, arguments: [
+            input,
+            CameraSessionLayout.cameraDemoBackgroundAlpha,
+            CameraSessionLayout.cameraDemoKeyedPersonAlpha,
+            CameraSessionLayout.cameraDemoGrayChroma,
+            CameraSessionLayout.cameraDemoPersonChroma
+        ]) ?? input
+    }
+
+    static func uiImage(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let output = self.image(CIImage(cgImage: cg))
+        guard let rendered = context.createCGImage(output, from: output.extent) else { return image }
+        return UIImage(cgImage: rendered, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    static func cgImage(_ image: CGImage) -> CGImage {
+        let output = self.image(CIImage(cgImage: image))
+        return context.createCGImage(output, from: output.extent) ?? image
+    }
+}
+
+enum CameraDemoPersonSplit {
+    static let cache = NSCache<NSString, UIImage>()
+
+    static func maskIsUsable(personFraction: Double) -> Bool {
+        personFraction >= 0.02 && personFraction <= 0.98
+    }
+
+    static func cacheKey(_ image: UIImage) -> String {
+        guard let cg = image.cgImage else { return "none" }
+        return "\(Unmanaged.passUnretained(cg).toOpaque())-\(cg.width)x\(cg.height)"
+    }
+
+    static func composite(_ image: UIImage, person: CGFloat, background: CGFloat) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = .fast
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let handler = VNImageRequestHandler(cgImage: cg, orientation: image.cgImagePropertyOrientation, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let buffer = (request.results?.first as? VNPixelBufferObservation)?.pixelBuffer,
+              let fraction = personFraction(of: buffer),
+              maskIsUsable(personFraction: fraction) else { return nil }
+        return render(image: image, mask: buffer, person: person, background: background)
+    }
+
+    private static func personFraction(of buffer: CVPixelBuffer) -> Double? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        var person = 0
+        var samples = 0
+        var y = 0
+        while y < height {
+            let row = ptr.advanced(by: y * rowBytes)
+            var x = 0
+            while x < width {
+                if row[x] > 128 { person += 1 }
+                samples += 1
+                x += 4
+            }
+            y += 4
+        }
+        guard samples > 0 else { return nil }
+        return Double(person) / Double(samples)
+    }
+
+    private static func render(image: UIImage, mask: CVPixelBuffer, person: CGFloat, background: CGFloat) -> UIImage? {
+        let ci = CIImage(cvPixelBuffer: mask)
+        guard let maskCG = CIContext().createCGImage(ci, from: ci.extent) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = false
+        let size = image.size
+        let scaled = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: maskCG).draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let scaledCG = scaled.cgImage else { return nil }
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let rect = CGRect(origin: .zero, size: size)
+            image.draw(in: rect, blendMode: .normal, alpha: background)
+            let cg = renderer.cgContext
+            cg.saveGState()
+            cg.clip(to: rect, mask: scaledCG)
+            cg.clear(rect)
+            image.draw(in: rect, blendMode: .normal, alpha: person)
+            cg.restoreGState()
+        }
+    }
+}
+
+struct SegmentedExercisePhoto: View {
+    let image: UIImage
+    var contentMode: ContentMode = .fill
+    @State private var split: UIImage?
+    private var key: String { CameraDemoPersonSplit.cacheKey(image) }
+
+    var body: some View {
+        ExerciseAspectFillPhoto(image: split ?? image, contentMode: contentMode)
+            .opacity(split == nil ? CGFloat(CameraSessionLayout.cameraDemoOpacity) : 1)
+            .task(id: key) {
+                if let cached = CameraDemoPersonSplit.cache.object(forKey: key as NSString) {
+                    split = cached
+                    return
+                }
+                let rendered = CameraDemoPersonSplit.composite(
+                    image,
+                    person: CGFloat(CameraSessionLayout.cameraDemoPersonOpacity),
+                    background: CGFloat(CameraSessionLayout.cameraDemoBackgroundOpacity))
+                if let rendered {
+                    CameraDemoPersonSplit.cache.setObject(rendered, forKey: key as NSString)
+                    split = rendered
+                }
+            }
+    }
+}
+
+extension UIImage {
+    var cgImagePropertyOrientation: CGImagePropertyOrientation {
+        switch imageOrientation {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
         }
     }
 }

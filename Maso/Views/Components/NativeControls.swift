@@ -301,11 +301,12 @@ struct PrimaryActionButton: View {
     var icon = "plus"
     var accent = MasoColor.accent
     var loading = false
+    var prominent = true
     var size: TrainingCardActionLabel.Size = .regular
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            TrainingCardActionLabel(title: title, icon: icon, accent: accent,
+            TrainingCardActionLabel(title: title, icon: icon, accent: accent, prominent: prominent,
                                     fillsWidth: true, loading: loading, size: size)
         }.buttonStyle(.plain)
     }
@@ -315,8 +316,26 @@ struct ExerciseMediaHero: View {
     let width: CGFloat
     var allowsYouTubePlayback = true
     var showsTutorial = true
+    @State private var inlinePlayback: WorkoutYouTubePlayback?
+
+    private var showsYouTubeButton: Bool {
+        showsTutorial && allowsYouTubePlayback && ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil
+    }
+
     var body: some View {
-        FullBleedExerciseImage(exercise: exercise)
+        ZStack {
+            if ExerciseTutorialControl.playsInHero, let inlinePlayback {
+                MasoColor.background
+                PlayerInlineYouTubeView(videoID: inlinePlayback.videoID ?? "",
+                                         sourceURL: exercise.videoURL ?? URL(string: "https://www.youtube.com")!,
+                                         playback: inlinePlayback)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("exercise.youtube.player")
+            } else {
+                FullBleedExerciseImage(exercise: exercise)
+            }
+        }
             .frame(width: width, height: Self.height(for: exercise, width: width))
             .clipped()
             #if DEBUG
@@ -327,9 +346,29 @@ struct ExerciseMediaHero: View {
             .accessibilityIdentifier("exercise.media.hero")
             .detailHeroFade()
             .overlay(alignment: .bottomTrailing) {
-                if showsTutorial, allowsYouTubePlayback, ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil, let url = exercise.videoURL {
-                    ExerciseYouTubeLink(url: url, exercise: exercise)
-                        .padding(16)
+                if showsYouTubeButton {
+                    Button {
+                        if inlinePlayback != nil {
+                            inlinePlayback?.stop()
+                            inlinePlayback = nil
+                        } else {
+                            let playback = WorkoutYouTubePlayback()
+                            playback.select(exercise: exercise)
+                            inlinePlayback = playback
+                        }
+                    } label: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: ExerciseTutorialControl.iconSize, height: ExerciseTutorialControl.iconSize)
+                            .frame(width: 44, height: 44)
+                            .glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(16)
+                    .accessibilityLabel(Text(inlinePlayback == nil
+                        ? NSLocalizedString("Watch tutorial", comment: "")
+                        : NSLocalizedString("Close", comment: "")))
                     .accessibilityIdentifier("exercise.youtube")
                 }
             }
@@ -420,31 +459,7 @@ struct PlanParameterSummary: View {
         Text(text).foregroundColor(step.isSuggested(field) ? MasoColor.parameterSuggestion : MasoColor.textDim)
     }
     private var summary: Text {
-        if step.hasPerSetOverrides {
-            let groups = planStepSummaryGroups(step)
-            guard !groups.isEmpty else { return number(pluralizedSets(0), field: "sets") }
-            var result = Text("")
-            for (index, group) in groups.enumerated() {
-                if index > 0 { result = result + Text(" · ") }
-                result = result + number(pluralizedSets(group.count), field: "sets")
-                if let duration = group.duration {
-                    result = result + Text(" · ") + number("\(duration)s", field: "duration")
-                } else {
-                    if let weight = group.weight {
-                        result = result + Text(" · ") + number(weightLabel(weight), field: "weight") + Text(" × ")
-                    } else { result = result + Text(" × ") }
-                    result = result + number(group.reps.map(String.init) ?? "?", field: "reps")
-                }
-            }
-            return step.sets > 100 ? result + Text(" · …") : result
-        }
-        let sets = number(pluralizedSets(step.sets), field: "sets")
-        if let duration = step.duration { return sets + Text(" · ") + number("\(duration)s", field: "duration") }
-        let reps = number(step.reps.map(String.init) ?? "?", field: "reps")
-        if let weight = step.weight, weight > 0 {
-            return sets + Text(" · ") + number(weightLabel(weight), field: "weight") + Text(" × ") + reps
-        }
-        return sets + Text(" × ") + reps
+        number(prescribedStepLine(step), field: "sets")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -481,26 +496,7 @@ private func planStepSummaryGroups(_ step: PlanStep) -> [PlanStepSummaryGroup] {
 }
 
 func planStepDetailLine(_ step: PlanStep) -> String {
-    if step.hasPerSetOverrides {
-        let groups = planStepSummaryGroups(step)
-        guard !groups.isEmpty else { return pluralizedSets(0) }
-        let summary = groups.map { group in
-            let sets = pluralizedSets(group.count)
-            if let duration = group.duration { return "\(sets) · \(duration)s" }
-            let reps = group.reps.map(String.init) ?? "?"
-            if let weight = group.weight { return "\(sets) · \(weightLabel(weight)) × \(reps)" }
-            return "\(sets) × \(reps)"
-        }.joined(separator: " · ")
-        return step.sets > 100 ? summary + " · …" : summary
-    }
-    if let d = step.duration {
-        return "\(pluralizedSets(step.sets)) · \(d)s"
-    }
-    let reps = step.reps.map { "\($0)" } ?? "?"
-    if let w = step.weight, w > 0 {
-        return "\(pluralizedSets(step.sets)) · \(weightLabel(w)) × \(reps)"
-    }
-    return "\(pluralizedSets(step.sets)) × \(reps)"
+    prescribedStepLine(step)
 }
 
 
@@ -575,6 +571,18 @@ struct PreferenceDismissalObserver: UIViewControllerRepresentable {
 }
 
 /// Shared direct demonstration link used in the exercise hero and active player.
+enum ExerciseTutorialControl {
+    /// Asset catalog name of the official YouTube full-color icon (`video-youtube-red`).
+    static let symbol = "YouTubeIcon"
+    static let placement = "hero.bottomTrailing"
+    static let iconSize: CGFloat = 22
+    /// Tapping the hero control replaces the hero media with the existing inline player.
+    static let playsInHero = true
+    /// Landscape letterbox uses the design-system stage background (`#121212`), the same
+    /// fill active training and media fades already use. Not a third color.
+    static let letterboxFill = "MasoColor.background"
+}
+
 struct ExerciseYouTubeLink: View {
     let url: URL
     var exercise: Exercise? = nil
@@ -606,14 +614,31 @@ struct ExerciseYouTubeLink: View {
         } label: {
             Group {
                 if iconOnly {
-                    Image(systemName: "play.rectangle.fill")
-                        .font(.system(size: iconSize, weight: .semibold))
+                    Image(ExerciseTutorialControl.symbol)
+                        .resizable()
+                        .renderingMode(.original)
+                        .frame(width: iconSize, height: iconSize)
                         .frame(width: 44, height: 44)
+                        .glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
                 } else if compact {
-                    Label("Watch tutorial", systemImage: "play.rectangle.fill")
-                        .fixedSize(horizontal: true, vertical: false)
+                    Label {
+                        Text("Watch tutorial")
+                    } icon: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: iconSize, height: iconSize)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 } else {
-                    Label("Watch tutorial", systemImage: "play.rectangle.fill")
+                    Label {
+                        Text("Watch tutorial")
+                    } icon: {
+                        Image(ExerciseTutorialControl.symbol)
+                            .resizable()
+                            .renderingMode(.original)
+                            .frame(width: iconSize, height: iconSize)
+                    }
                         .font(Font.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .glassCapsuleButtonBackground(tint: .white.opacity(0.12), fallback: MasoColor.surfaceHi)

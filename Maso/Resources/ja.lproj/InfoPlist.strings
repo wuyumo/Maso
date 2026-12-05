@@ -1,5 +1,5 @@
 /* Localized iOS permission descriptions. */
-"NSCameraUsageDescription" = "Massoは、ワークアウトの共有、AIトレーニングの提案に使う体の写真、栄養記録のために分析する食事の写真を撮影する際にカメラを使用します。";
+"NSCameraUsageDescription" = "Massoは、ワークアウトの共有、AIトレーニングの提案に使う体の写真、栄養記録のために分析する食事の写真を撮影する際にカメラを使用します。トレーニング中に端末内のカメラ画面を表示することもでき、その動画はこのiPhoneにのみ保存されます。";
 "NSHealthShareUsageDescription" = "MassoはAppleヘルスケアから体重、身長、歩数、エネルギー、睡眠、ワークアウト、運動中の心拍数を読み取り、プロフィール、端末内レポート、休憩の通知に使います。";
 "NSHealthUpdateUsageDescription" = "Massoは完了したワークアウトをApple Fitnessに保存し、アクティビティリングとヘルスケアのタイムラインに表示します。";
 "NSPhotoLibraryUsageDescription" = "Massoは、ワークアウトの共有やAIトレーニングの提案に、選択した写真を使用します。";
