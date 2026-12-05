@@ -1340,7 +1340,7 @@ struct CoachingRepCounter: Sendable {
     private mutating func updateVisibleCycle(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) {
         let visible = Self.relevantJoints(movement).filter { joint in
             guard let point = frame.joints[joint], point.confidence >= minimumConfidence else { return false }
-            return point.x >= -0.25 && point.x <= 1.25 && point.y >= -0.25 && point.y <= 1.25
+            return point.x >= -0.05 && point.x <= 1.05 && point.y >= -0.05 && point.y <= 1.05
         }
         guard !visible.isEmpty else { return }
         if home.isEmpty {
@@ -1376,11 +1376,11 @@ struct CoachingRepCounter: Sendable {
             guard let origin = home[joint], let point = frame.joints[joint] else { continue }
             let dx = point.x - origin.x
             let dy = point.y - origin.y
-            total += (dx * dx + dy * dy).squareRoot()
+            total = max(total, (dx * dx + dy * dy).squareRoot())
             samples += 1
         }
         guard samples > 0 else { return nil }
-        return total / Double(samples)
+        return total
     }
 
     private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
