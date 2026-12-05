@@ -1311,26 +1311,12 @@ struct PlanPlayerScreen: View {
         let voice = CoachingCoachSpeech.resolved(
             stored: data.settings.cameraCoachVoiceIdentifier,
             languageCode: language,
-            installed: Self.installedCoachVoices(languageCode: language))
+            installed: CoachingCoachSpeech.installed(languageCode: language))
         SpeechManager.shared.speakCoach(
             text: phrase,
             voiceIdentifier: voice,
             locale: SpeechManager.mapToVoiceLocale(language),
             source: observation.count > previous ? "camera-rep" : "camera-assist")
-    }
-
-    private static func installedCoachVoices(languageCode: String) -> [CoachingInstalledVoice] {
-        let prefix = languageCode.lowercased().hasPrefix("zh") ? "zh" : "en"
-        return AVSpeechSynthesisVoice.speechVoices().compactMap { voice in
-            guard voice.language.lowercased().hasPrefix(prefix) else { return nil }
-            let quality: Int
-            switch voice.quality {
-            case .premium: quality = 2
-            case .enhanced: quality = 1
-            default: quality = 0
-            }
-            return CoachingInstalledVoice(identifier: voice.identifier, name: voice.name, language: voice.language, quality: quality)
-        }
     }
 
     private func captureMotion(_ frame: CoachingPoseFrame) -> Double {
@@ -1480,22 +1466,6 @@ struct PlanPlayerScreen: View {
             .buttonStyle(.plain)
             .accessibilityLabel(data.settings.isCameraCoachSpeechMuted ? "Unmute coach" : "Mute coach")
             .accessibilityIdentifier("workout.camera.coach.mute")
-            Menu {
-                ForEach(Self.installedCoachVoices(languageCode: LanguageManager.currentLanguageCode), id: \.identifier) { voice in
-                    Button(voice.name) {
-                        data.settings.cameraCoachVoiceIdentifier = voice.identifier
-                        data.save()
-                    }
-                }
-            } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
-            }
-            .accessibilityLabel("Coach voice")
-            .accessibilityIdentifier("workout.camera.coach.voice")
             Button { coachingCamera.flip() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")
                     .font(.system(size: 16, weight: .semibold))

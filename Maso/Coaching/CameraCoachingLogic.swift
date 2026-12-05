@@ -272,6 +272,21 @@ enum CoachingCoachSpeech {
         if let stored, installed.contains(where: { $0.identifier == stored }) { return stored }
         return defaultVoice(languageCode: languageCode, installed: installed)
     }
+
+    /// Voices already on the device for the coach language. Chinese uses zh; every other app language uses en.
+    static func installed(languageCode: String) -> [CoachingInstalledVoice] {
+        let prefix = languageCode.lowercased().hasPrefix("zh") ? "zh" : "en"
+        return AVSpeechSynthesisVoice.speechVoices().compactMap { voice in
+            guard voice.language.lowercased().hasPrefix(prefix) else { return nil }
+            let quality: Int
+            switch voice.quality {
+            case .premium: quality = 2
+            case .enhanced: quality = 1
+            default: quality = 0
+            }
+            return CoachingInstalledVoice(identifier: voice.identifier, name: voice.name, language: voice.language, quality: quality)
+        }
+    }
 }
 
 struct CoachingVoiceCoach: Equatable, Sendable {

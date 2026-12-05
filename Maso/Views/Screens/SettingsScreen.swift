@@ -107,6 +107,30 @@ struct SettingsScreen: View {
                     .toggleStyle(.switch)
                     .tint(MasoColor.toggleAccent)
                     .accessibilityIdentifier("settings.cameraCoaching")
+                    let coachLanguage = languageManager.effectiveLanguage.rawValue
+                    let coachVoices = CoachingCoachSpeech.installed(languageCode: coachLanguage)
+                    if !coachVoices.isEmpty {
+                        LabeledContent("Coach voice") {
+                            Picker("Coach voice", selection: Binding(
+                                get: {
+                                    CoachingCoachSpeech.resolved(
+                                        stored: data.settings.cameraCoachVoiceIdentifier,
+                                        languageCode: coachLanguage,
+                                        installed: coachVoices) ?? coachVoices[0].identifier
+                                },
+                                set: { id in
+                                    data.settings.cameraCoachVoiceIdentifier = id
+                                    data.save()
+                                }
+                            )) {
+                                ForEach(coachVoices, id: \.identifier) { voice in
+                                    Text(verbatim: voice.name).tag(voice.identifier)
+                                }
+                            }
+                            .labelsHidden()
+                        }
+                        .accessibilityIdentifier("settings.cameraCoachVoice")
+                    }
                 } header: {
                     Text("Training")
                 } footer: {
