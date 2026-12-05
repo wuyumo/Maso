@@ -1748,7 +1748,7 @@ struct CoachingTimelineMark: Equatable, Sendable {
 }
 
 enum CoachingCutKind: String, Equatable, Hashable, Codable, Sendable {
-    case exercise, uncertain
+    case exercise, uncertain, idle
 }
 
 struct CoachingCutClip: Identifiable, Equatable, Hashable, Codable, Sendable {
@@ -1842,17 +1842,18 @@ struct CoachingCutPlan: Equatable, Sendable {
     var keptSeconds: Double
     var offerFullRecording: Bool
 
-    /// Kept exercise clips, already included. A too-short cut becomes the full recording.
+    /// Training clips stay included. Idle marks stay out. A recording with no training span stays one full clip.
     func exportClips(recordingDuration: Double) -> [CoachingCutClip] {
-        if offerFullRecording {
+        let training = clips.filter { $0.included && $0.kind != .idle && $0.end - $0.start > 0.05 }
+        if offerFullRecording || training.isEmpty {
             return [CoachingCutClip(
                 start: 0, end: max(recordingDuration, 0.1), title: "Full recording",
                 setNumber: nil, kind: .exercise, included: true)]
         }
         return clips.map { clip in
-            var kept = clip
-            kept.included = true
-            return kept
+            var copy = clip
+            if copy.kind != .idle { copy.included = true }
+            return copy
         }
     }
 }
@@ -1909,14 +1910,45 @@ struct CoachingCutPlanner: Sendable {
                 merged.append(item)
             }
         }
-        let clips = merged.map { item -> CoachingCutClip in
+        let included = merged.map { item -> CoachingCutClip in
             let label = label(at: (item.start + item.end) / 2, timeline: timeline)
             return CoachingCutClip(
                 start: item.start, end: item.end, title: label.title, setNumber: label.setNumber,
                 kind: item.uncertain ? .uncertain : .exercise, included: true)
         }
-        let keptSeconds = clips.reduce(0) { $0 + max(0, $1.end - $1.start) }
-        return CoachingCutPlan(clips: clips, keptSeconds: keptSeconds, offerFullRecording: keptSeconds < minimumKept)
+        let idle = Self.idleMarks(covering: included, runs: runs, drop: { tag, length in
+            self.shouldDrop(tag, length: length)
+        })
+        let clips = (included + idle).sorted { $0.start < $1.start }
+        let keptSeconds = included.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        return CoachingCutPlan(clips: clips, keptSeconds: keptSeconds, offerFullRecording: included.isEmpty)
+    }
+
+    /// Time the planner dropped, saved as a non-training mark instead of being left off the cut.
+    private static func idleMarks(
+        covering included: [CoachingCutClip],
+        runs: [(tag: Tag, start: Double, end: Double)],
+        drop: (Tag, Double) -> Bool
+    ) -> [CoachingCutClip] {
+        var marks: [CoachingCutClip] = []
+        for run in runs where drop(run.tag, run.end - run.start) {
+            var cursor = run.start
+            let covers = included.filter { $0.end > run.start && $0.start < run.end }.sorted { $0.start < $1.start }
+            for cover in covers {
+                if cover.start > cursor + 0.05 {
+                    marks.append(CoachingCutClip(
+                        start: cursor, end: min(cover.start, run.end), title: "", setNumber: nil,
+                        kind: .idle, included: false))
+                }
+                cursor = max(cursor, cover.end)
+            }
+            if run.end > cursor + 0.05 {
+                marks.append(CoachingCutClip(
+                    start: cursor, end: run.end, title: "", setNumber: nil,
+                    kind: .idle, included: false))
+            }
+        }
+        return marks
     }
 
     private enum Tag { case keep, lockout, seated, lost, still, uncertain }

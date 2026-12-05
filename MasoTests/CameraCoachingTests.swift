@@ -944,10 +944,16 @@ final class CameraCoachingTests: XCTestCase {
         }
         let timeline = [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)]
         let plan = CoachingCutPlanner().plan(samples: samples, timeline: timeline, duration: 30)
-        XCTAssertEqual(plan.clips.count, 1)
-        XCTAssertEqual(plan.clips[0].start, 0, accuracy: 0.01)
-        XCTAssertEqual(plan.clips[0].end, 9.75, accuracy: 0.01)
-        XCTAssertEqual(plan.clips[0].title, "Back squat")
+        let training = plan.clips.filter(\.included)
+        XCTAssertEqual(training.count, 1)
+        XCTAssertEqual(training[0].start, 0, accuracy: 0.01)
+        XCTAssertEqual(training[0].end, 9.75, accuracy: 0.01)
+        XCTAssertEqual(training[0].title, "Back squat")
+        let idle = plan.clips.filter { $0.kind == .idle }
+        XCTAssertEqual(idle.count, 1)
+        XCTAssertFalse(idle[0].included)
+        XCTAssertGreaterThanOrEqual(idle[0].start, 9)
+        XCTAssertEqual(idle[0].end, 30, accuracy: 0.01)
         XCTAssertFalse(plan.offerFullRecording)
     }
 
@@ -966,9 +972,11 @@ final class CameraCoachingTests: XCTestCase {
             samples: mixed,
             timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Squat", setNumber: 2)],
             duration: 12)
-        XCTAssertEqual(split.clips.count, 2)
-        XCTAssertLessThan(split.clips[0].end, 5)
-        XCTAssertGreaterThan(split.clips[1].start, 6)
+        let training = split.clips.filter(\.included)
+        XCTAssertEqual(training.count, 2)
+        XCTAssertLessThan(training[0].end, 5)
+        XCTAssertGreaterThan(training[1].start, 6)
+        XCTAssertTrue(split.clips.contains { $0.kind == .idle && !$0.included })
     }
 
     func testPaddingMergesClipsThatSitLessThanTwoSecondsApart() {
@@ -1106,9 +1114,11 @@ final class CameraCoachingTests: XCTestCase {
         samples += (10..<20).map { captureSample(time: Double($0), signal: .lockout, reps: 0, movement: .squat, motion: 0) }
         let plan = CoachingCutPlanner().plan(samples: samples, timeline: [], duration: 20)
         XCTAssertFalse(plan.offerFullRecording)
-        XCTAssertEqual(plan.clips.count, 1)
-        XCTAssertLessThan(plan.clips[0].end, 12)
-        XCTAssertGreaterThan(plan.clips[0].end, 9)
+        let training = plan.clips.filter(\.included)
+        XCTAssertEqual(training.count, 1)
+        XCTAssertLessThan(training[0].end, 12)
+        XCTAssertGreaterThan(training[0].end, 9)
+        XCTAssertTrue(plan.clips.contains { $0.kind == .idle && !$0.included })
     }
 
     func testSquatCountsWithoutAnklesAndIgnoresAWeakerSecondBody() {
@@ -1239,18 +1249,21 @@ final class CameraCoachingTests: XCTestCase {
             samples: samples,
             timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
             duration: 30)
-        XCTAssertEqual(cut.count, 1)
-        XCTAssertLessThan(cut[0].end, 12)
+        let training = cut.filter(\.included)
+        XCTAssertEqual(training.count, 1)
+        XCTAssertLessThan(training[0].end, 12)
+        XCTAssertTrue(cut.contains { $0.kind == .idle && !$0.included })
         let file = URL(fileURLWithPath: "/tmp/maso-history.mov")
         let pieces = CoachingWorkoutVideoAssembler.historyPieces(cut: cut, fileURLs: [file], durations: [30])
         XCTAssertEqual(pieces.count, 1)
-        XCTAssertEqual(pieces[0].duration, cut[0].end - cut[0].start, accuracy: 0.05)
+        XCTAssertEqual(pieces[0].duration, training[0].end - training[0].start, accuracy: 0.05)
         XCTAssertLessThan(pieces[0].duration, 12)
         let short = CoachingSessionCut.clips(
             samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
             timeline: [], duration: 1)
-        XCTAssertEqual(short.count, 1)
-        XCTAssertEqual(short[0].title, "Full recording")
+        XCTAssertEqual(short.filter(\.included).count, 1)
+        XCTAssertNotEqual(short[0].title, "Full recording")
+        XCTAssertEqual(short[0].kind, .exercise)
         XCTAssertTrue(CoachingWorkoutFootage.retainsFilesAfterExport)
     }
 
@@ -1386,11 +1399,12 @@ final class CameraCoachingTests: XCTestCase {
             samples: samples,
             timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
             duration: 30)
-        plan.clips[0].included = false
+        if let index = plan.clips.firstIndex(where: \.included) { plan.clips[index].included = false }
         let selected = plan.exportClips(recordingDuration: 30)
-        XCTAssertEqual(selected.count, 1)
-        XCTAssertEqual(selected[0].end, 9.75, accuracy: 0.01)
-        XCTAssertTrue(selected[0].included)
+        let played = selected.filter(\.included)
+        XCTAssertEqual(played.count, 1)
+        XCTAssertEqual(played[0].end, 9.75, accuracy: 0.01)
+        XCTAssertTrue(selected.contains { $0.kind == .idle && !$0.included })
         let file = URL(fileURLWithPath: "/tmp/maso-cut.mov")
         let pieces = CoachingWorkoutVideoAssembler.pieces(
             clips: selected,
@@ -1401,8 +1415,13 @@ final class CameraCoachingTests: XCTestCase {
         let short = CoachingCutPlanner().plan(
             samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
             timeline: [], duration: 1)
-        let full = short.exportClips(recordingDuration: 20)
-        XCTAssertTrue(short.offerFullRecording)
+        let kept = short.exportClips(recordingDuration: 20)
+        XCTAssertFalse(short.offerFullRecording)
+        XCTAssertEqual(kept.filter(\.included).count, 1)
+        XCTAssertNotEqual(kept[0].title, "Full recording")
+        let empty = CoachingCutPlanner().plan(samples: [], timeline: [], duration: 20)
+        let full = empty.exportClips(recordingDuration: 20)
+        XCTAssertTrue(empty.offerFullRecording)
         XCTAssertEqual(full.count, 1)
         XCTAssertEqual(full[0].title, "Full recording")
         XCTAssertEqual(full[0].end, 20, accuracy: 0.01)
@@ -1413,11 +1432,13 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(fullPieces[0].duration, 20, accuracy: 0.05)
     }
 
-    func testVeryLittleKeptFootageOffersTheFullRecording() {
+    func testVeryLittleKeptFootageStaysMarkedInsteadOfAFullRecording() {
         let sample = [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)]
         let plan = CoachingCutPlanner().plan(samples: sample, timeline: [], duration: 1)
-        XCTAssertTrue(plan.offerFullRecording)
+        XCTAssertFalse(plan.offerFullRecording)
         XCTAssertLessThan(plan.keptSeconds, 3)
+        XCTAssertEqual(plan.clips.filter(\.included).count, 1)
+        XCTAssertEqual(plan.clips.filter(\.included)[0].kind, .exercise)
     }
 
     func testCutThresholdsMatchAutoCompleteAndMusicDefaultsToHappyHappy() {
