@@ -51,6 +51,9 @@ final class DataStore {
     var aiTodayPlanEditedAt: Date? = nil
     /// 最近一次今日 AI 生成是否失败 (网络/服务) — TodayScreen 据此露出"够不到 AI,已用推荐·重试"提示.
     var aiTodayFailed: Bool = false
+    /// Clip armed by the camera stage for the set currently being filmed.
+    /// recordSet stamps it onto the matching SetRecord, including watch and timer advances.
+    var pendingCoachingClip: PendingCoachingClip?
     /// 引导首次 AI 生成 (generateFirstPlanViaAI) 的 in-flight 标记 — 弱网下过渡页 9s 兜底先落地,
     /// 首次调用 (timeout 45s) 仍在飞时 RootView 的 refreshAIWorkoutIfNeeded (启动 task / 回前台)
     /// 会并发双跑, 后者的普通结果覆盖带 focusNote 的首次结果. 起飞置位 / 落地复位 (defer 保证),
@@ -634,7 +637,7 @@ final class DataStore {
         now: Date
     ) -> [Plan] {
         let raw = RecommendedPrograms.plans(forDays: days, now: now, byId: exById)
-        let cap = max(1, min(8, settings.exercisesPerSession))  // 模板现在 8 个动作, 上限 8
+        let cap = TrainingPlanRules.exerciseCap(settings)
         let floorSets = max(1, settings.defaultSetsPerExercise)
         // P0#1-⑤: 模板重量按 75kg 参考体重手写 (RecommendedPrograms: 深蹲 80kg 等), 60kg 女新手
         // day-1 不该见 80kg 杠铃深蹲. 物化时按用户体重折算: factor = clamp(体重/75, 0.5...1.3),
@@ -651,7 +654,7 @@ final class DataStore {
             guard !focusSections.isEmpty, let ex = exById[step.exerciseId] else { return false }
             return ex.primaryMuscles.contains { focusSections.contains($0.section ?? $0) }
         }
-        return raw.map { plan -> Plan in
+        let prepared = raw.enumerated().map { index, plan -> Plan in
             var p = plan
             // 1. cap 到 exercisesPerSession — 选了聚焦肌群时优先保留命中的动作 (保留原始顺序).
             let kept: [PlanStep]
@@ -685,7 +688,9 @@ final class DataStore {
             p.steps = DataStore.enforceScience(p.steps, exById: exById)
             // 防御性补足: 模板正常是 8 step (cap≤8 不会触发), 但万一某 step ID 失效被 compactMap
             // 丢掉导致不足 (或被 enforceScience 丢了同 section 多余项), 也按 exercises-per-plan 补回.
-            p.steps = DataStore.padStepsToTarget(p.steps, target: cap, settings: settings, exById: exById, familiarExerciseIDs: familiar)
+            p.steps = DataStore.padStepsToTarget(
+                p.steps, target: cap, settings: settings, exById: exById, familiarExerciseIDs: familiar,
+                prioritySections: TrainingPlanRules.prioritySections(days: days, index: index))
             // #1 器械约束: 把所选器械做不了的动作换成可用替代 (availableEquipment 空时无操作).
             p.steps = DataStore.applyEquipmentPreference(p.steps, settings: settings, exById: exById, familiarExerciseIDs: familiar)
             if p.steps.isEmpty {
@@ -704,7 +709,15 @@ final class DataStore {
                     }, exById: exById)
                 }
             }
-            p = ExerciseSelectionPolicy.shared.routineDefaults(p, library: Array(exById.values), settings: settings, preferPinned: true, useSavedVariantPreference: true)
+            // LRU 回填: 该 plan 在历史里最近一次训练时间 (没练过 → nil → distantPast 排最前)
+            p.lastUsedAt = sets.filter { $0.planId == p.id }.map(\.performedAt).max()
+            return p
+        }
+        let ruled = TrainingPlanRules.apply(
+            prepared, days: days, settings: settings, exById: exById, familiarExerciseIDs: familiar)
+        return ruled.map { plan in
+            var p = ExerciseSelectionPolicy.shared.routineDefaults(
+                plan, library: Array(exById.values), settings: settings, preferPinned: true, useSavedVariantPreference: true)
             p.steps = DataStore.applyTrainingGoal(p.steps, settings: settings, exById: exById)
             p.steps = p.steps.map { step in
                 var step = step
@@ -717,8 +730,6 @@ final class DataStore {
                 }
                 return step
             }
-            // LRU 回填: 该 plan 在历史里最近一次训练时间 (没练过 → nil → distantPast 排最前)
-            p.lastUsedAt = sets.filter { $0.planId == p.id }.map(\.performedAt).max()
             return p
         }
     }
@@ -850,13 +861,17 @@ final class DataStore {
         target: Int,
         settings: UserSettings,
         exById: [String: Exercise],
-        familiarExerciseIDs: Set<String> = []
+        familiarExerciseIDs: Set<String> = [],
+        prioritySections: [MuscleGroup] = []
     ) -> [PlanStep] {
         guard steps.count < target else { return steps }
         let policy = ExerciseSelectionPolicy.shared
         var result = steps
         var usedGroups = Set(steps.compactMap { exById[$0.exerciseId] }.map { policy.programmingGroupID(for: $0) })
         var sections: [MuscleGroup] = []
+        for section in prioritySections where section != .fullBody && !sections.contains(section) {
+            sections.append(section)
+        }
         for step in steps {
             guard let exercise = exById[step.exerciseId] else { continue }
             for muscle in exercise.primaryMuscles {
@@ -871,14 +886,16 @@ final class DataStore {
             from: Array(exById.values).filter { $0.category == .strength || $0.category == .hypertrophyFocus || $0.category == .calisthenics },
             settings: settings, maxPerProgrammingGroup: Int.max,
             preferredIDs: Set(settings.favoriteExerciseIds), familiarIDs: familiarExerciseIDs)
+        let compoundMajors: Set<MuscleGroup> = [.chest, .back, .legs]
         let pools = sections.map { section in
-            pool.enumerated().filter { item in
+            let preferCompound = prioritySections.contains(section) && compoundMajors.contains(section)
+            return pool.enumerated().filter { item in
                 item.element.primaryMuscles.contains { ($0.section ?? $0) == section }
             }.sorted { lhs, rhs in
                 let lt = policy.tier(for: lhs.element), rt = policy.tier(for: rhs.element)
                 if lt != rt { return lt == .core }
                 let li = lhs.element.mechanic == .isolation, ri = rhs.element.mechanic == .isolation
-                if li != ri { return li }
+                if li != ri { return preferCompound ? !li : li }
                 return lhs.offset < rhs.offset
             }.map(\.element)
         }
@@ -1305,6 +1322,7 @@ final class DataStore {
 
     /// A plan may be used repeatedly on the same day. Never discard by plan/day or elapsed time.
     func discardWorkout(_ session: TrainingSessionStore.Session, recordIDs: Set<String>) {
+        sets.filter { recordIDs.contains($0.id) }.forEach(deleteCoachingVideo)
         sets.removeAll { recordIDs.contains($0.id) }
         reconcileFullBodyLoadAnchor()
         let completionID = "\(session.planId)|\(session.startedAt.timeIntervalSince1970)"
@@ -1316,6 +1334,7 @@ final class DataStore {
     /// Playback undo removes only the record created by that transition.
     func removeSetRecord(id: String) {
         guard let index = sets.firstIndex(where: { $0.id == id }) else { return }
+        deleteCoachingVideo(sets[index])
         sets.remove(at: index)
         reconcileFullBodyLoadAnchor()
         save()
@@ -1326,6 +1345,7 @@ final class DataStore {
         if let idx = sets.firstIndex(where: {
             $0.exerciseId == exerciseId && $0.planId == planId && $0.performedAt >= since
         }) {
+            deleteCoachingVideo(sets[idx])
             sets.remove(at: idx)
             reconcileFullBodyLoadAnchor()
             save()
@@ -1342,6 +1362,7 @@ final class DataStore {
         while removed < count, idx < sets.count {
             let r = sets[idx]
             if r.exerciseId == exerciseId && r.planId == planId && r.performedAt >= since {
+                deleteCoachingVideo(r)
                 sets.remove(at: idx)
                 removed += 1
             } else {
@@ -1354,10 +1375,37 @@ final class DataStore {
         }
     }
 
+    func attachCoachingSessionVideos(sessionID: String, paths: [String], cut: [CoachingCutClip] = []) {
+        let next = CoachingSessionVideoAttachment.applying(paths: paths, sessionID: sessionID, cut: cut, to: sets)
+        guard next != sets else { return }
+        sets = next
+        save()
+    }
+
+    private func deleteCoachingVideo(_ record: SetRecord) {
+        guard let path = record.coachingVideoRelativePath else { return }
+        CoachingRecordingStore.delete(relativePath: path)
+    }
+
     /// 记录新的一组 — 同时:
     ///   1. 把 plan.lastUsedAt 推进到这次的时间 (用于 pickTodayPlan 的 LRU 排序)
     ///   2. 更新 plan.updatedAt
     func recordSet(_ record: SetRecord) {
+        var record = record
+        if let pending = pendingCoachingClip,
+           pending.stepID == record.stepID, pending.setNumber == record.setNumber {
+            record.coachingVideoRelativePath = pending.path
+            pendingCoachingClip = nil
+        }
+        if let sessionID = record.workoutSessionID,
+           let existing = sets.first(where: { $0.workoutSessionID == sessionID }) {
+            if let paths = existing.coachingSessionVideoPaths, !paths.isEmpty {
+                record.coachingSessionVideoPaths = paths
+            }
+            if let cut = existing.coachingSessionCut, !cut.isEmpty {
+                record.coachingSessionCut = cut
+            }
+        }
         // workout_day_first: 当这条 set 让"有训练记录的日历日"集合首次新增这一天时, 报一次
         // (drives 留存"returned" 信号). 用插入前后的 distinct-day count 判断, 无 PII.
         let beforeDays = completedWorkoutCount
@@ -1947,6 +1995,9 @@ final class DataStore {
         let intent = LocalRoutineRules.parse(settings.coachMemory)
         let familiar = settings.prefersPerformedExercises ? Set(performedExerciseIDs) : []
         p = LocalRoutineRules.apply(to: [p], intent: intent, settings: settings, exById: exById, familiarExerciseIDs: familiar).first ?? p
+        if settings.weeklyTrainingDays <= 3 {
+            p = TrainingPlanRules.apply([p], days: 1, settings: settings, exById: exById, intent: intent, familiarExerciseIDs: familiar).first ?? p
+        }
         return p
     }
 
@@ -2048,11 +2099,12 @@ final class DataStore {
         // 一次 LLM 调用产出多套真 AI routine (各带 rationale, 组成周分化) — 标签页每张都是真 AI,
         // 不再 [aiPlan] + local 混本地凑数计划. 套数严格等于每周训练天数（1...7），由响应校验约束。
         let count = max(1, min(7, settings.weeklyTrainingDays))
+        let exerciseCap = TrainingPlanRules.exerciseCap(settings)
         var payload = buildAIPayload()
         payload.focusNote = focusNote
         if let aiPlans = await AIWorkoutService.shared.generateRoutines(
             payload: payload, library: userLibrary, count: count,
-            maxExercises: settings.exercisesPerSession, surface: surface), !aiPlans.isEmpty {
+            maxExercises: exerciseCap, surface: surface), !aiPlans.isEmpty {
             // 科学化兜底: 每套真 AI routine 也过 enforceScience (复合优先 + 同 section ≤2 + slot-1 + push≥pull).
             var out = aiPlans.map { applyScience(to: $0) }
             // ⚠️ **约束硬过滤 —— 这一步以前只作用于本地兜底, 是"我说了它不听"的根源.**
@@ -2060,10 +2112,13 @@ final class DataStore {
             //    所以拿到 LLM 结果后再过一遍同一套规则: 器械不符的替换掉、明说不练的剔掉、
             //    超时长的裁掉. 模型听话 → 这一步什么都不改; 模型不听话 → 用户依然拿到他要的东西.
             out = LocalRoutineRules.apply(to: out, intent: localIntent, settings: settings, exById: exById, familiarExerciseIDs: familiar)
+            out = TrainingPlanRules.apply(out, days: count, settings: settings, exById: exById, intent: localIntent, familiarExerciseIDs: familiar)
             out = attachConstraints(out, intent: localIntent)
             return (out, false)
         }
-        return (attachConstraints(local, intent: localIntent), true)   // 真 AI 失败 → 回落本地模板
+        let ruledLocal = TrainingPlanRules.apply(
+            local, days: count, settings: settings, exById: exById, intent: localIntent, familiarExerciseIDs: familiar)
+        return (attachConstraints(ruledLocal, intent: localIntent), true)   // 真 AI 失败 → 回落本地模板
     }
 
     /// 把这一轮的约束钉在每份计划上 —— 用户在计划页上能核对 app 有没有说到做到.
@@ -2715,9 +2770,11 @@ final class DataStore {
     }
 
     /// 按当前 settings.weeklyTrainingDays 重新生成推荐计划.
-    /// - 1-3 天 → Full Body × 3 (覆盖胸/背/腿 + 小肌群)
-    /// - 4-5 天 → Bro Split (每天 1-2 个大肌群 + 协同小肌群)
-    /// - 6+ 天 → Push/Pull/Legs × 2 (三分化)
+    /// - 1-3 天 → 全身 (胸/背/腿优先)
+    /// - 4 天 → Upper / Lower / Upper / Lower
+    /// - 5 天 → Upper / Lower / Pull / Push / Legs
+    /// - 6 天 → Push / Pull / Legs × 2
+    /// - 7 天 → Upper / Lower / Push / Pull / Legs / Upper / Lower
     ///
     /// 只覆盖系统生成的 plan (id 前缀 `plan-full/plan-bal/plan-push/plan-pull/plan-legs`),
     /// 用户自定义 plan (`plan-new-...`) 完整保留.

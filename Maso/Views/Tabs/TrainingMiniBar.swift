@@ -16,6 +16,8 @@ import SwiftUI
 // 内容布局 (Apple Music mini player 1:1):
 //   [缩略图 36pt] [动作名 (粗) / 1/3 × 8 reps (淡)] ─── [主控按钮 ✓ / 跳过 / 暂停 32pt]
 struct TrainingMiniBar: View {
+    /// Shared bar height. Home writes the measured launcher height; the collapsed workout bar reads the same value.
+    static var barHeight: CGFloat = 56
     let segment: Segment
     let playing: Bool
     let remaining: Int?
@@ -25,8 +27,8 @@ struct TrainingMiniBar: View {
     let onTap: () -> Void
     let onAdvance: () -> Void
     let onTogglePlay: () -> Void
-    /// Actual native HomeLauncherButton height, measured by the home footer.
-    var controlHeight: CGFloat = 56
+    /// Nil fills the width the parent offers. The collapsed workout bar passes its own max width.
+    var maxWidth: CGFloat? = nil
 
     /// 按下态 — 整 bar scale 反馈, 跟 Apple Music mini player 的"按一下凹一下"一致
     @State private var pressed = false
@@ -66,7 +68,7 @@ struct TrainingMiniBar: View {
                                 .lineLimit(1)
                         }
                     }
-                case .exercise(let ex, let setN, let total, let reps, _, _, let countdown):
+                case .exercise(let ex, let setN, let total, let reps, let weight, let duration, let countdown):
                     Text(ex.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(MasoColor.text)
@@ -75,12 +77,13 @@ struct TrainingMiniBar: View {
                         ProgressFractionText(numerator: String(setN), denominator: String(total), separator: "/",
                                              numeratorColor: MasoColor.text, denominatorColor: MasoColor.textDim)
                             .font(.system(size: 11).monospacedDigit())
-                        if let reps {
-                            Text("× \(reps)").font(.system(size: 11).monospacedDigit())
-                        }
-                        if countdown, let remaining {
-                            Text("· \(formatRemaining(remaining))").font(.system(size: 11).monospacedDigit())
-                        }
+                        Text(PrescribedParameters.text(
+                            weight: (weight ?? 0) > 0 ? weightLabel(weight ?? 0) : nil,
+                            work: reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: LanguageManager.currentLanguageCode) }
+                                ?? (countdown ? duration.map(PrescribedParameters.durationLabel) : nil),
+                            sets: total,
+                            languageCode: LanguageManager.currentLanguageCode))
+                            .font(.system(size: 11).monospacedDigit())
                     }
                     .foregroundStyle(MasoColor.textDim)
                     .lineLimit(1)
@@ -103,7 +106,8 @@ struct TrainingMiniBar: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
-        .frame(height: controlHeight)
+        .frame(maxWidth: maxWidth)
+        .frame(height: Self.barHeight)
         // 系统真·液态玻璃: iOS 26+ 用 `.glassEffect` (Apple 官方 Liquid Glass, 带高光/折射),
         // iOS 18-25 回退到 `.bar` material + 细描边. (之前用的 `.bar` 在 26 上偏"毛玻璃", 不够玻璃.)
         .modifier(LiquidGlassBar())

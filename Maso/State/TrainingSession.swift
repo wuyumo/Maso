@@ -29,6 +29,12 @@ final class TrainingSessionStore {
         self.clock = clock
     }
 
+    /// Camera on/off and expanded-card vs minimized-bar for this workout.
+    /// Lives here so dismissing the player back to the home bar does not reset it.
+    /// Nil override follows Settings. Not written to Settings.
+    var cameraStageOverride: Bool? = nil
+    var cameraCardMinimized = false
+
     /// "做完了一组" 的 key — 用 (stepId, setN) 而非 segmentIndex,
     /// 让 step 参数被编辑后, 已完成状态依然保留 (segment 重新生成 index 会变, stepId+setN 不变).
     /// Codable: 跟 Session 一起落盘 (active-session.json), 杀 app 后冷启动恢复.
@@ -171,6 +177,8 @@ final class TrainingSessionStore {
 
     func start(planId: String, plan: Plan?, segments: [Segment], source: String = "unknown") {
         youtubePlayback.stop()
+        cameraStageOverride = nil
+        cameraCardMinimized = false
         endedExplicitly = false
         self.plan = plan
         self.segments = segments
@@ -753,6 +761,8 @@ final class TrainingSessionStore {
 
     func end() {
         endCount += 1
+        cameraStageOverride = nil
+        cameraCardMinimized = false
         session = nil
         plan = nil
         segments = []
@@ -1871,19 +1881,11 @@ final class TrainingSessionStore {
             st.setN = setN
             st.setTotal = total
             st.manualConfirm = !countdown
-            var parts: [String] = []
-            if let reps {
-                parts.append(String(format: NSLocalizedString("%d reps", comment: "watch detail"), reps))
-            }
-            if let weight, weight > 0 {
-                let num = weight.truncatingRemainder(dividingBy: 1) == 0
-                    ? String(format: "%.0f", weight) : String(format: "%.1f", weight)
-                parts.append("\(num) kg")
-            }
-            if countdown, let dur, dur > 0 {
-                parts.append(String(format: "%d:%02d", dur / 60, dur % 60))
-            }
-            st.detail = parts.joined(separator: " · ")
+            let language = LanguageManager.currentLanguageCode
+            let weightText = weight.flatMap { $0 > 0 ? weightLabel($0) : nil }
+            let work = reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: language) }
+                ?? ((countdown && (dur ?? 0) > 0) ? dur.map(PrescribedParameters.durationLabel) : nil)
+            st.detail = PrescribedParameters.text(weight: weightText, work: work, sets: total, languageCode: language)
             st.nextExercise = nextDistinctExerciseName(after: seg)
         }
         // Fingerprint excludes wall-clock sentAt; edits and playback transitions invalidate old commands.

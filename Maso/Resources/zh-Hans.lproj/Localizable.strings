@@ -1510,6 +1510,15 @@
 "Minimize workout" = "收起训练";
 
 "Workout complete" = "本次训练已完成";
+"Workout video" = "训练视频";
+"No music" = "无音乐";
+"Export the full recording" = "导出完整录像";
+"Speed" = "速度";
+"Resolution" = "分辨率";
+"Music" = "音乐";
+"Export" = "导出";
+"Exporting…" = "正在导出…";
+"Couldn't export the video." = "无法导出视频。";
 
 "Save as a routine" = "保存为训练计划";
 
@@ -3141,3 +3150,23 @@
 "Assess my physique" = "身材评估";
 
 "Clear template" = "清除模板";
+
+/* Camera coaching */
+"Camera coaching" = "相机指导";
+"Coach voice" = "教练声音";
+"Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen." = "训练时用相机作为当前组的画面，显示动作要点和淡淡的姿态线。录像只留在这台 iPhone 上。教练语音从扬声器播放，也可以在摄像画面上静音。";
+"Record the whole workout" = "录下整场训练";
+"You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set." = "你可以从训练开始录到结束。Masso 会自动剪好这段训练视频，不用每一组都自己开始和停止。";
+"Camera coaching needs the camera. This workout continues without it." = "相机指导需要使用相机。这次训练会继续，只是没有相机画面。";
+"The camera isn't available, so this workout continues without it." = "这台设备没有可用的相机，这次训练会继续，只是没有相机画面。";
+"Flip camera" = "切换摄像头";
+"Record set" = "录下这一组";
+"Stop recording" = "停止录像";
+"Play clip" = "播放这段录像";
+"Save as time-lapse?" = "用延时摄影加快这段录像？";
+"Speed up this clip as a time-lapse, or keep the original speed." = "可以选择更快的倍速，或保留原来的速度。";
+"Original speed" = "保留原速";
+"2× time-lapse" = "2× 延时";
+"4× time-lapse" = "4× 延时";
+"8× time-lapse" = "8× 延时";
+"Preparing time-lapse…" = "正在生成延时录像…";

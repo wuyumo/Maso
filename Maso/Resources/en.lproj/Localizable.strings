@@ -1510,6 +1510,15 @@
 "Minimize workout" = "Minimize workout";
 
 "Workout complete" = "Workout complete";
+"Workout video" = "Workout video";
+"No music" = "No music";
+"Export the full recording" = "Export the full recording";
+"Speed" = "Speed";
+"Resolution" = "Resolution";
+"Music" = "Music";
+"Export" = "Export";
+"Exporting…" = "Exporting…";
+"Couldn't export the video." = "Couldn't export the video.";
 
 "Save as a routine" = "Save as a workout plan";
 
@@ -3137,3 +3146,23 @@
 "Assess my physique" = "Assess my physique";
 
 "Clear template" = "Clear template";
+
+/* Camera coaching */
+"Camera coaching" = "Camera coaching";
+"Coach voice" = "Coach voice";
+"Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen." = "Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen.";
+"Record the whole workout" = "Record the whole workout";
+"You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set." = "You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set.";
+"Camera coaching needs the camera. This workout continues without it." = "Camera coaching needs the camera. This workout continues without it.";
+"The camera isn't available, so this workout continues without it." = "The camera isn't available, so this workout continues without it.";
+"Flip camera" = "Flip camera";
+"Record set" = "Record set";
+"Stop recording" = "Stop recording";
+"Play clip" = "Play clip";
+"Original speed" = "Original speed";
+"2× time-lapse" = "2× time-lapse";
+"4× time-lapse" = "4× time-lapse";
+"8× time-lapse" = "8× time-lapse";
+"Save as time-lapse?" = "Save as time-lapse?";
+"Speed up this clip as a time-lapse, or keep the original speed." = "Speed up this clip as a time-lapse, or keep the original speed.";
+"Preparing time-lapse…" = "Preparing time-lapse…";

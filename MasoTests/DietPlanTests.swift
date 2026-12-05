@@ -2701,10 +2701,10 @@ final class ShareCardSelectionTests: XCTestCase {
         }
         let withPhoto = try XCTUnwrap(ShareImageRenderer.render { workout(source) })
         let withoutPhoto = try XCTUnwrap(ShareImageRenderer.render { workout(nil) })
-        XCTAssertGreaterThanOrEqual(withoutPhoto.size.height, withPhoto.size.height)
+        XCTAssertGreaterThan(withPhoto.size.height, withoutPhoto.size.height)
         let bounds = try XCTUnwrap(greenPhotoBounds(withPhoto))
-        XCTAssertEqual(bounds.width, 70 * withPhoto.scale, accuracy: 2)
-        XCTAssertEqual(bounds.height, bounds.width, accuracy: 2)
+        XCTAssertGreaterThan(bounds.width, withPhoto.size.width * withPhoto.scale * 0.8)
+        XCTAssertNil(try greenPhotoBounds(withoutPhoto))
         let attachment = XCTAttachment(image: withPhoto); attachment.name = "workout-share-footer-photo-export"
         attachment.lifetime = .keepAlways; add(attachment)
     }

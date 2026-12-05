@@ -1,0 +1,1445 @@
+import AVFoundation
+import XCTest
+@testable import Maso
+
+final class CameraCoachingTests: XCTestCase {
+    @discardableResult
+    private func evaluateCue(
+        movement: CoachingMovement,
+        facing: CoachingCameraFacing,
+        frame: CoachingPoseFrame,
+        now: Date,
+        languageCode: String
+    ) -> FormCue? {
+        var engine = FormCueEngine()
+        return engine.evaluate(movement: movement, facing: facing, frame: frame, now: now, languageCode: languageCode)
+    }
+
+    func testCameraCoachingIsOffUntilTheUserTurnsItOnAndSurvivesRelaunch() throws {
+        let fresh = UserSettings()
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertNotEqual(fresh.cameraRecordingTipShown, true)
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: fresh.isCameraCoachingEnabled, authorization: .authorized, exerciseInProgress: true))
+
+        var enabled = fresh
+        enabled.cameraCoachingEnabled = true
+        let decoded = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(enabled))
+        XCTAssertTrue(decoded.isCameraCoachingEnabled)
+        XCTAssertTrue(CameraCoachingPolicy.showsCameraStage(
+            enabled: decoded.isCameraCoachingEnabled, authorization: .authorized, exerciseInProgress: true))
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(UserSettings())) as? [String: Any])
+        object.removeValue(forKey: "cameraCoachingEnabled")
+        object.removeValue(forKey: "cameraRecordingTipShown")
+        let legacy = try JSONDecoder().decode(UserSettings.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertFalse(legacy.isCameraCoachingEnabled)
+        XCTAssertNotEqual(legacy.cameraRecordingTipShown, true)
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: legacy.isCameraCoachingEnabled, authorization: .authorized, exerciseInProgress: true))
+    }
+
+    func testDeniedOrMissingCameraDoesNotReplaceTheSession() {
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(enabled: true, authorization: .denied, exerciseInProgress: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(enabled: true, authorization: .authorized, exerciseInProgress: false))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(enabled: true, authorization: .unknown, exerciseInProgress: true))
+        XCTAssertTrue(CameraCoachingPolicy.showsCameraFallback(enabled: true, authorization: .denied, unavailable: false))
+        XCTAssertTrue(CameraCoachingPolicy.showsCameraFallback(enabled: true, authorization: .authorized, unavailable: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraFallback(enabled: false, authorization: .denied, unavailable: true))
+    }
+
+    func testStartCueMatchesKnownLiftsAndFallsBackForTheRest() {
+        let squat = CoachingCueCatalog.startCue(exerciseId: "belt_squat", name: "Belt Squat", languageCode: "en")
+        XCTAssertEqual(squat.movement, .squat)
+        XCTAssertFalse(squat.isFallback)
+        XCTAssertTrue(squat.detail.localizedCaseInsensitiveContains("toes"))
+
+        let squatZH = CoachingCueCatalog.startCue(exerciseId: "belt_squat", name: "Belt Squat", languageCode: "zh-Hans")
+        XCTAssertTrue(squatZH.detail.contains("脚尖"))
+
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "walking_lunge", name: "Walking Lunge"), .lunge)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "bulgarian_split_squat", name: "Bulgarian Split Squat"), .lunge)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "bench_press_barbell", name: "Bench Press (Barbell)"), .press)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "bicep_curl_dumbbell", name: "Bicep Curl (Dumbbell)"), .curl)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "rdl_barbell", name: "Romanian Deadlift"), .hinge)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "good_morning", name: "Good Morning"), .hinge)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "barbell_row", name: "Barbell Row"), .row)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "leg_press_narrow", name: "Leg Press Narrow"), .squat)
+        XCTAssertEqual(CoachingCueCatalog.movement(exerciseId: "back_squat", name: "Back Squat", pattern: .pushHorizontal), .squat)
+
+        let unknown = CoachingCueCatalog.startCue(exerciseId: "plank", name: "Plank", languageCode: "en")
+        XCTAssertEqual(unknown.movement, .other)
+        XCTAssertTrue(unknown.isFallback)
+        XCTAssertFalse(unknown.detail.isEmpty)
+        let hinge = CoachingCueCatalog.startCue(exerciseId: "rdl_barbell", name: "Romanian Deadlift", languageCode: "en")
+        XCTAssertTrue(hinge.detail.localizedCaseInsensitiveContains("rear camera"))
+    }
+
+    func testFormCueFiresForAClearSquatAndStaysQuietWhenThePictureIsBad() {
+        var engine = FormCueEngine()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let cave = engine.evaluate(movement: .squat, facing: .front, frame: squatCave(), now: now, languageCode: "en")
+        XCTAssertEqual(cave?.id, "knee-track")
+        XCTAssertEqual(cave?.title, "Knees")
+        XCTAssertEqual(
+            engine.evaluate(movement: .squat, facing: .front, frame: squatCave(), now: now.addingTimeInterval(1), languageCode: "zh-Hans")?.id,
+            nil,
+            "The same tip stays quiet inside the throttle window")
+        XCTAssertEqual(
+            engine.evaluate(movement: .squat, facing: .front, frame: squatCave(), now: now.addingTimeInterval(8.1), languageCode: "zh-Hans")?.title,
+            "膝盖方向")
+
+        var fresh = FormCueEngine()
+        XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(kneeConfidence: 0.4), now: now, languageCode: "en"))
+        XCTAssertEqual(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(), now: now, languageCode: "en")?.id, "knee-track",
+                       "A blurry frame must not consume the throttle")
+
+        XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(personCount: 2), now: now.addingTimeInterval(20), languageCode: "en"))
+        XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(ankleY: 0.02), now: now.addingTimeInterval(20), languageCode: "en"))
+        XCTAssertNil(fresh.evaluate(movement: .squat, facing: .front, frame: squatCave(personCount: 0), now: now.addingTimeInterval(20), languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .squat, facing: .front, frame: squatStanding(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .squat, facing: .rear, frame: squatGood(), now: now, languageCode: "en"))
+    }
+
+    func testLungePressAndCurlCuesAndNoLiveCorrectionForHingeOrRow() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(evaluateCue(movement: .lunge, facing: .front, frame: lungeCave(), now: now, languageCode: "en")?.id, "front-knee-track")
+        XCTAssertNil(evaluateCue(movement: .lunge, facing: .front, frame: squatCave(), now: now, languageCode: "en"),
+                     "Two similarly bent knees are not a lunge")
+        XCTAssertEqual(evaluateCue(movement: .press, facing: .front, frame: pressFlare(), now: now, languageCode: "en")?.id, "elbows-in")
+        XCTAssertEqual(evaluateCue(movement: .press, facing: .rear, frame: pressUneven(), now: now, languageCode: "en")?.id, "press-level")
+        XCTAssertEqual(evaluateCue(movement: .curl, facing: .front, frame: curlFlare(), now: now, languageCode: "en")?.id, "curl-elbows")
+        XCTAssertNil(evaluateCue(movement: .hinge, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .hinge, facing: .rear, frame: squatCave(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .row, facing: .front, frame: pressFlare(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .row, facing: .rear, frame: pressFlare(), now: now, languageCode: "en"))
+        XCTAssertNil(evaluateCue(movement: .other, facing: .front, frame: squatCave(), now: now, languageCode: "en"))
+    }
+
+    func testSmallPeopleAreCroppedOnceAndLargePeopleStayFullFrame() {
+        let small = CGRect(x: 0.40, y: 0.35, width: 0.16, height: 0.22)
+        let moved = CGRect(x: 0.42, y: 0.55, width: 0.16, height: 0.22)
+        let crop = CoachingExportFraming.crop(boxes: [small, moved])
+        XCTAssertLessThan(crop.height, 1)
+        XCTAssertLessThan(crop.width, 1)
+        XCTAssertGreaterThanOrEqual(crop.width, 1 / CoachingExportFraming.maxZoom - 0.001)
+        XCTAssertTrue(crop.contains(CGPoint(x: small.midX, y: small.midY)))
+        XCTAssertTrue(crop.contains(CGPoint(x: moved.midX, y: moved.midY)))
+        XCTAssertLessThanOrEqual(crop.maxX, 1)
+        XCTAssertGreaterThanOrEqual(crop.minX, 0)
+        let large = CGRect(x: 0.2, y: 0.15, width: 0.5, height: 0.62)
+        XCTAssertEqual(CoachingExportFraming.crop(boxes: [large]), CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(CoachingExportFraming.crop(boxes: []), CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(CoachingExportFraming.smallHeight, 0.45)
+        XCTAssertEqual(CoachingExportFraming.padding, 0.12)
+        XCTAssertNil(CoachingExportFraming.personBox(joints: [:], personCount: 2))
+    }
+
+    func testCountedRepsAreSpokenAndRestartEachSet() {
+        let heard = CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en")
+        XCTAssertEqual(heard, "one")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 1, count: 2, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "two")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 3, count: 4, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "four")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"), "one")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(1, languageCode: "zh-Hans"), "一")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(2, languageCode: "zh-Hans"), "二")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(3, languageCode: "zh-Hans"), "三")
+        XCTAssertEqual(CoachingRepAnnouncer.spokenCount(4, languageCode: "zh-Hans"), "四")
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "zh-Hans"), "一")
+    }
+
+    func testMidRepCuesFollowThePhaseAndLeaveTheCountAlone() {
+        var coach = CoachingVoiceCoach()
+        let start = Date(timeIntervalSince1970: 9_000)
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start), "lower slowly")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.25)))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.8)))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4)), "one")
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(2)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance)), "nice")
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance + 1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(1.4 + CoachingVoiceCoach.countClearance + CoachingVoiceCoach.encouragementGap)), "nice")
+
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .descending, languageCode: "en"), "sit down slowly")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .ascending, languageCode: "en"), "stand up")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .ascending, languageCode: "zh-Hans"), "站起来")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .descending, languageCode: "zh-Hans"), "缓慢下蹲")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .ascending, languageCode: "en"), "stand up")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .ascending, languageCode: "en"), "lower slowly")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .descending, languageCode: "zh-Hans"), "髋后坐")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .ascending, languageCode: "en"), "stand tall")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .ascending, languageCode: "zh-Hans"), "往上推")
+        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .press, phase: .lockout, languageCode: "en"))
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .descending, languageCode: "en"), "pull back")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .ascending, languageCode: "zh-Hans"), "缓慢放开")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
+        XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .other, phase: .ascending, languageCode: "zh-Hans"))
+        for movement in [CoachingMovement.squat, .lunge, .press, .curl, .hinge] {
+            for phase in [CoachingRepPhase.descending, .ascending, .lockout] {
+                let line = CoachingVoiceCoach.phaseCue(movement: movement, phase: phase, languageCode: "en") ?? ""
+                XCTAssertFalse(line.localizedCaseInsensitiveContains("get ready"))
+                XCTAssertFalse(line.localizedCaseInsensitiveContains("set started"))
+            }
+        }
+    }
+
+    func testCoachSpeaksWithoutHeadphonesAndStaysSparse() {
+        XCTAssertTrue(CoachingCoachSpeech.allowsSpeech(muted: false))
+        XCTAssertFalse(CoachingCoachSpeech.allowsSpeech(muted: true))
+        let voices = [
+            CoachingInstalledVoice(identifier: "zh-compact", name: "Tingting", language: "zh-CN", quality: 0),
+            CoachingInstalledVoice(identifier: "zh-premium", name: "Tingting Premium", language: "zh-CN", quality: 2),
+            CoachingInstalledVoice(identifier: "en-compact", name: "Samantha", language: "en-US", quality: 0)
+        ]
+        XCTAssertEqual(CoachingCoachSpeech.defaultVoice(languageCode: "zh-Hans", installed: voices), "zh-premium")
+        XCTAssertEqual(CoachingCoachSpeech.resolved(stored: "missing", languageCode: "en", installed: voices), "en-compact")
+        XCTAssertEqual(CoachingCoachSpeech.rateFactor, 0.85)
+
+        var coach = CoachingVoiceCoach()
+        let start = Date(timeIntervalSince1970: 9_200)
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start), "缓慢下降")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(2)), "回到画面里")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(3)))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: true,
+            languageCode: "en", now: start))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start))
+    }
+
+    func testAssistSpeechStaysQuietUntilWorkIsUnderway() {
+        var coach = CoachingVoiceCoach()
+        let now = Date(timeIntervalSince1970: 9_100)
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .squat, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
+            cameraOn: false, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: now), "缓慢下降")
+        XCTAssertFalse(CoachingSpeechPolicy.decision(hasExternalAudioRoute: false).speak)
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now), "back in frame")
+        XCTAssertNil(coach.utterance(
+            previousCount: 1, count: 1, phase: .lockout, movement: .squat, signal: .seated,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
+            languageCode: "en", now: now))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: true,
+            languageCode: "en", now: now))
+        XCTAssertEqual(CoachingVoiceCoach.encouragement(count: 1, languageCode: "zh-Hans"), "很好")
+        XCTAssertEqual(CoachingVoiceCoach.encouragement(count: 2, languageCode: "en"), "keep going")
+        XCTAssertEqual(CoachingVoiceCoach.encouragementGap, 12)
+        XCTAssertEqual(CoachingVoiceCoach.countClearance, 4)
+    }
+
+    func testRepSpeechStaysQuietWhenCameraIsOffOrNothingIsRecognized() {
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: false, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: false,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 2, count: 2, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: true, languageCode: "en"))
+        XCTAssertNil(CoachingRepAnnouncer.announcement(
+            previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: false, languageCode: "zh-Hans"))
+    }
+
+    func testTextAlwaysShowsAndSpeechRequiresARoutedOutput() {
+        let speaker = CoachingSpeechPolicy.decision(hasExternalAudioRoute: false)
+        XCTAssertTrue(speaker.showText)
+        XCTAssertFalse(speaker.speak)
+        let headphones = CoachingSpeechPolicy.decision(hasExternalAudioRoute: true)
+        XCTAssertTrue(headphones.showText)
+        XCTAssertTrue(headphones.speak)
+
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.headphones]))
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.bluetoothA2DP, .builtInSpeaker]))
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.bluetoothHFP]))
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.bluetoothLE]))
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.airPlay]))
+        XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.carAudio]))
+        XCTAssertFalse(CoachingAudioRoute.hasExternalOutput(ports: [.builtInSpeaker]))
+        XCTAssertFalse(CoachingAudioRoute.hasExternalOutput(ports: [.builtInReceiver]))
+        XCTAssertFalse(CoachingAudioRoute.hasExternalOutput(ports: []))
+    }
+
+    func testRecordingPathStaysWithTheSetAndRejectsPathsOutsideTheFolder() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let relative = CoachingRecordingStore.relativePath(setKey: "step 1/../secret")
+        XCTAssertFalse(relative.contains(".."))
+        XCTAssertTrue(relative.hasPrefix("CameraCoaching/"))
+        let url = try CoachingRecordingStore.prepareFile(relativePath: relative, in: base)
+        try Data("video".utf8).write(to: url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(CoachingRecordingStore.fileURL(relativePath: "CameraCoaching/../../secret.mov", in: base))
+        XCTAssertNil(CoachingRecordingStore.fileURL(relativePath: "/tmp/secret.mov", in: base))
+        CoachingRecordingStore.delete(relativePath: relative, in: base)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        var record = SetRecord(id: "set-1", exerciseId: "belt_squat", exerciseName: "Belt Squat", category: .strength, reps: 8, performedAt: Date())
+        XCTAssertNil(record.coachingVideoRelativePath)
+        record.coachingVideoRelativePath = relative
+        let restored = try JSONDecoder().decode(SetRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(restored.coachingVideoRelativePath, relative)
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        object.removeValue(forKey: "coachingVideoRelativePath")
+        let legacy = try JSONDecoder().decode(SetRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(legacy.coachingVideoRelativePath)
+
+        var ledger = CoachingClipLedger()
+        ledger.arm(stepID: "step", setNumber: 2, relativePath: relative)
+        XCTAssertNil(ledger.consume(stepID: "step", setNumber: 1))
+        ledger.arm(stepID: "step", setNumber: 2, relativePath: relative)
+        XCTAssertEqual(ledger.consume(stepID: "step", setNumber: 2), relative)
+        XCTAssertNil(ledger.relativePath)
+    }
+
+    func testPoseProjectorKeepsTheBodyCenteredAndCanMirrorTheFrontCamera() {
+        let view = CGSize(width: 390, height: 844)
+        let center = CoachingPoseProjector.viewPoint(normalizedX: 0.5, normalizedY: 0.5, buffer: view, view: view, mirrored: false)
+        XCTAssertEqual(center.x, 195, accuracy: 0.01)
+        XCTAssertEqual(center.y, 422, accuracy: 0.01)
+        let mirrored = CoachingPoseProjector.viewPoint(normalizedX: 0, normalizedY: 0, buffer: view, view: view, mirrored: true)
+        XCTAssertEqual(mirrored.x, 390, accuracy: 0.01)
+        XCTAssertEqual(mirrored.y, 844, accuracy: 0.01)
+        let filled = CoachingPoseProjector.viewPoint(
+            normalizedX: 0.5, normalizedY: 0.5,
+            buffer: CGSize(width: 1920, height: 1080), view: view, mirrored: true)
+        XCTAssertEqual(filled.x, 195, accuracy: 0.5)
+        XCTAssertEqual(filled.y, 422, accuracy: 0.5)
+    }
+
+    func testTimelapseScalingShortensDurationByTheChosenSpeed() {
+        XCTAssertEqual(CoachingTimelapseExporter.scaledSeconds(8, speed: 2), 4)
+        XCTAssertEqual(CoachingTimelapseExporter.scaledSeconds(8, speed: 8), 1)
+        let quartiles = CoachingRecordingWatermark.quartiles(duration: 8)
+        XCTAssertEqual(quartiles.map(\.start), [0, 2, 4, 6])
+        XCTAssertEqual(quartiles.map(\.end), [2, 4, 6, 8])
+        XCTAssertEqual(quartiles.map(\.corner), [.topLeft, .bottomRight, .bottomLeft, .topRight])
+        XCTAssertEqual(CoachingRecordingWatermark.markPointSize, 32)
+        XCTAssertEqual(CoachingRecordingWatermark.markColorName, "MasoColor.accent")
+        XCTAssertEqual(CoachingRecordingWatermark.name, "MASSO")
+        XCTAssertEqual(CoachingRecordingWatermark.namePointSize, 13)
+        XCTAssertEqual(CoachingRecordingWatermark.nameWeight, "heavy")
+        XCTAssertEqual(CoachingRecordingWatermark.nameTracking, 2)
+        XCTAssertEqual(CoachingRecordingWatermark.nameColorName, "MasoColor.text")
+        XCTAssertEqual(CoachingRecordingWatermark.spacing, 10)
+        XCTAssertFalse(CoachingRecordingWatermark.includesSlogan)
+        let landscape = CGSize(width: 1920, height: 1080)
+        XCTAssertEqual(CoachingRecordingWatermark.markSide(videoSize: landscape), 1080 * 0.08)
+        XCTAssertEqual(CoachingRecordingWatermark.margin(videoSize: landscape), 1080 * 0.04)
+        XCTAssertEqual(CoachingRecordingWatermark.uniformScale(videoSize: landscape), (1080 * 0.08) / 32)
+        XCTAssertTrue(CoachingRecordingWatermark.appliesAfterTimelapseExport)
+        XCTAssertTrue(CoachingRecordingWatermark.appliesToOriginalSpeed)
+        XCTAssertFalse(CoachingRecordingWatermark.appliesDuringLivePreview)
+        let upright = CoachingRecordingWatermark.uprightVideo(naturalSize: landscape, preferredTransform: .identity)
+        XCTAssertEqual(upright.renderSize, landscape)
+        let placed = CGRect(origin: .zero, size: landscape).applying(upright.transform)
+        XCTAssertEqual(placed.minX, 0, accuracy: 0.01)
+        XCTAssertEqual(placed.minY, 0, accuracy: 0.01)
+    }
+
+    func testSquatAndPressCyclesCountOnlyAfterDepthAndAReturn() {
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 5_000)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.25)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.8)).count, 1)
+
+        counter.reset()
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressLockout(), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressDip(), now: start.addingTimeInterval(0.2)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .press, frame: pressLockout(), now: start.addingTimeInterval(0.7)).count, 1)
+
+        counter.reset()
+        counter.observe(movement: .squat, frame: squatStanding(), now: start)
+        counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.2)).count, 0,
+                       "A twitch shorter than the minimum cycle is not a rep")
+    }
+
+    func testRepCountingStaysQuietWhenTheBodyIsNotReadable() {
+        var counter = CoachingRepCounter()
+        let now = Date(timeIntervalSince1970: 6_000)
+        counter.observe(movement: .squat, frame: squatStanding(), now: now)
+        counter.observe(movement: .squat, frame: squatDepth(personCount: 2), now: now.addingTimeInterval(0.3))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: now.addingTimeInterval(0.9)).count, 0)
+        counter.observe(movement: .curl, frame: curlStraight(), now: now)
+        counter.observe(movement: .curl, frame: curlFlexed(elbowConfidence: 0.2), now: now.addingTimeInterval(0.3))
+        XCTAssertEqual(counter.observe(movement: .curl, frame: curlStraight(), now: now.addingTimeInterval(0.9)).count, 0)
+        XCTAssertEqual(counter.observe(movement: .row, frame: squatDepth(), now: now.addingTimeInterval(1.2)).count, 0)
+    }
+
+    func testAutoCompleteWaitsForRestAndKeepsTheCountedReps() {
+        let start = Date(timeIntervalSince1970: 7_000)
+        var idle = CoachingAutoCompletePolicy()
+        XCTAssertFalse(idle.evaluate(count: 0, signal: .lockout, now: start.addingTimeInterval(10), enabled: true).shouldComplete)
+
+        var atTarget = CoachingAutoCompletePolicy()
+        let instant = atTarget.evaluate(count: 8, signal: .lockout, now: start, enabled: true)
+        XCTAssertFalse(instant.shouldComplete, "Reaching the planned reps is not a rest")
+        XCTAssertEqual(instant.reps, 8)
+
+        var seven = CoachingAutoCompletePolicy()
+        XCTAssertFalse(seven.evaluate(count: 7, signal: .lockout, now: start, enabled: true).shouldComplete)
+        let shortSet = seven.evaluate(count: 7, signal: .lockout, now: start.addingTimeInterval(6), enabled: true)
+        XCTAssertTrue(shortSet.shouldComplete)
+        XCTAssertEqual(shortSet.reps, 7)
+        XCTAssertNotEqual(shortSet.reps, 8)
+
+        var ten = CoachingAutoCompletePolicy()
+        XCTAssertFalse(ten.evaluate(count: 10, signal: .lockout, now: start, enabled: true).shouldComplete)
+        let extra = ten.evaluate(count: 10, signal: .lockout, now: start.addingTimeInterval(6), enabled: true)
+        XCTAssertTrue(extra.shouldComplete)
+        XCTAssertEqual(extra.reps, 10)
+
+        var lost = CoachingAutoCompletePolicy()
+        XCTAssertFalse(lost.evaluate(count: 4, signal: .lost, now: start, enabled: true).shouldComplete)
+        let gone = lost.evaluate(count: 4, signal: .lost, now: start.addingTimeInterval(2), enabled: true)
+        XCTAssertTrue(gone.shouldComplete)
+        XCTAssertEqual(gone.reps, 4)
+
+        var timed = CoachingAutoCompletePolicy()
+        XCTAssertFalse(timed.evaluate(count: 5, signal: .lockout, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
+        XCTAssertFalse(timed.evaluate(count: 5, signal: .lost, now: start.addingTimeInterval(30), enabled: false).shouldComplete)
+    }
+
+    func testPausedSquatBottomIsNotTreatedAsSittingDown() {
+        var counter = CoachingRepCounter()
+        var policy = CoachingAutoCompletePolicy()
+        let start = Date(timeIntervalSince1970: 8_000)
+        counter.observe(movement: .squat, frame: squatStanding(), now: start)
+        counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.4))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.9)).count, 1)
+
+        let bottom = counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(1.2))
+        XCTAssertEqual(bottom.signal, .working)
+        XCTAssertFalse(policy.evaluate(count: bottom.count, signal: bottom.signal, now: start.addingTimeInterval(1.2), enabled: true).shouldComplete)
+        let held = counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(3.5))
+        XCTAssertEqual(held.signal, .working)
+        XCTAssertFalse(policy.evaluate(count: held.count, signal: held.signal, now: start.addingTimeInterval(3.5), enabled: true).shouldComplete)
+    }
+
+    private func point(_ x: Double, _ y: Double, _ confidence: Double = 0.92) -> CoachingJointPoint {
+        CoachingJointPoint(x: x, y: y, confidence: confidence)
+    }
+
+    private func squatCave(personCount: Int = 1, kneeConfidence: Double = 0.92, ankleY: Double = 0.10) -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: personCount, joints: [
+            .leftShoulder: point(0.40, 0.78), .rightShoulder: point(0.60, 0.78),
+            .leftHip: point(0.47, 0.55), .rightHip: point(0.53, 0.55),
+            .leftKnee: point(0.44, 0.28, kneeConfidence), .rightKnee: point(0.56, 0.28),
+            .leftAnkle: point(0.28, ankleY), .rightAnkle: point(0.72, ankleY),
+        ])
+    }
+
+    private func squatGood() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.40, 0.78), .rightShoulder: point(0.60, 0.78),
+            .leftHip: point(0.46, 0.55), .rightHip: point(0.54, 0.55),
+            .leftKnee: point(0.32, 0.28), .rightKnee: point(0.68, 0.28),
+            .leftAnkle: point(0.30, 0.10), .rightAnkle: point(0.70, 0.10),
+        ])
+    }
+
+    private func squatStanding() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.40, 0.86), .rightShoulder: point(0.60, 0.86),
+            .leftHip: point(0.42, 0.72), .rightHip: point(0.58, 0.72),
+            .leftKnee: point(0.40, 0.40), .rightKnee: point(0.60, 0.40),
+            .leftAnkle: point(0.39, 0.08), .rightAnkle: point(0.61, 0.08),
+        ])
+    }
+
+    private func squatDepth(personCount: Int = 1, kneeConfidence: Double = 0.92) -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: personCount, joints: [
+            .leftShoulder: point(0.40, 0.72), .rightShoulder: point(0.60, 0.72),
+            .leftHip: point(0.46, 0.40), .rightHip: point(0.54, 0.40),
+            .leftKnee: point(0.30, 0.36, kneeConfidence), .rightKnee: point(0.70, 0.36),
+            .leftAnkle: point(0.42, 0.12), .rightAnkle: point(0.58, 0.12),
+        ])
+    }
+
+    private func pressLockout() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.40, 0.55), .rightShoulder: point(0.60, 0.55),
+            .leftElbow: point(0.38, 0.72), .rightElbow: point(0.62, 0.72),
+            .leftWrist: point(0.37, 0.90), .rightWrist: point(0.63, 0.90),
+        ])
+    }
+
+    private func pressDip() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.58), .rightShoulder: point(0.58, 0.58),
+            .leftElbow: point(0.22, 0.48), .rightElbow: point(0.78, 0.48),
+            .leftWrist: point(0.40, 0.70), .rightWrist: point(0.60, 0.70),
+        ])
+    }
+
+    private func curlStraight() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.72), .rightShoulder: point(0.58, 0.72),
+            .leftElbow: point(0.40, 0.48), .rightElbow: point(0.60, 0.48),
+            .leftWrist: point(0.39, 0.22), .rightWrist: point(0.61, 0.22),
+        ])
+    }
+
+    private func curlFlexed(elbowConfidence: Double = 0.92) -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.70), .rightShoulder: point(0.58, 0.70),
+            .leftElbow: point(0.28, 0.48, elbowConfidence), .rightElbow: point(0.72, 0.48, elbowConfidence),
+            .leftWrist: point(0.40, 0.66), .rightWrist: point(0.60, 0.66),
+        ])
+    }
+
+    private func lungeCave() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.80), .rightShoulder: point(0.58, 0.80),
+            .leftHip: point(0.47, 0.55), .rightHip: point(0.54, 0.58),
+            .leftKnee: point(0.44, 0.28), .rightKnee: point(0.62, 0.32),
+            .leftAnkle: point(0.28, 0.10), .rightAnkle: point(0.70, 0.10),
+        ])
+    }
+
+    private func pressFlare() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.55), .rightShoulder: point(0.58, 0.55),
+            .leftElbow: point(0.22, 0.62), .rightElbow: point(0.78, 0.62),
+            .leftWrist: point(0.34, 0.84), .rightWrist: point(0.66, 0.84),
+        ])
+    }
+
+    private func pressUneven() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.40, 0.55), .rightShoulder: point(0.60, 0.55),
+            .leftElbow: point(0.36, 0.68), .rightElbow: point(0.64, 0.62),
+            .leftWrist: point(0.35, 0.82), .rightWrist: point(0.65, 0.64),
+        ])
+    }
+
+    private func curlFlare() -> CoachingPoseFrame {
+        CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.42, 0.70), .rightShoulder: point(0.58, 0.70),
+            .leftElbow: point(0.22, 0.52), .rightElbow: point(0.78, 0.52),
+            .leftWrist: point(0.36, 0.50), .rightWrist: point(0.64, 0.50),
+        ])
+    }
+
+    func testCameraOnLayoutUsesHalfScreenCardAndCompactParameters() {
+        XCTAssertTrue(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: true))
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.usesHalfScreenCard(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.hidesPlaybackFooter(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: false, playlistExpanded: true))
+        XCTAssertEqual(CameraSessionLayout.cardSide(containerWidth: 402), 386)
+        XCTAssertEqual(CameraSessionLayout.cardHeight(containerWidth: 402), 386)
+        XCTAssertEqual(CameraSessionLayout.videoSide(cardSide: 386), 386)
+        XCTAssertEqual(CameraSessionLayout.displayCornerRadius, 62)
+        XCTAssertEqual(CameraSessionLayout.cornerRadius, 54)
+        XCTAssertEqual(CameraSessionLayout.cornerRadius, CameraSessionLayout.displayCornerRadius - CameraSessionLayout.horizontalInset)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoAllowsHitTesting)
+        XCTAssertFalse(CameraSessionLayout.cameraPreviewAllowsHitTesting)
+        XCTAssertFalse(CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: false))
+        XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).width, 386)
+        XCTAssertEqual(CameraSessionLayout.restCountdownAvailable(cardSide: 386).height, CGFloat(386) * 0.28)
+        XCTAssertEqual(
+            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 8, weight: "60 kg", duration: nil, languageCode: "en"),
+            "60 kg, 8 reps, 4 sets")
+        XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
+        XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: true), .squareAtBottom)
+        XCTAssertEqual(CameraSessionLayout.demoPlacement(cameraStageOn: false), .none)
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+        XCTAssertFalse(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: true))
+        XCTAssertEqual(CameraSessionLayout.compactPrimarySide, 56)
+        XCTAssertEqual(
+            CameraSessionParameterSummary.text(setNumber: 1, totalSets: 3, reps: 8, weight: "60 kg", duration: nil, languageCode: "zh-Hans"),
+            "60 kg、8 个 reps、3 个 sets")
+        XCTAssertTrue(CameraSessionLayout.cameraRestUsesExerciseParameterChip)
+        XCTAssertTrue(CameraSessionLayout.poseDrawsAboveCameraCard)
+        XCTAssertTrue(CoachingCameraZoom.recordingUsesDeviceZoom)
+        XCTAssertEqual(CoachingCameraZoom.clamped(0.2, deviceMaximum: 10), 1)
+        XCTAssertEqual(CoachingCameraZoom.clamped(8, deviceMaximum: 10), 5)
+        XCTAssertEqual(CoachingCameraZoom.clamped(3, deviceMaximum: 2), 2)
+        XCTAssertEqual(CoachingCameraZoom.clamped(2.5, deviceMaximum: 10), 2.5)
+        XCTAssertEqual(CoachingCameraZoom.clamped(.nan, deviceMaximum: 10), 1)
+        let portrait = CoachingPoseProjector.viewPoint(
+            normalizedX: 0.5, normalizedY: 0.5,
+            buffer: CGSize(width: 720, height: 1280), view: CGSize(width: 390, height: 844), mirrored: false)
+        XCTAssertEqual(portrait.x, 195, accuracy: 1)
+        XCTAssertEqual(portrait.y, 422, accuracy: 1)
+        XCTAssertEqual(
+            CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: nil, weight: nil, duration: "45", languageCode: "en"),
+            "45s, 4 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: "38/40 kg", work: PrescribedParameters.repsPhrase("12/10", languageCode: "en"), sets: 3, languageCode: "en"),
+            "38/40 kg, 12/10 reps, 3 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: "38/40 kg", work: PrescribedParameters.repsPhrase("12/10", languageCode: "zh-Hans"), sets: 3, languageCode: "zh-Hans"),
+            "38/40 kg、12/10 个 reps、3 个 sets")
+        XCTAssertEqual(
+            PrescribedParameters.text(weight: nil, work: "8 reps", sets: nil, languageCode: "en"),
+            "8 reps")
+        let previousUnit = WeightUnitProvider.current
+        WeightUnitProvider.current = .kg
+        defer { WeightUnitProvider.current = previousUnit }
+        var varied = PlanStep(id: "varied", exerciseId: "squat", sets: 2, reps: 12, weight: 38)
+        varied.setReps = [12, 10]
+        varied.setWeights = [38, 40]
+        XCTAssertEqual(prescribedStepLine(varied, languageCode: "en"), "38/40 kg, 12/10 reps, 2 sets")
+        let timed = PlanStep(id: "plank", exerciseId: "plank", sets: 4, duration: 45)
+        XCTAssertEqual(prescribedStepLine(timed, languageCode: "zh-Hans"), "45s、4 个 sets")
+        let record = SetRecord(id: "set", exerciseId: "squat", exerciseName: "Squat", category: .strength,
+                               weight: 60, reps: 8, duration: nil, performedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        let payload = WorkoutShareLink.qrPayload(records: [record], workoutName: "Legs")
+        XCTAssertTrue(WorkoutShareLink.carriesPlan(payload))
+        XCTAssertTrue(payload.contains("#ps="))
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: true, languageCode: "zh-Hans"), "扫描获取同一训练计划 →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: true, languageCode: "en"), "Scan for the same routine →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "zh-Hans"), "扫描下载 Masso →")
+        XCTAssertEqual(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "en"), "Scan to download Masso →")
+        XCTAssertFalse(WorkoutShareLink.callToAction(carriesPlan: false, languageCode: "en").contains("same routine"))
+        XCTAssertEqual(WorkoutShareLink.exerciseNames(["Squat", "Row", "Squat"]), ["Squat", "Row"])
+    }
+
+    func testCameraStageStaysUpDuringRestAndDropsWhenTheSessionEnds() {
+        XCTAssertTrue(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: false, resting: true))
+        XCTAssertTrue(CameraSessionLayout.showsRestCard(cameraStageOn: true, segmentIsRest: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: false, resting: true, sessionCompleted: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: true, authorization: .authorized, exerciseInProgress: true, resting: false, inlineVideo: true))
+        XCTAssertFalse(CameraCoachingPolicy.showsCameraStage(
+            enabled: false, authorization: .authorized, exerciseInProgress: false, resting: true))
+        XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: false, countsReps: true, countdown: false, timed: false))
+        XCTAssertFalse(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: true, timed: false))
+        XCTAssertTrue(CameraSessionLayout.showsLiveRepBadge(isExercise: true, countsReps: true, countdown: false, timed: false))
+        XCTAssertEqual(CameraSessionLayout.demoChromeOrder, ["exerciseHeading", "parameters", "heartRate"])
+        XCTAssertFalse(CameraSessionLayout.demoChromeUsesBottomGradient)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoFillsWidth)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoUsesFit)
+        let wideGIF = CGSize(width: 480, height: 270)
+        let tallVideo = CGSize(width: 1080, height: 1920)
+        let fill = !CameraSessionLayout.cameraDemoUsesFit
+        XCTAssertTrue(WorkoutMediaCrop.coversSquare(media: wideGIF, side: 386, fill: fill))
+        XCTAssertTrue(WorkoutMediaCrop.coversSquare(media: tallVideo, side: 386, fill: fill))
+        XCTAssertFalse(WorkoutMediaCrop.coversSquare(media: wideGIF, side: 386, fill: false))
+        XCTAssertFalse(WorkoutMediaCrop.coversSquare(media: tallVideo, side: 386, fill: false))
+        XCTAssertTrue(CameraSessionLayout.playlistCanDismiss(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertEqual(CameraSessionLayout.flipButtonSide, CameraSessionLayout.recordCircleSide)
+        XCTAssertEqual(CameraSessionLayout.flipButtonSide, 44)
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
+    func testCameraCardCanMinimizeWithoutChangingTheCameraOffPlayer() {
+        XCTAssertTrue(CameraSessionLayout.showsExpandedCard(cameraStageOn: true, minimized: false))
+        XCTAssertFalse(CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: false))
+        XCTAssertTrue(CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: true))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: true, minimized: true))
+        XCTAssertEqual(CameraSessionLayout.minimizedBarHeight, TrainingMiniBar.barHeight)
+        XCTAssertEqual(TrainingMiniBar.barHeight, 56)
+        XCTAssertTrue(CameraSessionLayout.collapsedBarUsesTrainingMiniBar)
+        XCTAssertEqual(CameraSessionLayout.minimizedBarHorizontalInset, 32)
+        XCTAssertEqual(CameraSessionLayout.minimizedBarBottomInset, 16)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, CameraSessionLayout.horizontalInset)
+        XCTAssertTrue(CameraSessionLayout.expandedCardContentAlignsToBottom)
+        XCTAssertEqual(CameraSessionLayout.horizontalInset, 8)
+        XCTAssertEqual(CameraSessionLayout.minimizedBarMaxWidth(containerWidth: 402), 338)
+        XCTAssertEqual(CameraSessionLayout.cardHeight(containerWidth: 402), CameraSessionLayout.cardSide(containerWidth: 402))
+        XCTAssertFalse(CameraSessionLayout.showsMinimizedBar(cameraStageOn: false, minimized: true))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: false, minimized: false))
+        XCTAssertFalse(CameraSessionLayout.showsExpandedCard(cameraStageOn: false, minimized: true))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
+    func testCameraChromeStaysUpWhenCaptureBlipsDuringExpand() {
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: true))
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: true, unavailable: false, alreadyShowing: false))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: false))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: false, sessionRunning: false, unavailable: false, alreadyShowing: true))
+        XCTAssertFalse(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: true, unavailable: true, alreadyShowing: true))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+    }
+
+    func testDownSwipeLeavesPlaylistAndYouTubeBeforeTheTrainingCard() {
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: true, youTubeActive: false, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: false, youTubeActive: true, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.handleDragResult(
+                downwardTravel: 64, horizontalTravel: 8, playlistExpanded: true, youTubeActive: false),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.handleDragResult(
+                downwardTravel: 64, horizontalTravel: 8, playlistExpanded: false, youTubeActive: true),
+            .trainingCard)
+        XCTAssertFalse(CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.cardHostsYouTube)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: false, youTubeActive: false, downwardTravel: 120),
+            .dismissPlayer)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: false, playlistExpanded: false, youTubeActive: false, downwardTravel: 120),
+            .trainingCard)
+        XCTAssertEqual(
+            CameraSessionLayout.pullDownResult(
+                cameraStageOn: true, playlistExpanded: true, youTubeActive: true, downwardTravel: 40),
+            .unchanged)
+    }
+
+    func testSwipeDownCollapsesOnlyTheExpandedCameraCard() {
+        XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64, horizontalTravel: 8))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 20, horizontalTravel: 0))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 40, horizontalTravel: 80))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: true, downwardTravel: 120))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: true, playlistExpanded: false, downwardTravel: 80))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
+        XCTAssertTrue(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: false, downwardTravel: 120))
+        XCTAssertFalse(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: false, downwardTravel: 40))
+        XCTAssertFalse(CameraSessionLayout.cameraOffPullEntersCamera(cameraStageOn: true, downwardTravel: 120))
+        XCTAssertTrue(CameraSessionLayout.keepsCameraOffLayout(cameraStageOn: false))
+        XCTAssertEqual(CameraSessionLayout.collapseSwipeDistance, 48)
+    }
+
+    func testCameraDemoUsesTheSameSourceOrderAsThePlayer() {
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .approvedMotion, stillReady: false,
+            motionFileReady: true, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .approvedMotion)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .approvedMotion, stillReady: false,
+            motionFileReady: false, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .approvedPoster)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: false, presentation: .placeholder, stillReady: false,
+            motionFileReady: false, posterReady: false, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .legacyFrames)
+        XCTAssertEqual(WorkoutDemoSource.select(
+            hasCustomImage: true, presentation: .approvedMotion, stillReady: true,
+            motionFileReady: true, posterReady: true, legacyOwned: true, youTubeReady: true, photoReady: true),
+            .customImage)
+    }
+
+    func testSessionCameraSwitchDoesNotChangeTheSettingsDefault() throws {
+        let fresh = UserSettings()
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertFalse(CameraStageSwitch.sessionEnabled(settingsEnabled: fresh.isCameraCoachingEnabled, override: nil))
+        XCTAssertTrue(CameraStageSwitch.sessionEnabled(settingsEnabled: false, override: true))
+        XCTAssertFalse(CameraStageSwitch.sessionEnabled(settingsEnabled: true, override: false))
+        XCTAssertTrue(CameraStageSwitch.sessionEnabled(settingsEnabled: true, override: nil))
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertEqual(CameraSessionLayout.cameraCardOpacity, 1)
+        XCTAssertTrue(CameraSessionLayout.cameraCardUsesSystemGlass)
+        XCTAssertEqual(CameraSessionLayout.cameraCardGlassStyle, "clear")
+        XCTAssertEqual(CameraSessionLayout.cameraCardGlassFallback, "ultraThinMaterial")
+        XCTAssertEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.text")
+        XCTAssertNotEqual(CameraSessionLayout.cameraOnTopReadoutColorName, "MasoColor.textDim")
+        XCTAssertEqual(CameraSessionLayout.cameraDemoOpacity, 0.70)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoUsesLumaKey)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundAlpha, 0.20)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoKeyedPersonAlpha, 1)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(chroma: 0), 0.20, accuracy: 0.0001)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoAlpha(chroma: 1), 1, accuracy: 0.0001)
+        let ramp = CameraSessionLayout.cameraDemoGrayChroma
+            + 0.25 * (CameraSessionLayout.cameraDemoPersonChroma - CameraSessionLayout.cameraDemoGrayChroma)
+        let quarter = CameraSessionLayout.cameraDemoAlpha(chroma: ramp)
+        let linearQuarter = 0.20 + (1 - 0.20) * 0.25
+        XCTAssertLessThan(quarter, linearQuarter)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoShowsColorBackdrop)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoPersonOpacity, CameraSessionLayout.cameraDemoOpacity)
+        XCTAssertEqual(CameraSessionLayout.cameraDemoBackgroundOpacity, CameraSessionLayout.cameraDemoOpacity)
+        XCTAssertNotEqual(CameraSessionLayout.cameraDemoPersonOpacity, 0.9)
+        XCTAssertFalse(CameraSessionLayout.cameraDemoFollowsCardOpacity)
+        XCTAssertEqual(CameraSessionLayout.cameraCardContentBottomInset, 16)
+        XCTAssertEqual(CameraSessionLayout.bottomInset, 8)
+        XCTAssertTrue(CameraDemoPersonSplit.maskIsUsable(personFraction: 0.2))
+        XCTAssertFalse(CameraDemoPersonSplit.maskIsUsable(personFraction: 0.01))
+        XCTAssertEqual(CameraSessionLayout.sheetHandleWidth, 36)
+        XCTAssertEqual(CameraSessionLayout.sheetHandleHeight, 5)
+        XCTAssertEqual(CameraSessionLayout.exitCameraSwipeDistance, 32)
+        XCTAssertEqual(CameraSessionLayout.collapseSwipeDistance, 48)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 64, horizontalTravel: 8, playlistExpanded: false), .collapse)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: -32, horizontalTravel: 0, playlistExpanded: false), .cameraOff)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: -64, horizontalTravel: 8, playlistExpanded: false), .cameraOff)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: -20, horizontalTravel: 0, playlistExpanded: false), .springBack)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 20, horizontalTravel: 0, playlistExpanded: false), .springBack)
+        XCTAssertEqual(CameraSessionLayout.handleDragResult(downwardTravel: 80, horizontalTravel: 0, playlistExpanded: true), .trainingCard)
+        XCTAssertEqual(CameraStageSwitch.shrinkSymbol, "camcorder.fill")
+        XCTAssertEqual(CameraStageSwitch.enterCameraSymbol, "camera.fill")
+        XCTAssertEqual(CameraStageSwitch.enterCameraChevron, "chevron.down")
+        XCTAssertFalse(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: false))
+        XCTAssertFalse(CameraStageSwitch.showsEnterCameraButton(cameraStageOn: true))
+        XCTAssertFalse(CameraStageSwitch.showsOpenCameraButton(cameraStageOn: false))
+        XCTAssertEqual(CameraStageSwitch.heartRatePlacement(cameraStageOn: false), "sheet.topTrailing")
+        XCTAssertEqual(CameraStageSwitch.heartRatePlacement(cameraStageOn: true), "card.topTrailing")
+        XCTAssertEqual(CameraSessionLayout.heartRateCornerInset, 20)
+        XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextStyle, "headline")
+        XCTAssertEqual(CameraStageSwitch.cameraOnElapsedTextColorName, "MasoColor.text")
+        XCTAssertNotEqual(CameraStageSwitch.cameraOnElapsedTextColorName, "MasoColor.textDim")
+        XCTAssertTrue(CameraSessionLayout.cardBodyAcceptsDrag(playlistExpanded: false))
+        XCTAssertFalse(CameraSessionLayout.cardBodyAcceptsDrag(playlistExpanded: true))
+        XCTAssertFalse(CameraSessionLayout.cardDragIsHandleOnly)
+        XCTAssertEqual(ExerciseTutorialControl.symbol, "YouTubeIcon")
+        XCTAssertNotEqual(ExerciseTutorialControl.symbol, "play.rectangle.fill")
+        XCTAssertEqual(ExerciseTutorialControl.placement, "hero.bottomTrailing")
+        XCTAssertEqual(ExerciseTutorialControl.iconSize, 22)
+        XCTAssertTrue(ExerciseTutorialControl.playsInHero)
+        XCTAssertEqual(ExerciseTutorialControl.letterboxFill, "MasoColor.background")
+        let svg = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Maso/Assets.xcassets/YouTubeIcon.imageset/youtube-icon.svg"), encoding: .utf8)
+        XCTAssertTrue(svg.contains("fill=\"#f00\""))
+        XCTAssertTrue(svg.contains("fill=\"#fff\""))
+        XCTAssertFalse(svg.contains("play.rectangle"))
+        let full = CameraSessionParameterSummary.text(setNumber: 2, totalSets: 4, reps: 10, weight: "40 kg", duration: "0:45", languageCode: "en")
+        XCTAssertEqual(full, "40 kg, 10 reps, 4 sets")
+        XCTAssertEqual(CameraTopClockParts.components("12:05"), ["12", "05"])
+        XCTAssertEqual(CameraTopClockParts.components("1:02:05"), ["1", "02", "05"])
+        XCTAssertFalse(full.contains("…"))
+        XCTAssertTrue(CameraSessionLayout.cameraParameterEntryShowsFullText)
+        XCTAssertTrue(CameraSessionLayout.cameraParameterEntryPresentsExistingSheet)
+        XCTAssertEqual(CameraStageSwitch.shrinkPlacement, "player.topTrailing")
+        XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: false))
+        XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: true, cardMinimized: true))
+        XCTAssertFalse(CameraStageSwitch.showsExpandButton(cameraStageOn: false, cardMinimized: false))
+        XCTAssertFalse(CameraStageSwitch.showsShrinkButton(cameraStageOn: false))
+        XCTAssertFalse(CameraStageSwitch.showsShrinkButton(cameraStageOn: true))
+        XCTAssertFalse(CameraSessionLayout.showsTransportRow(cameraStageOn: true))
+        XCTAssertTrue(CameraSessionLayout.showsTransportRow(cameraStageOn: false))
+        XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: true), "topBar.center")
+        XCTAssertEqual(CameraSessionLayout.elapsedPlacement(cameraStageOn: false), "transport.center")
+        XCTAssertEqual(CameraSessionLayout.liveRepPlacement(cameraStageOn: true), "topBar.center")
+        XCTAssertEqual(CameraSessionLayout.liveRepPlacement(cameraStageOn: false), "none")
+        XCTAssertEqual(CameraSessionLayout.topBarReadoutSpacing, 16)
+        XCTAssertEqual(CameraStageSwitch.transitionResponse, 0.5)
+        XCTAssertEqual(CameraStageSwitch.transitionDamping, 0.86)
+        XCTAssertTrue(CameraStageSwitch.morphsMinimizedBar)
+        XCTAssertTrue(CameraStageSwitch.usesSharedStageSheet)
+        XCTAssertTrue(CameraStageSwitch.keepsChromeWhileMinimizing)
+        let cameraOnMinimized = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: false, override: true, cardMinimized: true)
+        XCTAssertTrue(cameraOnMinimized.cameraEnabled)
+        XCTAssertTrue(cameraOnMinimized.cardMinimized)
+        let cameraOnExpanded = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: false, override: true, cardMinimized: false)
+        XCTAssertTrue(cameraOnExpanded.cameraEnabled)
+        XCTAssertFalse(cameraOnExpanded.cardMinimized)
+        let cameraOff = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: true, override: false, cardMinimized: true)
+        XCTAssertFalse(cameraOff.cameraEnabled)
+        XCTAssertFalse(cameraOff.cardMinimized)
+        let settingsDefault = CameraStageSwitch.restoredPresentation(
+            settingsEnabled: fresh.isCameraCoachingEnabled, override: nil, cardMinimized: false)
+        XCTAssertFalse(settingsDefault.cameraEnabled)
+        XCTAssertFalse(settingsDefault.cardMinimized)
+        XCTAssertFalse(fresh.isCameraCoachingEnabled)
+        XCTAssertTrue(CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: true, sessionRunning: false, unavailable: false, alreadyShowing: true))
+        XCTAssertTrue(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: true, minimized: false, playlistExpanded: false, downwardTravel: 64))
+        XCTAssertFalse(CameraSessionLayout.swipeCollapsesExpandedCard(
+            cameraStageOn: false, minimized: false, playlistExpanded: false, downwardTravel: 80))
+    }
+
+    func testForgottenCompleteDropsTheStillTailEvenIfTheTimelineSaysExercise() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        let timeline = [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)]
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: timeline, duration: 30)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertEqual(plan.clips[0].start, 0, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].end, 9.75, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].title, "Back squat")
+        XCTAssertFalse(plan.offerFullRecording)
+    }
+
+    func testRestTimelineDoesNotDeleteMovementAndSeatedRestIsRemoved() {
+        let working = (0..<5).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
+        let restingTimeline = [CoachingTimelineMark(time: 0, kind: .rest, title: "Rest", setNumber: nil)]
+        let kept = CoachingCutPlanner().plan(samples: working, timeline: restingTimeline, duration: 5)
+        XCTAssertEqual(kept.clips.count, 1)
+        XCTAssertGreaterThan(kept.keptSeconds, 3)
+
+        var mixed: [CoachingCaptureSample] = []
+        mixed += (0..<3).map { captureSample(time: Double($0), signal: .working, reps: 1, movement: .squat) }
+        mixed += (3..<8).map { captureSample(time: Double($0), signal: .seated, reps: 1, movement: .squat, motion: 0) }
+        mixed += (8..<12).map { captureSample(time: Double($0), signal: .working, reps: 2, movement: .squat) }
+        let split = CoachingCutPlanner().plan(
+            samples: mixed,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Squat", setNumber: 2)],
+            duration: 12)
+        XCTAssertEqual(split.clips.count, 2)
+        XCTAssertLessThan(split.clips[0].end, 5)
+        XCTAssertGreaterThan(split.clips[1].start, 6)
+    }
+
+    func testPaddingMergesClipsThatSitLessThanTwoSecondsApart() {
+        let samples = [
+            captureSample(time: 0, signal: .working, reps: 1, movement: .squat),
+            captureSample(time: 2, signal: .seated, reps: 1, movement: .squat, motion: 0),
+            captureSample(time: 4.2, signal: .working, reps: 2, movement: .squat),
+            captureSample(time: 6, signal: .working, reps: 2, movement: .squat)
+        ]
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: [], duration: 6)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertEqual(plan.clips[0].start, 0, accuracy: 0.01)
+        XCTAssertEqual(plan.clips[0].end, 6, accuracy: 0.01)
+    }
+
+    func testUncertainFramesAreKeptAndAShortLockoutStaysIn() {
+        let crowded = [captureSample(time: 0, personCount: 2, signal: .lost, reps: 0, movement: .other)]
+        let uncertain = CoachingCutPlanner().plan(samples: crowded, timeline: [], duration: 4)
+        XCTAssertEqual(uncertain.clips.count, 1)
+        XCTAssertEqual(uncertain.clips[0].kind, .uncertain)
+        XCTAssertTrue(uncertain.clips[0].included)
+
+        let lockout = [
+            captureSample(time: 0, signal: .working, reps: 1, movement: .press),
+            captureSample(time: 2, signal: .lockout, reps: 1, movement: .press, motion: 0),
+            captureSample(time: 5, signal: .working, reps: 2, movement: .press)
+        ]
+        let kept = CoachingCutPlanner().plan(samples: lockout, timeline: [], duration: 7)
+        XCTAssertEqual(kept.clips.count, 1)
+        XCTAssertEqual(kept.clips[0].end, 7, accuracy: 0.01)
+        XCTAssertFalse(kept.offerFullRecording)
+    }
+
+    func testPoseTurnsGreenOnlyWhenTheTorsoIsLocked() {
+        var unsure: [CoachingJoint: CoachingJointPoint] = [
+            .leftWrist: CoachingJointPoint(x: 0.2, y: 0.4, confidence: 0.5)
+        ]
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: unsure), .uncertain)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.uncertain), "white")
+        unsure[.leftShoulder] = CoachingJointPoint(x: 0.42, y: 0.72, confidence: 0.5)
+        unsure[.rightShoulder] = CoachingJointPoint(x: 0.58, y: 0.72, confidence: 0.5)
+        unsure[.leftHip] = CoachingJointPoint(x: 0.46, y: 0.5, confidence: 0.45)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: unsure), .recognized)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.recognized), "green")
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: [:]), .none)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.none), "none")
+    }
+
+    func testLockHoldsThroughAFlickerAndACroppedLimbStillCounts() {
+        func body(confidence: Double = 0.8) -> [CoachingJoint: CoachingJointPoint] {
+            [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.74, confidence: confidence),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.74, confidence: confidence),
+                .leftHip: CoachingJointPoint(x: 0.46, y: 0.52, confidence: confidence),
+                .rightHip: CoachingJointPoint(x: 0.54, y: 0.52, confidence: confidence)
+            ]
+        }
+        var fresh = CoachingPersonLock()
+        let start = Date(timeIntervalSince1970: 7_000)
+        let stray = fresh.update(bodies: [[.leftWrist: CoachingJointPoint(x: 0.2, y: 0.4, confidence: 0.5)]], now: start)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: stray.joints), .uncertain)
+        XCTAssertTrue(fresh.update(bodies: [], now: start.addingTimeInterval(0.12)).joints.isEmpty)
+
+        var lock = CoachingPersonLock()
+        let seen = lock.update(bodies: [body()], now: start)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: seen.joints), .recognized)
+        let flicker = lock.update(bodies: [], now: start.addingTimeInterval(0.12))
+        XCTAssertEqual(flicker.personCount, 1)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: flicker.joints), .recognized)
+        let dipped = lock.update(bodies: [body(confidence: 0.36)], now: start.addingTimeInterval(0.24))
+        XCTAssertEqual(dipped.joints[.leftHip]?.confidence ?? 0, 0.36, accuracy: 0.001)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: dipped.joints), .uncertain)
+        let gap = lock.update(bodies: [], now: start.addingTimeInterval(0.36))
+        XCTAssertEqual(gap.personCount, 1)
+        let released = lock.update(bodies: [], now: start.addingTimeInterval(0.36 + CoachingPersonLock.releaseAfter))
+        XCTAssertEqual(released.personCount, 0)
+        XCTAssertTrue(released.joints.isEmpty)
+
+        func arms(flexed: Bool, cropLeftWrist: Bool) -> CoachingPoseFrame {
+            var joints: [CoachingJoint: CoachingJointPoint] = [
+                .leftShoulder: point(0.40, 0.70), .rightShoulder: point(0.60, 0.70),
+                .leftHip: point(0.44, 0.48), .rightHip: point(0.56, 0.48),
+                .leftElbow: point(0.40, 0.50), .rightElbow: point(0.60, 0.50),
+                .rightWrist: point(flexed ? 0.40 : 0.60, flexed ? 0.48 : 0.30)
+            ]
+            if cropLeftWrist {
+                joints[.leftWrist] = point(-0.2, 0.3, 0.9)
+            } else {
+                joints[.leftWrist] = point(flexed ? 0.60 : 0.40, flexed ? 0.48 : 0.30)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: joints)
+        }
+        var curl = CoachingRepCounter()
+        curl.observe(movement: .curl, frame: arms(flexed: false, cropLeftWrist: true), now: start)
+        curl.observe(movement: .curl, frame: arms(flexed: true, cropLeftWrist: true), now: start.addingTimeInterval(0.5))
+        let counted = curl.observe(movement: .curl, frame: arms(flexed: false, cropLeftWrist: true), now: start.addingTimeInterval(1.1))
+        XCTAssertEqual(counted.count, 1)
+        XCTAssertNotEqual(counted.signal, .lost)
+    }
+
+    func testAConfidenceDipKeepsTheMovingPoseAndAMovingSetIsCut() {
+        func pose(standing: Bool, confidence: Double) -> [CoachingJoint: CoachingJointPoint] {
+            let hipY = standing ? 0.62 : 0.40
+            let hipX = standing ? 0.46 : 0.30
+            return [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.78, confidence: confidence),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.78, confidence: confidence),
+                .leftHip: CoachingJointPoint(x: hipX, y: hipY, confidence: confidence),
+                .rightHip: CoachingJointPoint(x: 1 - hipX, y: hipY, confidence: confidence),
+                .leftKnee: CoachingJointPoint(x: 0.46, y: 0.38, confidence: confidence),
+                .rightKnee: CoachingJointPoint(x: 0.54, y: 0.38, confidence: confidence)
+            ]
+        }
+        var lock = CoachingPersonLock()
+        let start = Date(timeIntervalSince1970: 8_000)
+        _ = lock.update(bodies: [pose(standing: true, confidence: 0.8)], now: start)
+        let dipped = lock.update(bodies: [pose(standing: false, confidence: 0.36)], now: start.addingTimeInterval(0.2))
+        XCTAssertEqual(dipped.joints[.leftHip]?.y ?? 0, 0.40, accuracy: 0.001)
+        XCTAssertEqual(dipped.personCount, 1)
+
+        var counter = CoachingRepCounter()
+        let stood = CoachingPoseFrame(personCount: 1, joints: pose(standing: true, confidence: 0.8))
+        let deep = CoachingPoseFrame(personCount: dipped.personCount, joints: dipped.joints)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stood, now: start).signal, .lockout)
+        let working = counter.observe(movement: .squat, frame: deep, now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(working.signal, .working)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stood, now: start.addingTimeInterval(1.1)).count, 1)
+        var coach = CoachingVoiceCoach()
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: working.phase, movement: .squat, signal: working.signal,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.5)), "sit down slowly")
+
+        var samples = (0..<10).map { captureSample(time: Double($0), signal: .lockout, reps: 0, movement: .squat, motion: 0.05) }
+        samples += (10..<20).map { captureSample(time: Double($0), signal: .lockout, reps: 0, movement: .squat, motion: 0) }
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: [], duration: 20)
+        XCTAssertFalse(plan.offerFullRecording)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertLessThan(plan.clips[0].end, 12)
+        XCTAssertGreaterThan(plan.clips[0].end, 9)
+    }
+
+    func testSquatCountsWithoutAnklesAndIgnoresAWeakerSecondBody() {
+        func leg(standing: Bool) -> [CoachingJoint: CoachingJointPoint] {
+            let hipY = standing ? 0.62 : 0.40
+            let hipX = standing ? 0.46 : 0.30
+            return [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.78, confidence: 0.5),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.78, confidence: 0.5),
+                .leftHip: CoachingJointPoint(x: hipX, y: hipY, confidence: 0.5),
+                .rightHip: CoachingJointPoint(x: 1 - hipX, y: hipY, confidence: 0.5),
+                .leftKnee: CoachingJointPoint(x: 0.46, y: 0.38, confidence: 0.5),
+                .rightKnee: CoachingJointPoint(x: 0.54, y: 0.38, confidence: 0.5),
+                .leftAnkle: CoachingJointPoint(x: 0.46, y: 0.1, confidence: 0.15)
+            ]
+        }
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 5_000)
+        let standing = CoachingPoseFrame(personCount: CoachingPoseFraming.lockedPersonCount(keptPrimary: true), joints: leg(standing: true))
+        let deep = CoachingPoseFrame(personCount: 1, joints: leg(standing: false))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: standing, now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: deep, now: start.addingTimeInterval(0.5)).signal, .working)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: standing, now: start.addingTimeInterval(1.1)).count, 1)
+
+        let weak: [CoachingJoint: CoachingJointPoint] = [
+            .leftShoulder: CoachingJointPoint(x: 0.1, y: 0.9, confidence: 0.41),
+            .rightShoulder: CoachingJointPoint(x: 0.16, y: 0.9, confidence: 0.41),
+            .leftHip: CoachingJointPoint(x: 0.12, y: 0.86, confidence: 0.41)
+        ]
+        let chosen = CoachingPoseFraming.primaryJoints([weak, leg(standing: true)])
+        XCTAssertEqual(chosen?[.leftShoulder]?.x ?? 0, 0.42, accuracy: 0.001)
+        XCTAssertEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: chosen != nil), 1)
+        XCTAssertNotEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: false), 2)
+    }
+
+    func testMidRangeRepsCountAndATwitchDoesNot() {
+        func torso(hipX: Double, hipY: Double, knee: (Double, Double), ankle: (Double, Double)) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: point(0.40, 0.80), .rightShoulder: point(0.60, 0.80),
+                .leftHip: point(hipX, hipY), .rightHip: point(1 - hipX, hipY),
+                .leftKnee: point(knee.0, knee.1), .rightKnee: point(1 - knee.0, knee.1),
+                .leftAnkle: point(ankle.0, ankle.1), .rightAnkle: point(1 - ankle.0, ankle.1)
+            ])
+        }
+        let stand = torso(hipX: 0.42, hipY: 0.62, knee: (0.42, 0.40), ankle: (0.42, 0.18))
+        // Knee angle sits between the old 115° depth and the looser 130° depth.
+        let midSquat = torso(hipX: 0.32, hipY: 0.52, knee: (0.50, 0.40), ankle: (0.50, 0.15))
+        var squat = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 6_000)
+        squat.observe(movement: .squat, frame: stand, now: start)
+        squat.observe(movement: .squat, frame: midSquat, now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(squat.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(1.1)).count, 1)
+        var twitch = CoachingRepCounter()
+        twitch.observe(movement: .squat, frame: stand, now: start)
+        twitch.observe(movement: .squat, frame: midSquat, now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(twitch.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(0.2)).count, 0)
+
+        func arms(flexed: Bool) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: point(0.40, 0.70), .rightShoulder: point(0.60, 0.70),
+                .leftElbow: point(0.40, 0.50), .rightElbow: point(0.60, 0.50),
+                .leftWrist: point(flexed ? 0.60 : 0.40, flexed ? 0.48 : 0.30),
+                .rightWrist: point(flexed ? 0.40 : 0.60, flexed ? 0.48 : 0.30)
+            ])
+        }
+        var curl = CoachingRepCounter()
+        curl.observe(movement: .curl, frame: arms(flexed: false), now: start)
+        curl.observe(movement: .curl, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(curl.observe(movement: .curl, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+        var row = CoachingRepCounter()
+        row.observe(movement: .row, frame: arms(flexed: false), now: start)
+        row.observe(movement: .row, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(row.observe(movement: .row, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+
+        var press = CoachingRepCounter()
+        press.observe(movement: .press, frame: arms(flexed: false), now: start)
+        press.observe(movement: .press, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(press.observe(movement: .press, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+    }
+
+    func testEdgeJointDoesNotStopAReadableRepAndARowCounts() {
+        var joints: [CoachingJoint: CoachingJointPoint] = [:]
+        for joint in CoachingMovement.squat.repJoints {
+            joints[joint] = CoachingJointPoint(x: 0.5, y: 0.5, confidence: 0.9)
+        }
+        joints[.leftAnkle] = CoachingJointPoint(x: 0.5, y: 0.01, confidence: 0.9)
+        XCTAssertTrue(CoachingPoseFraming.isUsable(
+            CoachingPoseFrame(personCount: 1, joints: joints), required: CoachingMovement.squat.repJoints))
+        joints[.leftAnkle] = CoachingJointPoint(x: 0.5, y: 0.01, confidence: 0.2)
+        XCTAssertTrue(CoachingPoseFraming.isUsable(
+            CoachingPoseFrame(personCount: 1, joints: joints),
+            required: CoachingPoseFraming.countingJoints(for: .squat)))
+
+        func arms(straight: Bool) -> CoachingPoseFrame {
+            let wristY: Double = straight ? 0.25 : 0.62
+            let wristX: Double = straight ? 0.45 : 0.55
+            return CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: CoachingJointPoint(x: 0.40, y: 0.75, confidence: 0.95),
+                .rightShoulder: CoachingJointPoint(x: 0.60, y: 0.75, confidence: 0.95),
+                .leftElbow: CoachingJointPoint(x: 0.40, y: 0.55, confidence: 0.95),
+                .rightElbow: CoachingJointPoint(x: 0.60, y: 0.55, confidence: 0.95),
+                .leftWrist: CoachingJointPoint(x: straight ? 0.40 : 0.48, y: wristY, confidence: 0.95),
+                .rightWrist: CoachingJointPoint(x: straight ? 0.60 : wristX, y: wristY, confidence: 0.95)
+            ])
+        }
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 4_000)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: true), now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: false), now: start.addingTimeInterval(0.5)).signal, .working)
+        XCTAssertEqual(counter.observe(movement: .row, frame: arms(straight: true), now: start.addingTimeInterval(1.1)).count, 1)
+        var coach = CoachingVoiceCoach()
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .hinge, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start), "髋后坐")
+        XCTAssertFalse(CoachingSpeechPolicy.decision(hasExternalAudioRoute: false).speak)
+    }
+
+    func testHistoryPlaybackUsesTheStoredCut() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        let cut = CoachingSessionCut.clips(
+            samples: samples,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
+            duration: 30)
+        XCTAssertEqual(cut.count, 1)
+        XCTAssertLessThan(cut[0].end, 12)
+        let file = URL(fileURLWithPath: "/tmp/maso-history.mov")
+        let pieces = CoachingWorkoutVideoAssembler.historyPieces(cut: cut, fileURLs: [file], durations: [30])
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(pieces[0].duration, cut[0].end - cut[0].start, accuracy: 0.05)
+        XCTAssertLessThan(pieces[0].duration, 12)
+        let short = CoachingSessionCut.clips(
+            samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
+            timeline: [], duration: 1)
+        XCTAssertEqual(short.count, 1)
+        XCTAssertEqual(short[0].title, "Full recording")
+        XCTAssertTrue(CoachingWorkoutFootage.retainsFilesAfterExport)
+    }
+
+    func testPortraitExportUprightsFootageOnlyOnce() {
+        let render = CGSize(width: 720, height: 1280)
+        let portrait = CGSize(width: 720, height: 1280)
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let transpose = CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+        let identity = CoachingExportOrientation.portraitMatrix(
+            naturalSize: portrait, preferredTransform: .identity, render: render, crop: full)
+        let doubled = CoachingExportOrientation.portraitMatrix(
+            naturalSize: portrait, preferredTransform: transpose, render: render, crop: full)
+        let top = CGPoint(x: 360, y: 1200)
+        XCTAssertEqual(top.applying(identity).x, 360, accuracy: 1)
+        XCTAssertEqual(top.applying(doubled).x, top.applying(identity).x, accuracy: 1)
+        XCTAssertEqual(top.applying(doubled).y, top.applying(identity).y, accuracy: 1)
+        XCTAssertGreaterThan(top.applying(doubled).y, 1000)
+        XCTAssertTrue(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: portrait, preferredTransform: transpose))
+        XCTAssertFalse(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: portrait, preferredTransform: .identity))
+        let landscape = CGSize(width: 1280, height: 720)
+        XCTAssertFalse(CoachingExportOrientation.pixelsAlreadyUpright(naturalSize: landscape, preferredTransform: transpose))
+        let once = CoachingExportOrientation.upright(naturalSize: landscape, preferredTransform: transpose)
+        XCTAssertGreaterThan(once.display.height, once.display.width)
+    }
+
+    func testEndCardInstructionDoesNotCoverTheCameraFootage() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("maso-layer-\(UUID().uuidString).mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
+        if let buffer {
+            adaptor.append(buffer, withPresentationTime: .zero)
+            adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 5))
+        }
+        input.markAsFinished()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writer.finishWriting { continuation.resume() }
+        }
+        let piece = CoachingWorkoutVideoAssembler.Piece(url: url, sourceStart: 0, duration: 0.2)
+        let (item, composition) = try await CoachingWorkoutVideoAssembler.makeItem(
+            pieces: [piece], speed: 1, pixelHeight: 540, musicURL: nil, includeEndCard: true)
+        let tracks = composition.tracks(withMediaType: .video)
+        let instructions = item.videoComposition?.instructions ?? []
+        XCTAssertEqual(tracks.count, 2)
+        XCTAssertEqual(instructions.count, 2)
+        let workout = tracks[0]
+        let card = tracks[1]
+        for raw in instructions {
+            guard let instruction = raw as? AVVideoCompositionInstruction else {
+                XCTFail("expected AVVideoCompositionInstruction")
+                continue
+            }
+            let ids = Set(instruction.layerInstructions.map(\.trackID))
+            let hitsWorkout = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, otherRange: workout.timeRange).duration, .zero) > 0
+            let hitsCard = CMTimeCompare(CMTimeRangeGetIntersection(instruction.timeRange, otherRange: card.timeRange).duration, .zero) > 0
+            if hitsWorkout {
+                XCTAssertTrue(ids.contains(workout.trackID))
+                XCTAssertFalse(ids.contains(card.trackID))
+            }
+            if hitsCard {
+                XCTAssertTrue(ids.contains(card.trackID))
+                XCTAssertFalse(ids.contains(workout.trackID))
+            }
+        }
+    }
+
+    func testHistoryShowsTheVideoEntryOnlyWhenARecordingExists() {
+        let saved = "CameraCoaching/session-1.mov"
+        XCTAssertEqual(
+            WorkoutHistoryVideo.entry(paths: [saved], fileExists: { $0 == saved }),
+            .exportSheet)
+        XCTAssertEqual(
+            WorkoutHistoryVideo.clipURLs(paths: [saved, "CameraCoaching/session-2.mov"], fileExists: { $0 == saved }).count,
+            1)
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: [nil, nil], fileExists: { _ in true }))
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: ["../secret.mov", "/tmp/a.mov"], fileExists: { _ in true }))
+        XCTAssertNil(WorkoutHistoryVideo.entry(paths: [saved], fileExists: { _ in false }))
+        let sessionFile = "CameraCoaching/session-today.mov"
+        XCTAssertEqual(
+            WorkoutHistoryVideo.entry(paths: [nil], sessionPaths: [[sessionFile]], fileExists: { $0 == sessionFile }),
+            .exportSheet)
+        XCTAssertFalse(WorkoutHistoryVideo.showsOnHistoryReport(
+            isHistory: false, paths: [nil], sessionPaths: [[sessionFile]], fileExists: { _ in true }))
+        XCTAssertTrue(WorkoutHistoryVideo.showsOnHistoryReport(
+            isHistory: true, paths: [nil], sessionPaths: [[sessionFile]], fileExists: { $0 == sessionFile }))
+        XCTAssertTrue(CoachingWorkoutFootage.retainsFilesAfterExport)
+        var recorded = SetRecord(id: "set-1", exerciseId: "squat", exerciseName: "Squat", category: .strength, reps: 5, performedAt: Date())
+        recorded.workoutSessionID = "today"
+        var other = SetRecord(id: "set-2", exerciseId: "curl", exerciseName: "Curl", category: .strength, reps: 8, performedAt: Date())
+        other.workoutSessionID = "other"
+        let attached = CoachingSessionVideoAttachment.applying(paths: [sessionFile], sessionID: "today", to: [recorded, other])
+        XCTAssertEqual(attached[0].coachingSessionVideoPaths, [sessionFile])
+        XCTAssertNil(attached[1].coachingSessionVideoPaths)
+        XCTAssertEqual(
+            CoachingRecordingStore.relativePath(forFile: URL(fileURLWithPath: "/tmp/CameraCoaching/session-today.mov")),
+            sessionFile)
+        let first = URL(fileURLWithPath: "/tmp/a.mov")
+        let second = URL(fileURLWithPath: "/tmp/b.mov")
+        let stitched = CoachingWorkoutVideoAssembler.pieces(fileURLs: [first, second], durations: [4, 6])
+        XCTAssertEqual(stitched.map(\.url), [first, second])
+        XCTAssertEqual(stitched.map(\.duration), [4, 6])
+        XCTAssertTrue(stitched.allSatisfy { $0.sourceStart == 0 })
+    }
+
+    func testCompletionPrimaryIsVideoOnlyAfterARecording() {
+        XCTAssertEqual(WorkoutCompletionAction.primary(didRecord: true), .video)
+        XCTAssertNotEqual(WorkoutCompletionAction.primary(didRecord: true), .summary)
+        XCTAssertTrue(WorkoutCompletionAction.showsVideo(didRecord: true))
+        XCTAssertEqual(WorkoutCompletionAction.primary(didRecord: false), .summary)
+        XCTAssertFalse(WorkoutCompletionAction.showsVideo(didRecord: false))
+    }
+
+    func testExportPlaysTheAutomaticCutWithoutClipSwitches() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        var plan = CoachingCutPlanner().plan(
+            samples: samples,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
+            duration: 30)
+        plan.clips[0].included = false
+        let selected = plan.exportClips(recordingDuration: 30)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(selected[0].end, 9.75, accuracy: 0.01)
+        XCTAssertTrue(selected[0].included)
+        let file = URL(fileURLWithPath: "/tmp/maso-cut.mov")
+        let pieces = CoachingWorkoutVideoAssembler.pieces(
+            clips: selected,
+            fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 30)])
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(pieces[0].duration, 9.75, accuracy: 0.05)
+
+        let short = CoachingCutPlanner().plan(
+            samples: [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)],
+            timeline: [], duration: 1)
+        let full = short.exportClips(recordingDuration: 20)
+        XCTAssertTrue(short.offerFullRecording)
+        XCTAssertEqual(full.count, 1)
+        XCTAssertEqual(full[0].title, "Full recording")
+        XCTAssertEqual(full[0].end, 20, accuracy: 0.01)
+        let fullPieces = CoachingWorkoutVideoAssembler.pieces(
+            clips: full,
+            fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 20)])
+        XCTAssertEqual(fullPieces.count, 1)
+        XCTAssertEqual(fullPieces[0].duration, 20, accuracy: 0.05)
+    }
+
+    func testVeryLittleKeptFootageOffersTheFullRecording() {
+        let sample = [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)]
+        let plan = CoachingCutPlanner().plan(samples: sample, timeline: [], duration: 1)
+        XCTAssertTrue(plan.offerFullRecording)
+        XCTAssertLessThan(plan.keptSeconds, 3)
+    }
+
+    func testCutThresholdsMatchAutoCompleteAndMusicDefaultsToHappyHappy() {
+        let policy = CoachingAutoCompletePolicy()
+        let planner = CoachingCutPlanner()
+        XCTAssertEqual(planner.lockoutWaste, policy.lockoutIdle)
+        XCTAssertEqual(planner.lostWaste, policy.lostDuration)
+        XCTAssertEqual(planner.seatedWaste, policy.seatedDuration)
+        XCTAssertEqual(CoachingMusicTrack.catalog.map(\.id), ["happy-happy", "synth-pop"])
+        XCTAssertEqual(CoachingMusicTrack.defaultID, "happy-happy")
+        XCTAssertTrue(CoachingMusicTrack.catalog.allSatisfy { $0.credit == nil })
+    }
+
+    private func captureSample(
+        time: Double,
+        personCount: Int = 1,
+        signal: CoachingRestSignal,
+        reps: Int,
+        movement: CoachingMovement,
+        motion: Double = 0.05
+    ) -> CoachingCaptureSample {
+        CoachingCaptureSample(
+            time: time, personCount: personCount, signal: signal, repCount: reps, motion: motion, movement: movement)
+    }
+}

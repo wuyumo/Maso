@@ -10,6 +10,25 @@ private struct PlayerLayoutBoundsKey: PreferenceKey {
 }
 
 // Training player: one media stage, a top queue, and fixed transport controls.
+private extension View {
+    /// Camera-on sheet only. Glass stays on this view so the continuous corners refract.
+    @ViewBuilder
+    func cameraStageCardGlass(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            if CameraSessionLayout.cameraCardGlassStyle == "clear" {
+                self.glassEffect(.clear, in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        } else if CameraSessionLayout.cameraCardGlassFallback == "ultraThinMaterial" {
+            self.background { shape.fill(.ultraThinMaterial) }
+        } else {
+            self
+        }
+    }
+}
+
 struct PlanPlayerScreen: View {
     @Environment(TrainingSessionStore.self) private var store
     @Environment(DataStore.self) private var data
@@ -61,9 +80,25 @@ struct PlanPlayerScreen: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { v in dragDownOffset = max(0, v.translation.height) }
             .onEnded { v in
-                if v.translation.height > 110 {
+                switch CameraSessionLayout.pullDownResult(
+                    cameraStageOn: cameraStageActive,
+                    playlistExpanded: playlistExpanded,
+                    youTubeActive: inlineYouTubeActive,
+                    downwardTravel: v.translation.height) {
+                case .trainingCard:
+                    if cameraStageActive {
+                        playlistExpanded = false
+                        if inlineYouTubeActive { store.youtubePlayback.stop() }
+                        withAnimation(cameraStageAnimation) {
+                            dragDownOffset = 0
+                            store.cameraCardMinimized = false
+                        }
+                    } else {
+                        setCameraStageEnabled(true)
+                    }
+                case .dismissPlayer:
                     dismiss()
-                } else {
+                case .unchanged:
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { dragDownOffset = 0 }
                 }
             }
@@ -72,6 +107,12 @@ struct PlanPlayerScreen: View {
     @ScaledMetric(relativeTo: .body) private var playerInfoHeight: CGFloat = 260
     @ScaledMetric(relativeTo: .title2) private var playerTitleHeight: CGFloat = 44
     @State private var playlistExpanded = false
+    /// Live sheet-handle drag. Zero except while the finger is down or springing back.
+    @State private var cameraCardDragOffset: CGFloat = 0
+    @Namespace private var cameraStageMorph
+    /// Stays true after the camera stage has appeared, so a capture blip cannot flash the normal player.
+    @State private var cameraChromeHeld = false
+    @State private var showCameraRecordingTip = false
     @State private var restEditorPresented = false
     @State private var editingRestSeconds = 90
     @State private var editingSwitchSeconds = 120
@@ -96,6 +137,24 @@ struct PlanPlayerScreen: View {
     @State private var pendingReplacement: (stepId: String, exerciseId: String)? = nil
     /// "+ Add exercise" footer (在 playlist 末尾) → 弹 ExercisePickerSheet, 选完调 store.appendStep.
     @State private var addStepPickerOpen: Bool = false
+    @StateObject private var coachingCamera = CoachingCameraController()
+    @State private var formEngine = FormCueEngine()
+    @State private var repCounter = CoachingRepCounter()
+    @State private var voiceCoach = CoachingVoiceCoach()
+    @State private var cameraGuidance: String?
+    @State private var repPolicy = CoachingAutoCompletePolicy()
+    @State private var liveRepCount = 0
+    @State private var autoCompletedSetKey: String?
+    @State private var coachingClip = CoachingClipLedger()
+    @State private var visibleFormCue: FormCue?
+    @State private var formCueToken = 0
+    @State private var cameraNoticeDismissed = false
+    @State private var clipToPlay: CoachingClipLink?
+    /// Kept separate from the dialog flag so dismissing the dialog cannot clear the file before the button reads it.
+    @State private var timelapseOfferURL: URL?
+    @State private var timelapseDialogPresented = false
+    @State private var timelapseWatermarkHandled = false
+    @State private var timelapseExporting = false
     /// P0#5-①: 休息屏"刚才: 8 × 55 kg · 调整"入口 — 存正在修正的那条 SetRecord, 弹 AdjustLastSetSheet.
     @State private var adjustingRecord: SetRecord? = nil
     // ("已记录 · 撤销" toast 已整体移除 — owner 反馈气泡干扰; 误记补救走休息屏"刚才 · Adjust".)
@@ -253,15 +312,16 @@ struct PlanPlayerScreen: View {
         // 会把 controls 那层 .background 渐变丢一帧 → 闪现图底原色. compositingGroup 把渐变烘进同层.
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
-                if isActiveTraining && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
-                   let media = anchors["media"], let heading = anchors["heading"] {
-                    let bottom = max(0, min(geometry[media].maxY, geometry[heading].minY))
+                if isActiveTraining && !cameraStageActive
+                    && CameraStageSwitch.heartRatePlacement(cameraStageOn: false) == "sheet.topTrailing"
+                    && (store.heartRate.warningPending || (!inlineYouTubeActive && !playlistExpanded)),
+                   anchors["media"] != nil, anchors["heading"] != nil {
                     WorkoutHeartRateButton()
                         .environment(\.layoutDirection, layoutDirection)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.trailing, MasoMetrics.cardPadding).padding(.bottom, 12)
-                        .frame(width: geometry.size.width, height: bottom, alignment: .bottomTrailing)
-                        .environment(\.layoutDirection, .leftToRight)
+                        .padding(.top, topSafeArea + CameraSessionLayout.heartRateCornerInset)
+                        .padding(.trailing, CameraSessionLayout.heartRateCornerInset)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topTrailing)
                 }
             }
         }
@@ -494,6 +554,11 @@ struct PlanPlayerScreen: View {
         } message: {
             Text("This only removes it from the current workout. Save changes at the end to update the plan.")
         }
+        .alert("Record the whole workout", isPresented: $showCameraRecordingTip) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You can record from the start of the workout to the end. Masso cuts the fitness video for you, so you don't need to start and stop for every set.")
+        }
         .alert("End this workout?", isPresented: $endConfirmOpen) {
             // P1#13: 打过勾的场次, 提前收工默认走"完成流" — finishEarly() 把 session 标 completed,
             // 本 view 原地切到正常完成页 (真实统计/PR/分享; dirty 时完成流自带"保存修改?"确认页,
@@ -542,6 +607,26 @@ struct PlanPlayerScreen: View {
         .onChange(of: store.plan, initial: true) { _, _ in store.refreshLoadSuggestions(using: data) }
         .onChange(of: store.session?.completed == true) { _, isCompleted in
             if !isCompleted { planSaveDecisionMade = false }
+            if isCompleted {
+            stopWorkoutRecording()
+            attachSessionRecording()
+        }
+        }
+        .onChange(of: store.workoutSessionID) { old, new in
+            guard let new, new != old, store.session?.completed != true else { return }
+            CoachingWorkoutFootage.shared.resetForNewWorkout()
+        }
+        .onChange(of: store.session?.playing) { _, playing in
+            guard let playing else { return }
+            if !playing { CoachingWorkoutFootage.shared.note(kind: .pause, title: "", setNumber: nil) }
+        }
+        .onChange(of: store.session?.completedSets.count) { old, count in
+            guard let count, let old else { return }
+            if count > old {
+                noteFootageSegment(kind: .setCompleted)
+            } else if count < old {
+                CoachingWorkoutFootage.shared.note(kind: .undo, title: "", setNumber: count)
+            }
         }
         .sheet(isPresented: $restEditorPresented) {
             AppNavigationStack {
@@ -578,6 +663,14 @@ struct PlanPlayerScreen: View {
         .onChange(of: backgroundExercise?.id) { _, _ in store.youtubePlayback.stop() }
         .onChange(of: playerScenePhase) { _, phase in
             if phase == .background { store.youtubePlayback.enteredBackground() }
+            let active = phase == .active
+            CoachingWorkoutFootage.shared.sceneIsActive = active
+            if active {
+                CoachingWorkoutFootage.shared.startNextFragment(camera: coachingCamera)
+            } else if coachingCamera.isRecording {
+                CoachingWorkoutFootage.shared.noteGap()
+                coachingCamera.stopRecording()
+            }
         }
         // SessionTickerView 移到了 RootView 顶层 — sheet 关掉后 MiniBar 还得 tick.
         }   // ZStack (背板 + 内容)
@@ -587,14 +680,30 @@ struct PlanPlayerScreen: View {
     }
 
     private func activePlayer(seg: Segment) -> some View {
-        VStack(spacing: 0) {
+        let cameraOn = cameraCoachingStageOn(seg)
+        return ZStack {
+            if cameraOn {
+                CoachingCameraPreview(session: coachingCamera.session, mirrored: coachingCamera.facing == .front)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(CameraSessionLayout.cameraPreviewAllowsHitTesting)
+                    .accessibilityIdentifier("workout.camera.preview")
+                if !CameraSessionLayout.poseDrawsAboveCameraCard {
+                    CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+            }
+            VStack(spacing: 0) {
             GeometryReader { geo in
                 let headerTop = topSafeArea + Self.handleClearance + 8
-                let infoHeight = min(playerInfoHeight, 300)
+                let headingInInfo = !(cameraOn && !seg.isRest)
+                let headingBlock = headingInInfo ? (playerTitleHeight + PlayerExerciseInfoMetrics.spacing) : 0
+                let infoHeight = min(playerInfoHeight, 300) - (headingInInfo ? 0 : (playerTitleHeight + PlayerExerciseInfoMetrics.spacing))
                 let infoTop = max(headerTop, geo.size.height - infoHeight)
                 // The media stage ends at the bottom of the title row, including that row.
                 // Match PlayerExerciseInfoLayout's centered title / spacing / parameter slots.
-                let titleBottom = infoTop + (infoHeight - (playerTitleHeight + PlayerExerciseInfoMetrics.spacing + PlayerExerciseInfoMetrics.parameterHeight)) / 2 + playerTitleHeight
+                let stackedInfo = headingBlock + PlayerExerciseInfoMetrics.parameterHeight
+                let titleBottom = infoTop + (infoHeight - stackedInfo) / 2 + (headingInInfo ? playerTitleHeight : 0)
                 let mediaAreaHeight = max(0, min(geo.size.height, titleBottom))
                 // Wide or short windows must keep the square inside the available stage.
                 let mediaSide = min(geo.size.width, mediaAreaHeight)
@@ -610,6 +719,15 @@ struct PlanPlayerScreen: View {
                 let needsSideFade = (geo.size.width - mediaSide) > 1
                 let sideFadeEnd: CGFloat = 0.18
                 ZStack(alignment: .topLeading) {
+                    if cameraOn {
+                        Color.clear
+                            .frame(width: mediaSide, height: mediaSide)
+                            .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["media": $0] }
+                            .position(x: geo.size.width / 2, y: mediaTop + mediaSide / 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    if !cameraOn {
                     trainingMediaBackdrop
                         .frame(width: geo.size.width, height: backdropHeight)
                         .clipped()
@@ -654,11 +772,12 @@ struct PlanPlayerScreen: View {
                         .accessibilityHidden(playlistExpanded || inlineYouTubeActive)
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("workout.media.square")
+                    }
 
                     if !playlistExpanded {
-                        Color.clear.contentShape(Rectangle())
-                            .gesture(dismissDragGesture)
+                        playerDismissDragLayer(size: geo.size, cameraOn: cameraOn)
                     }
+                    if !cameraOn {
                     VStack(spacing: 0) {
                         if playlistExpanded {
                             // Same shared geometry, with no hidden buttons or titles in the AX tree.
@@ -670,11 +789,30 @@ struct PlanPlayerScreen: View {
                                 Color.clear
                             }
                         } else if seg.isRest {
+                            if let clip = playableCoachingClip {
+                                Button { clipToPlay = clip } label: {
+                                    Label("Play clip", systemImage: "play.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background {
+                                            ZStack {
+                                                Capsule().fill(.ultraThinMaterial)
+                                                Capsule().fill(Color.black.opacity(0.28))
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.bottom, 8)
+                                .accessibilityIdentifier("workout.camera.play")
+                            }
                             restNextExerciseHint(seg: seg)
                         } else {
                             infoSection(seg: seg)
                         }
                     }
+                    .shadow(color: cameraOn ? .black.opacity(0.18) : .clear, radius: 4, y: 1)
                     .frame(width: geo.size.width, height: infoHeight)
                     .offset(y: max(headerTop, geo.size.height - infoHeight))
                     // Preserve parameter anchors so the overlaid progress never changes position.
@@ -682,8 +820,9 @@ struct PlanPlayerScreen: View {
                     .allowsHitTesting(!playlistExpanded)
                     .accessibilityElement(children: .contain)
                     .accessibilityHidden(playlistExpanded)
+                    }
 
-                    if seg.isRest && !playlistExpanded && !inlineYouTubeActive {
+                    if !cameraOn && seg.isRest && !playlistExpanded && !inlineYouTubeActive {
                         let availableHeight = max(0, geo.size.height - headerTop - infoHeight)
                         restCountdownRing(seg: seg, available: CGSize(width: geo.size.width, height: availableHeight))
                             .frame(width: geo.size.width, height: availableHeight)
@@ -693,78 +832,179 @@ struct PlanPlayerScreen: View {
 
                 }
                 .clipped()
+                .overlay(alignment: .top) {
+                    if cameraOn && playlistExpanded && !store.cameraCardMinimized {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(0, geo.size.height - CameraSessionLayout.cardHeight(containerWidth: geo.size.width) - CameraSessionLayout.bottomInset))
+                            .onTapGesture {
+                                playlistExpanded = false
+                            }
+                            .accessibilityLabel("Close exercise list")
+                            .accessibilityIdentifier("workout.camera.playlist.dismiss")
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if cameraOn {
+                        coachingCameraTopBar(seg)
+                            .padding(.top, headerTop)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if cameraOn {
+                        cameraStageBottom(seg, width: geo.size.width)
+                    }
+                }
             }
+            if !cameraOn {
             VStack(spacing: 0) {
                 Color.clear.frame(height: 26).allowsHitTesting(false)
                 controlsBar(seg: seg)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["controls": $0] }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("workout.controls")
-                PlayerTransportRow {
-                    Group {
-                        if let exercise = backgroundExercise,
-                           ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil,
-                           let url = exercise.videoURL {
-                            Button {
-                                Haptics.tap()
-                                store.noteActivity()
-                                if inlineYouTubeActive { store.youtubePlayback.stop() }
-                                else { store.youtubePlayback.select(exercise: exercise) }
-                                playlistExpanded = false
-                            } label: {
-                                Image(systemName: "play.rectangle")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(inlineYouTubeActive ? MasoColor.accent : MasoColor.textDim)
-                                    .frame(width: 44, height: 44)
-                                    .applyIf(inlineYouTubeActive) {
-                                        $0.glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Watch tutorial")
-                            .accessibilityAddTraits(inlineYouTubeActive ? .isSelected : [])
-                            .accessibilityIdentifier("workout.youtube")
-
-                        } else {
-                            Color.clear.frame(width: 44, height: 44)
-                        }
-                    }
-                } center: {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(Duration.seconds(max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))), format: .time(pattern: .minuteSecond))
-                            .foregroundStyle(MasoColor.textDim)
-                            .font(.caption.monospacedDigit())
-                    }
-                    .frame(height: 44)
-                    .accessibilityIdentifier("workout.elapsed")
-                } trailing: {
-                    Button {
-                        Haptics.tap()
-                        store.noteActivity()
-                        store.youtubePlayback.stop()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
-                            playlistExpanded.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "list.bullet")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(playlistExpanded ? MasoColor.accent : MasoColor.textDim)
-                            .frame(width: 44, height: 44)
-                            .applyIf(playlistExpanded) { $0.glassCircleButtonBackground(fallback: MasoColor.surfaceHi) }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("This workout")
-                    .accessibilityAddTraits(playlistExpanded ? .isSelected : [])
-                    .accessibilityIdentifier("workout.playlist.toggle")
-                }
+                sessionTransportRow(compact: false)
             }
             .padding(.top, 8)
             .padding(.bottom, max(12, bottomSafeArea) + 20)
             .background(MasoColor.background)
+            }
+            }
+            .applyIf(CameraStageSwitch.usesSharedStageSheet && !cameraOn) {
+                $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+            }
+            if cameraOn, CameraSessionLayout.poseDrawsAboveCameraCard {
+                CoachingPoseOverlay(joints: coachingCamera.joints, bufferSize: coachingCamera.bufferSize)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("workout.camera.pose")
+            }
+            if CameraCoachingPolicy.showsCameraFallback(
+                enabled: cameraStageEnabled,
+                authorization: coachingCamera.authorization,
+                unavailable: coachingCamera.unavailable), !cameraNoticeDismissed {
+                VStack {
+                    cameraCoachingNotice
+                    Spacer()
+                }
+                .allowsHitTesting(true)
+            }
+            if timelapseExporting {
+                Text("Preparing time-lapse…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("workout.camera.timelapse")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if CameraStageSwitch.showsShrinkButton(cameraStageOn: cameraOn) {
+                cameraStageShrinkButton
+            }
+        }
+        .environment(\.cameraCoachingGlass, cameraOn)
+        .preferredColorScheme(cameraOn ? .dark : nil)
+        .applyIf(cameraOn) { view in
+            view.simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { scale in coachingCamera.updatePinch(scale: scale) }
+                    .onEnded { _ in coachingCamera.endPinch() }
+            )
+        }
+        .onAppear {
+            if cameraStageEnabled { cameraChromeHeld = true }
+            let camera = coachingCamera
+            CoachingWorkoutFootage.shared.onFragmentClosed = {
+                CoachingWorkoutFootage.shared.startNextFragment(camera: camera)
+            }
+            syncCoachingCamera()
+            presentRecordingTipIfNeeded()
+        }
+        .onDisappear {
+            if data.pendingCoachingClip != nil, let path = coachingClip.takeUnconsumed() {
+                data.pendingCoachingClip = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    CoachingRecordingStore.delete(relativePath: path)
+                }
+            } else {
+                coachingClip.clear()
+            }
+            stopWorkoutRecording()
+            coachingCamera.stop()
+            SpeechManager.shared.stop()
+        }
+        .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
+            store.cameraStageOverride = nil
+            cameraNoticeDismissed = false
+            syncCoachingCamera()
+            presentRecordingTipIfNeeded()
+        }
+        .onChange(of: coachingCamera.authorization) { _, _ in syncCoachingCamera() }
+        .onChange(of: coachingCamera.isSessionRunning) { _, running in
+            updateCameraChromeHold()
+            if running { CoachingWorkoutFootage.shared.startNextFragment(camera: coachingCamera) }
+        }
+        .onChange(of: coachingCamera.unavailable) { _, _ in syncCoachingCamera() }
+        .onChange(of: store.currentSegment?.id) { _, _ in
+            if data.pendingCoachingClip == nil {
+                coachingClip.clear()
+            } else {
+                abandonUnconsumedClip()
+                data.pendingCoachingClip = nil
+            }
+            noteFootageSegment()
+            visibleFormCue = nil
+            syncCoachingCamera()
+            if store.currentSegment?.isExercise != true {
+                SpeechManager.shared.stop()
+            }
+        }
+        .onChange(of: playlistExpanded) { _, _ in syncCoachingCamera() }
+        .onChange(of: youtubeExerciseID) { _, _ in syncCoachingCamera() }
+        .onChange(of: coachingCamera.joints) { _, _ in
+            evaluateFormCue()
+            observeCameraReps()
+        }
+        .onChange(of: coachingCamera.personCount) { _, _ in observeCameraReps() }
+        .task(id: cameraSetKey) {
+            resetRepTracking()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+                observeCameraReps()
+            }
+        }
+        .onChange(of: coachingCamera.clipFinishToken) { _, _ in
+            handleClipFinished(coachingCamera.lastClipSucceeded)
+        }
+        .task(id: formCueToken) {
+            guard formCueToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(4))
+            visibleFormCue = nil
+        }
+        .sheet(item: $clipToPlay) { CoachingClipPlayer(url: $0.url) }
+        .confirmationDialog("Save as time-lapse?", isPresented: $timelapseDialogPresented, titleVisibility: .visible) {
+            Button("Original speed") { deliverClipWithoutSpeedChange() }
+            Button("2× time-lapse") { startTimelapse(speed: 2) }
+            Button("4× time-lapse") { startTimelapse(speed: 4) }
+            Button("8× time-lapse") { startTimelapse(speed: 8) }
+        } message: {
+            Text("Speed up this clip as a time-lapse, or keep the original speed.")
+        }
+        .onChange(of: timelapseDialogPresented) { _, presented in
+            guard !presented else { return }
+            if !timelapseWatermarkHandled { deliverClipWithoutSpeedChange() }
+            timelapseWatermarkHandled = false
         }
         .overlayPreferenceValue(PlayerLayoutBoundsKey.self) { anchors in
             GeometryReader { geometry in
                 if inlineYouTubeActive, !playlistExpanded,
+                   !cameraOn || CameraSessionLayout.cardHostsYouTube,
                    let heading = anchors["heading"],
                    let exercise = backgroundExercise, let url = exercise.videoURL,
                    let videoID = ExerciseMediaPolicy.youtubeID(url) {
@@ -793,7 +1033,7 @@ struct PlanPlayerScreen: View {
                     .accessibilityLabel("Edit rest time")
                     .accessibilityIdentifier("workout.rest.edit")
                 }
-                if let controls = anchors["controls"] {
+                if let controls = anchors["controls"], !cameraStageActive {
                     let controlsTop = geometry[controls].minY
                     let center = anchors["parameters"].map { (geometry[$0].maxY + controlsTop) / 2 } ?? (controlsTop - 32)
                     let parameterBounds = anchors["parameters"].map { geometry[$0] }
@@ -812,6 +1052,939 @@ struct PlanPlayerScreen: View {
             }
             .zIndex(20)
         }
+    }
+
+    private func cameraStagePolicyAllows(_ seg: Segment) -> Bool {
+        CameraCoachingPolicy.showsCameraStage(
+            enabled: cameraStageEnabled,
+            authorization: coachingCamera.authorization,
+            exerciseInProgress: seg.isExercise,
+            resting: seg.isRest,
+            sessionCompleted: store.session?.completed == true,
+            inlineVideo: inlineYouTubeActive)
+    }
+
+    private func cameraCoachingStageOn(_ seg: Segment) -> Bool {
+        CameraSessionLayout.showsCameraChrome(
+            policyAllowsStage: cameraStagePolicyAllows(seg),
+            sessionRunning: coachingCamera.isSessionRunning,
+            unavailable: coachingCamera.unavailable,
+            alreadyShowing: cameraChromeHeld)
+    }
+
+    private func updateCameraChromeHold() {
+        guard let seg = store.currentSegment, cameraStagePolicyAllows(seg), !coachingCamera.unavailable else {
+            cameraChromeHeld = false
+            return
+        }
+        if coachingCamera.isSessionRunning { cameraChromeHeld = true }
+    }
+
+    private func syncCoachingCamera() {
+        guard cameraStageEnabled, store.session != nil, store.session?.completed != true else {
+            cameraChromeHeld = false
+            coachingCamera.stop()
+            return
+        }
+        coachingCamera.prepare()
+        let segment = store.currentSegment
+        let show = (segment?.isExercise == true || segment?.isRest == true) && !inlineYouTubeActive
+        updateCameraChromeHold()
+        if !show, coachingCamera.isRecording { coachingCamera.stopRecording() }
+        coachingCamera.setRunning(show)
+    }
+
+    private func evaluateFormCue() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
+              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else {
+            if store.currentSegment?.isExercise != true { visibleFormCue = nil }
+            return
+        }
+        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
+        guard let cue = formEngine.evaluate(
+            movement: movement, facing: coachingCamera.facing, frame: frame,
+            now: Date(), languageCode: LanguageManager.currentLanguageCode) else { return }
+        visibleFormCue = cue
+        formCueToken += 1
+        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput).speak else { return }
+        SpeechManager.shared.speak(
+            steps: [cue.title, cue.detail],
+            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
+            source: "camera-form-\(cue.id)")
+    }
+
+    private func toggleSessionRecording() {
+        let footage = CoachingWorkoutFootage.shared
+        if coachingCamera.isRecording {
+            footage.haltRecordingFromUser()
+            coachingCamera.stopRecording()
+            return
+        }
+        guard footage.allowRecordingFromUser() else { return }
+        beginWorkoutRecording()
+    }
+
+    private func beginWorkoutRecording() {
+        let footage = CoachingWorkoutFootage.shared
+        guard cameraStageEnabled, store.session?.completed != true, !footage.userPaused else { return }
+        footage.captureDesired = true
+        footage.sceneIsActive = playerScenePhase == .active
+        footage.startNextFragment(camera: coachingCamera)
+        if footage.didRecord, footage.timeline.isEmpty { noteFootageSegment() }
+    }
+
+    private func stopWorkoutRecording() {
+        let footage = CoachingWorkoutFootage.shared
+        footage.captureDesired = false
+        footage.setUserPaused(false)
+        coachingCamera.stopRecording()
+    }
+
+    private func noteFootageSegment(kind: CoachingTimelineMark.Kind? = nil) {
+        guard let seg = store.currentSegment else { return }
+        if case .exercise(let exercise, let setNumber, _, _, _, _, _) = seg.kind {
+            let resolved = kind ?? .exercise
+            CoachingWorkoutFootage.shared.note(kind: resolved, title: exercise.name, setNumber: setNumber)
+        } else if seg.isRest {
+            CoachingWorkoutFootage.shared.note(kind: kind ?? .rest, title: "Rest", setNumber: nil)
+        }
+    }
+
+    private func abandonUnconsumedClip() {
+        guard let path = coachingClip.takeUnconsumed() else { return }
+        coachingCamera.stopRecording()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            CoachingRecordingStore.delete(relativePath: path)
+        }
+    }
+
+    private func handleClipFinished(_ succeeded: Bool) {
+        guard succeeded else {
+            guard let path = coachingCamera.activeRelativePath else { return }
+            CoachingRecordingStore.delete(relativePath: path)
+            if coachingClip.relativePath == path { coachingClip.clear() }
+            if let index = data.sets.firstIndex(where: { $0.coachingVideoRelativePath == path }) {
+                data.sets[index].coachingVideoRelativePath = nil
+                data.save()
+            }
+            return
+        }
+        _ = coachingCamera.activeRelativePath
+        attachSessionRecording()
+    }
+
+    /// The session movie is not stored on the set unless we copy its file paths here.
+    private func attachSessionRecording() {
+        guard let sessionID = store.workoutSessionID else { return }
+        let footage = CoachingWorkoutFootage.shared
+        let paths = footage.fragments.compactMap {
+            CoachingRecordingStore.relativePath(forFile: $0.url)
+        }
+        let cut = CoachingSessionCut.clips(samples: footage.samples, timeline: footage.timeline, duration: footage.recordingDuration)
+        data.attachCoachingSessionVideos(sessionID: sessionID, paths: paths, cut: cut)
+    }
+
+    /// Copy the file URL before any async work. The dialog's dismiss must not be what clears it.
+    private func deliverClipWithoutSpeedChange() {
+        timelapseWatermarkHandled = true
+        guard let fileURL = timelapseOfferURL else { return }
+        Task { await CoachingRecordingWatermark.burnIn(url: fileURL) }
+    }
+
+    private func startTimelapse(speed: Double) {
+        timelapseWatermarkHandled = true
+        let fileURL = timelapseOfferURL
+        guard let fileURL else { return }
+        timelapseExporting = true
+        Task {
+            _ = await CoachingTimelapseExporter.exportInPlace(url: fileURL, speed: speed)
+            await CoachingRecordingWatermark.burnIn(url: fileURL, afterExport: true)
+            timelapseExporting = false
+        }
+    }
+
+    private var cameraSetKey: String {
+        guard let seg = store.currentSegment else { return "" }
+        if case .exercise(_, let setNumber, _, _, _, _, _) = seg.kind {
+            return "\(seg.stepId)#\(setNumber)"
+        }
+        return seg.id
+    }
+
+    private func resetRepTracking() {
+        repCounter.reset()
+        voiceCoach = CoachingVoiceCoach()
+        cameraGuidance = nil
+        repPolicy.reset()
+        liveRepCount = 0
+        autoCompletedSetKey = nil
+    }
+
+    private func cameraLiveRep(_ seg: Segment) -> (count: Int, target: Int?)? {
+        guard case .exercise(let exercise, _, _, let target, _, let duration, let countdown) = seg.kind else { return nil }
+        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+        guard CameraSessionLayout.showsLiveRepBadge(
+            isExercise: true, countsReps: movement.countsCameraReps, countdown: countdown, timed: duration != nil) else { return nil }
+        return (liveRepCount, target)
+    }
+
+    private func observeCameraReps() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg) else { return }
+        let exerciseName: String
+        let movement: CoachingMovement
+        let countable: Bool
+        let setNumber: Int?
+        let target: Int?
+        let stepId: String?
+        if case .exercise(let exercise, let number, _, let reps, _, let duration, let countdown) = seg.kind {
+            exerciseName = exercise.name
+            movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
+            countable = !countdown && duration == nil && movement.countsCameraReps
+            setNumber = number
+            target = reps
+            stepId = seg.stepId
+        } else {
+            exerciseName = "Rest"
+            movement = .other
+            countable = false
+            setNumber = nil
+            target = nil
+            stepId = nil
+        }
+        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
+        let motion = captureMotion(frame)
+        let observation: CoachingRepObservation
+        if countable {
+            let previousCount = repCounter.count
+            let now = Date()
+            observation = repCounter.observe(movement: movement, frame: frame, now: now)
+            liveRepCount = observation.count
+            announceCameraCoach(
+                previous: previousCount, observation: observation, movement: movement, now: now)
+            if let stepId, let setNumber {
+                let decision = repPolicy.evaluate(count: observation.count, signal: observation.signal, now: Date(), enabled: true)
+                if decision.shouldComplete {
+                    autoCompleteCameraSet(stepId: stepId, setNumber: setNumber, counted: decision.reps, target: target)
+                }
+            }
+        } else if coachingCamera.personCount <= 0 {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .lost)
+        } else if motion > CoachingCutPlanner().stillMotion {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .working)
+        } else {
+            observation = CoachingRepObservation(count: liveRepCount, signal: .lockout)
+        }
+        _ = exerciseName
+        CoachingWorkoutFootage.shared.appendSample(CoachingCaptureSample(
+            time: CoachingWorkoutFootage.shared.mediaTime,
+            personCount: coachingCamera.personCount,
+            signal: observation.signal,
+            repCount: observation.count,
+            motion: motion,
+            movement: movement,
+            personBox: CoachingExportFraming.personBox(joints: coachingCamera.joints, personCount: coachingCamera.personCount)))
+    }
+
+    private func announceCameraCoach(previous: Int, observation: CoachingRepObservation, movement: CoachingMovement, now: Date) {
+        let recognized = observation.signal != .lost && coachingCamera.personCount == 1
+        let route = CoachingAudioRoute.currentHasExternalOutput
+        guard let phrase = voiceCoach.utterance(
+            previousCount: previous,
+            count: observation.count,
+            phase: observation.phase,
+            movement: movement,
+            signal: observation.signal,
+            cameraOn: true,
+            repRecognized: recognized,
+            hasExternalAudioRoute: route,
+            resting: false,
+            languageCode: LanguageManager.currentLanguageCode,
+            now: now
+        ) else {
+            cameraGuidance = nil
+            return
+        }
+        cameraGuidance = phrase
+        guard CoachingCoachSpeech.allowsSpeech(muted: data.settings.isCameraCoachSpeechMuted) else { return }
+        let language = LanguageManager.currentLanguageCode
+        let voice = CoachingCoachSpeech.resolved(
+            stored: data.settings.cameraCoachVoiceIdentifier,
+            languageCode: language,
+            installed: CoachingCoachSpeech.installed(languageCode: language))
+        SpeechManager.shared.speakCoach(
+            text: phrase,
+            voiceIdentifier: voice,
+            locale: SpeechManager.mapToVoiceLocale(language),
+            source: observation.count > previous ? "camera-rep" : "camera-assist")
+    }
+
+    private func captureMotion(_ frame: CoachingPoseFrame) -> Double {
+        let previous = coachingCamera.previousCaptureJoints
+        coachingCamera.previousCaptureJoints = frame.joints
+        guard !previous.isEmpty else { return 0 }
+        var total = 0.0
+        var count = 0
+        for (joint, point) in frame.joints {
+            guard let old = previous[joint] else { continue }
+            let dx = point.x - old.x
+            let dy = point.y - old.y
+            total += (dx * dx + dy * dy).squareRoot()
+            count += 1
+        }
+        return count == 0 ? 0 : total / Double(count)
+    }
+
+    private func autoCompleteCameraSet(stepId: String, setNumber: Int, counted: Int, target: Int?) {
+        let key = "\(stepId)#\(setNumber)"
+        guard autoCompletedSetKey != key, counted >= 1 else { return }
+        autoCompletedSetKey = key
+        if target != counted {
+            writeCountedReps(stepId: stepId, setNumber: setNumber, reps: counted)
+        }
+        guard let current = store.currentSegment else { return }
+        handlePrimary(seg: current)
+    }
+
+    /// Same per-set write the in-workout and watch paths use, before advance logs the target.
+    private func writeCountedReps(stepId: String, setNumber: Int, reps: Int) {
+        guard var step = store.plan?.steps.first(where: { $0.id == stepId }) else { return }
+        if data.settings.forcesUniformSetParameters {
+            step.reps = reps
+            step.setReps = nil
+        } else {
+            var values = (1...max(1, step.sets)).map { step.repsForSet($0) }
+            guard values.indices.contains(setNumber - 1) else { return }
+            values[setNumber - 1] = reps
+            step.setReps = values
+        }
+        store.updateStep(
+            stepId,
+            sets: step.sets,
+            reps: step.reps,
+            weight: step.weight,
+            duration: step.duration,
+            setReps: step.setReps,
+            setWeights: step.setWeights,
+            setDurations: step.setDurations,
+            exById: data.exById,
+            defaultRest: data.settings.defaultRestSeconds,
+            defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds,
+            preserveTiming: true,
+            uniformParameters: data.settings.forcesUniformSetParameters
+        )
+    }
+
+    private static var cameraOnTopReadoutColor: Color {
+        CameraSessionLayout.cameraOnTopReadoutColorName == "MasoColor.text" ? MasoColor.text : MasoColor.text
+    }
+
+    /// Recording time stays visible after a mid-session stop. It is absent until the user records.
+    private var showsRecordingReadout: Bool {
+        coachingCamera.isRecording || CoachingWorkoutFootage.shared.userPaused
+    }
+
+    /// Blinking red dot, recording time, slash, workout time. The dot blinks only while capturing.
+    private var recordingWorkoutReadout: some View {
+        let footage = CoachingWorkoutFootage.shared
+        let recording = coachingCamera.isRecording
+        let started = store.session?.startedAt
+        return HStack(spacing: 6) {
+            if recording {
+                TimelineView(.periodic(from: .now, by: 0.55)) { context in
+                    let on = Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 6, height: 6)
+                        .opacity(on ? 1 : 0.25)
+                }
+                .accessibilityHidden(true)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let extra = (recording && footage.segmentStartedAt != nil)
+                    ? context.date.timeIntervalSince(footage.segmentStartedAt!) : 0
+                let recorded = max(0, Int(footage.mediaOrigin + extra))
+                let workout = max(0, Int(context.date.timeIntervalSince(started ?? context.date)))
+                let recordedText = Duration.seconds(recorded).formatted(.time(pattern: .minuteSecond))
+                let workoutText = Duration.seconds(workout).formatted(.time(pattern: .minuteSecond))
+                ProgressFractionText(
+                    numerator: recordedText,
+                    denominator: workoutText,
+                    separator: "/",
+                    numeratorColor: Self.cameraOnTopReadoutColor,
+                    denominatorColor: Self.cameraOnTopReadoutColor
+                )
+                .font(.headline)
+            }
+            .accessibilityIdentifier("workout.elapsed")
+        }
+    }
+
+    private func coachingCameraTopBar(_ seg: Segment) -> some View {
+        ZStack {
+            if CameraSessionLayout.elapsedPlacement(cameraStageOn: true) == "topBar.center" {
+                HStack(spacing: CameraSessionLayout.topBarReadoutSpacing) {
+                    if showsRecordingReadout {
+                        recordingWorkoutReadout
+                    } else {
+                        sessionElapsedReadout(headerTitle: CameraStageSwitch.cameraOnElapsedTextStyle == "headline")
+                            .accessibilityIdentifier("workout.elapsed")
+                    }
+                    if let rep = cameraLiveRep(seg),
+                       CameraSessionLayout.liveRepPlacement(cameraStageOn: true) == "topBar.center" {
+                        Group {
+                            if let target = rep.target {
+                                ProgressFractionText(numerator: String(rep.count), denominator: String(target), separator: "/",
+                                                     numeratorColor: Self.cameraOnTopReadoutColor, denominatorColor: Self.cameraOnTopReadoutColor)
+                            } else {
+                                Text(verbatim: String(rep.count)).foregroundStyle(MasoColor.text)
+                            }
+                        }
+                        .font(.headline)
+                        .accessibilityIdentifier("workout.camera.reps")
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            HStack(alignment: .top, spacing: 0) {
+            CoachingRecordButton(isRecording: coachingCamera.isRecording, paused: CoachingWorkoutFootage.shared.userPaused) {
+                toggleSessionRecording()
+            }
+            .frame(width: 44, alignment: .top)
+            .disabled(timelapseExporting)
+            Spacer(minLength: 8)
+            Button { coachingCamera.flip() } label: {
+                Image(systemName: "arrow.triangle.2.circlepath.camera")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
+                    .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
+            }
+            .buttonStyle(.plain)
+            .frame(width: CameraSessionLayout.flipButtonSide, height: CameraSessionLayout.flipButtonSide)
+            .frame(width: CameraSessionLayout.flipButtonSide, alignment: .top)
+            .disabled(coachingCamera.isRecording || timelapseExporting)
+            .accessibilityLabel("Flip camera")
+            .accessibilityIdentifier("workout.camera.flip")
+            }
+        }
+    }
+
+    private struct CameraHeadlineElapsed: View {
+        let seconds: Int
+        var body: some View {
+            let formatted = Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+            let parts = CameraTopClockParts.components(formatted)
+            Group {
+                if parts.count == 2 {
+                    ProgressFractionText(numerator: parts[0], denominator: parts[1], separator: ":",
+                                         numeratorColor: PlanPlayerScreen.cameraOnTopReadoutColor, denominatorColor: PlanPlayerScreen.cameraOnTopReadoutColor)
+                } else if parts.count > 2 {
+                    multiColon(parts)
+                } else {
+                    Text(verbatim: formatted).foregroundStyle(MasoColor.text)
+                }
+            }
+            .font(.headline)
+        }
+
+        private func multiColon(_ parts: [String]) -> Text {
+            guard let seconds = parts.last else { return Text(verbatim: "") }
+            var text = Text(verbatim: "")
+            for (index, part) in parts.dropLast().enumerated() {
+                let number = Text(verbatim: part).fontWeight(.semibold).foregroundColor(MasoColor.text)
+                if index == 0 {
+                    text = number
+                } else {
+                    let colon = Text(verbatim: ":").fontWeight(.regular).foregroundColor(PlanPlayerScreen.cameraOnTopReadoutColor)
+                    text = Text("\(text)\(colon)\(number)")
+                }
+            }
+            let tail = Text(verbatim: ":" + seconds).fontWeight(.regular).foregroundColor(PlanPlayerScreen.cameraOnTopReadoutColor)
+            return Text("\(text)\(tail)").monospacedDigit()
+        }
+    }
+
+    private func sessionElapsedReadout(headerTitle: Bool = false) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(store.session?.startedAt ?? context.date)))
+            if headerTitle {
+                CameraHeadlineElapsed(seconds: seconds)
+            } else {
+                Text(Duration.seconds(seconds), format: .time(pattern: .minuteSecond))
+                    .foregroundStyle(MasoColor.textDim)
+                    .font(.caption.monospacedDigit())
+            }
+        }
+    }
+
+    /// Pull-to-dismiss stays on the media. It does not cover the camera card, where that full-area hit target was eating the transport buttons.
+    private func playerDismissDragLayer(size: CGSize, cameraOn: Bool) -> some View {
+        let coversCard = CameraSessionLayout.dismissGestureCoversCard(cameraStageOn: cameraOn)
+        let height = coversCard ? size.height : max(0, size.height - cameraCardOcclusionHeight(containerWidth: size.width))
+        return Color.clear
+            .contentShape(Rectangle())
+            .frame(width: size.width, height: height, alignment: .top)
+            .gesture(dismissDragGesture)
+    }
+
+    private func cameraCardOcclusionHeight(containerWidth: CGFloat) -> CGFloat {
+        if store.cameraCardMinimized {
+            return CameraSessionLayout.minimizedBarHeight + CameraSessionLayout.minimizedBarBottomInset
+        }
+        return CameraSessionLayout.cardHeight(containerWidth: containerWidth) + CameraSessionLayout.bottomInset
+    }
+
+    private var cameraCardHandleDrag: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { value in
+                cameraCardDragOffset = value.translation.height
+            }
+            .onEnded { value in
+                switch CameraSessionLayout.handleDragResult(
+                    downwardTravel: value.translation.height,
+                    horizontalTravel: value.translation.width,
+                    playlistExpanded: playlistExpanded,
+                    youTubeActive: inlineYouTubeActive) {
+                case .collapse:
+                    setCameraCardMinimized(true)
+                case .cameraOff:
+                    setCameraStageEnabled(false)
+                case .trainingCard:
+                    playlistExpanded = false
+                    if inlineYouTubeActive { store.youtubePlayback.stop() }
+                    withAnimation(cameraStageAnimation) { cameraCardDragOffset = 0 }
+                case .springBack:
+                    withAnimation(cameraStageAnimation) { cameraCardDragOffset = 0 }
+                }
+            }
+    }
+
+    private var cameraCoachMuteButton: some View {
+        Button {
+            data.settings.cameraCoachSpeechMuted = !data.settings.isCameraCoachSpeechMuted
+            data.save()
+        } label: {
+            Image(systemName: data.settings.isCameraCoachSpeechMuted ? "speaker.slash" : "speaker.wave.2")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(data.settings.isCameraCoachSpeechMuted ? "Unmute coach" : "Mute coach")
+        .accessibilityIdentifier("workout.camera.coach.mute")
+    }
+
+    private var cameraCardSheetHandle: some View {
+        Capsule()
+            .fill(Color.white.opacity(0.55))
+            .frame(width: CameraSessionLayout.sheetHandleWidth, height: CameraSessionLayout.sheetHandleHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+            .gesture(cameraCardHandleDrag)
+            .accessibilityLabel("Drag down to minimize, drag up for the full workout")
+            .accessibilityIdentifier("workout.camera.card.handle")
+    }
+
+    private func cameraStageBottom(_ seg: Segment, width: CGFloat) -> some View {
+        VStack(spacing: CameraSessionLayout.compactSpacing) {
+            if CameraSessionLayout.showsMinimizedBar(cameraStageOn: true, minimized: store.cameraCardMinimized) {
+                TrainingMiniBar(
+                    segment: seg,
+                    playing: store.session?.playing ?? true,
+                    remaining: store.remainingSeconds,
+                    nextExercise: nextExerciseSeg(),
+                    isCrossExercise: isCrossExerciseRest(currentSegment: seg),
+                    onTap: { setCameraCardMinimized(false) },
+                    onAdvance: { handlePrimary(seg: seg) },
+                    onTogglePlay: { store.togglePlay() },
+                    maxWidth: CameraSessionLayout.minimizedBarMaxWidth(containerWidth: width)
+                )
+                .padding(.horizontal, CameraSessionLayout.minimizedBarHorizontalInset - CameraSessionLayout.horizontalInset)
+                .accessibilityIdentifier("workout.camera.card.minimized")
+            } else {
+                cameraSessionCard(seg, height: CameraSessionLayout.cardHeight(containerWidth: width))
+                    .contentShape(Rectangle())
+                    .applyIf(CameraSessionLayout.cardBodyAcceptsDrag(playlistExpanded: playlistExpanded)) {
+                        $0.simultaneousGesture(cameraCardHandleDrag)
+                    }
+                    .overlay(alignment: .top) { cameraCardSheetHandle }
+                    .overlay(alignment: .topTrailing) {
+                        if CameraStageSwitch.heartRatePlacement(cameraStageOn: true) == "card.topTrailing" {
+                            WorkoutHeartRateButton()
+                                .padding(.top, CameraSessionLayout.heartRateCornerInset)
+                                .padding(.trailing, CameraSessionLayout.heartRateCornerInset)
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        cameraCoachMuteButton
+                            .padding(.top, CameraSessionLayout.heartRateCornerInset)
+                            .padding(.leading, CameraSessionLayout.heartRateCornerInset)
+                    }
+                    .offset(y: cameraCardDragOffset)
+            }
+        }
+        .padding(.horizontal, CameraSessionLayout.horizontalInset)
+        .padding(.bottom, store.cameraCardMinimized ? CameraSessionLayout.minimizedBarBottomInset : CameraSessionLayout.bottomInset)
+        .applyIf(CameraStageSwitch.usesSharedStageSheet) {
+            $0.matchedGeometryEffect(id: CameraStageSwitch.cardMorphID, in: cameraStageMorph)
+        }
+    }
+
+    private func setCameraCardMinimized(_ minimized: Bool) {
+        withAnimation(cameraStageAnimation) {
+            cameraCardDragOffset = 0
+            store.cameraCardMinimized = minimized
+        }
+        if !CameraStageSwitch.keepsChromeWhileMinimizing {
+            cameraChromeHeld = false
+        }
+    }
+
+    private var cameraStageActive: Bool {
+        guard let seg = store.currentSegment else { return false }
+        return cameraCoachingStageOn(seg)
+    }
+
+    private func cameraSessionCard(_ seg: Segment, height: CGFloat) -> some View {
+        let radius = CameraSessionLayout.cornerRadius
+        return Group {
+            if CameraSessionLayout.playlistFillsCard(cameraStageOn: true, playlistExpanded: playlistExpanded) {
+                VStack(spacing: 0) {
+                    playlistContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if CameraSessionLayout.showsTransportRow(cameraStageOn: true) {
+                        sessionTransportRow(compact: true)
+                    }
+                }
+            } else if seg.isRest {
+                let videoSide = CameraSessionLayout.videoSide(cardSide: height)
+                ZStack(alignment: .top) {
+                    cameraSquareDemo(nextExerciseSeg(), side: videoSide)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
+                    VStack(spacing: CameraSessionLayout.compactSpacing) {
+                        restCountdownRing(seg: seg, available: CameraSessionLayout.restCountdownAvailable(cardSide: height))
+                        restNextExerciseHint(seg: seg)
+                        controlsBar(seg: seg, compact: false)
+                    }
+                    .padding(.bottom, CameraSessionLayout.cameraCardContentBottomInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
+                    .zIndex(1)
+                }
+            } else {
+                let videoSide = CameraSessionLayout.videoSide(cardSide: height)
+                ZStack(alignment: .top) {
+                    cameraSquareDemo(cameraExercise(seg), side: videoSide)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .allowsHitTesting(CameraSessionLayout.cameraDemoAllowsHitTesting)
+                    VStack(spacing: CameraSessionLayout.compactSpacing) {
+                        infoSection(seg: seg, compactParameterEntry: true, showsHeading: true)
+                        exerciseProgress.frame(height: 28)
+                            .padding(.horizontal, MasoMetrics.cardPadding)
+                        controlsBar(seg: seg, compact: false)
+                    }
+                    .padding(.bottom, CameraSessionLayout.cameraCardContentBottomInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: CameraSessionLayout.expandedCardContentAlignsToBottom ? .bottom : .top)
+                    .zIndex(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(height: height)
+        .applyIf(CameraSessionLayout.cameraCardUsesSystemGlass) {
+            $0.cameraStageCardGlass(cornerRadius: radius)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .accessibilityIdentifier("workout.camera.card")
+    }
+
+    private var cameraStageEnabled: Bool {
+        CameraStageSwitch.restoredPresentation(
+            settingsEnabled: data.settings.isCameraCoachingEnabled,
+            override: store.cameraStageOverride,
+            cardMinimized: store.cameraCardMinimized
+        ).cameraEnabled
+    }
+
+    private var cameraStageAnimation: Animation? {
+        reduceMotion ? nil : .spring(
+            response: CameraStageSwitch.transitionResponse,
+            dampingFraction: CameraStageSwitch.transitionDamping)
+    }
+
+    private func setCameraStageEnabled(_ enabled: Bool) {
+        withAnimation(cameraStageAnimation) {
+            cameraCardDragOffset = 0
+            dragDownOffset = 0
+            store.cameraStageOverride = enabled
+            if enabled {
+                cameraChromeHeld = true
+                store.cameraCardMinimized = false
+                playlistExpanded = false
+                if inlineYouTubeActive { store.youtubePlayback.stop() }
+            } else {
+                cameraChromeHeld = false
+            }
+        }
+        if enabled { cameraNoticeDismissed = false }
+        if !enabled { stopWorkoutRecording() }
+        syncCoachingCamera()
+        if enabled { presentRecordingTipIfNeeded() }
+    }
+
+    /// Once, the first time this workout is actually showing the camera. Not on a cold launch with the feature off.
+    private func presentRecordingTipIfNeeded() {
+        guard cameraStageEnabled, store.session != nil, store.session?.completed != true else { return }
+        guard data.settings.cameraRecordingTipShown != true else { return }
+        data.settings.cameraRecordingTipShown = true
+        data.save()
+        showCameraRecordingTip = true
+    }
+
+    private var cameraStageShrinkButton: some View {
+        Button { setCameraStageEnabled(true) } label: {
+            Image(systemName: CameraStageSwitch.shrinkSymbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .padding(.top, topSafeArea)
+        .padding(.trailing, 12)
+        .accessibilityLabel("Camera")
+        .accessibilityIdentifier("workout.camera.shrink")
+    }
+
+    private func cameraExercise(_ seg: Segment) -> Exercise? {
+        if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind { return exercise }
+        return nil
+    }
+
+    @ViewBuilder
+    private func cameraSquareDemo(_ exercise: Exercise?, side: CGFloat) -> some View {
+        if let exercise {
+            FullBleedExerciseImage(
+                exercise: exercise,
+                playbackEnabled: true,
+                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill,
+                mediaOpacity: CameraSessionLayout.cameraDemoUsesLumaKey ? 1 : CGFloat(CameraSessionLayout.cameraDemoOpacity),
+                segmentPeople: false,
+                showsColorBackdrop: CameraSessionLayout.cameraDemoShowsColorBackdrop,
+                lumaKeyedOpacity: CameraSessionLayout.cameraDemoUsesLumaKey
+            )
+            .frame(width: side, height: side)
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: 0,
+                bottomLeadingRadius: CameraSessionLayout.cornerRadius,
+                bottomTrailingRadius: CameraSessionLayout.cornerRadius,
+                topTrailingRadius: 0,
+                style: .continuous
+            ))
+            .accessibilityIdentifier("workout.camera.demo")
+        }
+    }
+
+    @ViewBuilder
+    private func cameraDemoChromeIfExercise(_ seg: Segment) -> some View {
+        if case .exercise(let exercise, _, _, _, _, _, _) = seg.kind {
+            cameraDemoChrome(exercise, seg: seg)
+        }
+    }
+
+    private func cameraDemoChrome(_ exercise: Exercise, seg: Segment) -> some View {
+        let cue = visibleFormCue.map { (title: $0.title, detail: $0.detail) }
+        let guidance = cameraGuidance
+        return cameraHeadingChrome(exercise: exercise, stepId: seg.stepId) {
+            if let guidance, !guidance.isEmpty {
+                Text(verbatim: guidance)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(MasoColor.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("workout.camera.guidance")
+            } else if let cue, !cue.title.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cue.title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(MasoColor.accent)
+                    if !cue.detail.isEmpty {
+                        Text(cue.detail)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func cameraRestChrome(_ seg: Segment, exercise: Exercise, stepId: String) -> some View {
+        cameraHeadingChrome(exercise: exercise, stepId: stepId) {
+            Group {
+                if isCrossExerciseRest(currentSegment: seg) {
+                    Text("Next Exercise")
+                } else {
+                    Text("Up Next")
+                }
+            }
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(MasoColor.accent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func cameraParameterHeartRow<Chip: View>(@ViewBuilder chip: () -> Chip) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            chip()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            WorkoutHeartRateButton(embedded: true)
+        }
+    }
+
+    private func cameraHeadingChrome<Status: View>(exercise: Exercise, stepId: String, @ViewBuilder status: () -> Status) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            status()
+            PlayerExerciseHeading(
+                exercise: exercise,
+                compact: true,
+                onDetail: { detailExercise = exercise },
+                onSelectVariant: { selectVariant($0, stepId: stepId) },
+                onRequestReplace: {
+                    replacementUsesAllMuscles = true
+                    replacingStepId = stepId
+                }
+            )
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workout.camera.intro")
+    }
+
+    @ViewBuilder
+    private func cameraRestParameterChip() -> some View {
+        if let stepId = nextExerciseStepId() {
+            let targets = nextExerciseTargets()
+            if let setNumber = targets.setNumber, let totalSets = targets.totalSets {
+                CameraParameterChip(summary: CameraSessionParameterSummary.text(
+                    setNumber: setNumber,
+                    totalSets: totalSets,
+                    reps: targets.reps,
+                    weight: targets.weight.map(weightLabel),
+                    duration: nil
+                )) {
+                    editingStepId = stepId
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sessionTransportRow(compact: Bool) -> some View {
+        PlayerTransportRow(compact: compact) {
+            Group {
+                if let exercise = backgroundExercise,
+                   ExerciseMediaPolicy.youtubeID(exercise.videoURL) != nil {
+                    Button {
+                        Haptics.tap()
+                        store.noteActivity()
+                        if inlineYouTubeActive { store.youtubePlayback.stop() }
+                        else { store.youtubePlayback.select(exercise: exercise) }
+                        playlistExpanded = false
+                    } label: {
+                        Image(systemName: "play.rectangle")
+                            .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                            .foregroundStyle(inlineYouTubeActive ? MasoColor.accent : MasoColor.textDim)
+                            .frame(width: compact ? 36 : 44, height: compact ? 36 : 44)
+                            .applyIf(inlineYouTubeActive) {
+                                $0.glassCircleButtonBackground(fallback: MasoColor.surfaceHi)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Watch tutorial")
+                    .accessibilityAddTraits(inlineYouTubeActive ? .isSelected : [])
+                    .accessibilityIdentifier("workout.youtube")
+                } else {
+                    Color.clear.frame(width: compact ? 36 : 44, height: compact ? 36 : 44)
+                }
+            }
+        } center: {
+            sessionElapsedReadout()
+            .frame(height: compact ? 36 : 44)
+            .accessibilityIdentifier("workout.elapsed")
+        } trailing: {
+            Button {
+                Haptics.tap()
+                store.noteActivity()
+                store.youtubePlayback.stop()
+                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
+                    playlistExpanded.toggle()
+                }
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                    .foregroundStyle(playlistExpanded ? MasoColor.accent : MasoColor.textDim)
+                    .frame(width: compact ? 36 : 44, height: compact ? 36 : 44)
+                    .applyIf(playlistExpanded) { $0.glassCircleButtonBackground(fallback: MasoColor.surfaceHi) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("This workout")
+            .accessibilityAddTraits(playlistExpanded ? .isSelected : [])
+            .accessibilityIdentifier("workout.playlist.toggle")
+        }
+        .matchedGeometryEffect(id: CameraStageSwitch.transportMorphID, in: cameraStageMorph)
+    }
+
+    private var cameraCoachingNotice: some View {
+        let denied = coachingCamera.authorization == .denied
+        return HStack(alignment: .top, spacing: 10) {
+            Group {
+                if denied {
+                    Text("Camera coaching needs the camera. This workout continues without it.")
+                } else {
+                    Text("The camera isn't available, so this workout continues without it.")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if denied {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            Button { cameraNoticeDismissed = true } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        }
+        .padding(12)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.35))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, topSafeArea + 12)
+        .accessibilityIdentifier("workout.camera.unavailable")
+    }
+
+    private var playableCoachingClip: CoachingClipLink? {
+        guard let path = completedSessionSets.last(where: { $0.coachingVideoRelativePath != nil })?.coachingVideoRelativePath,
+              let url = CoachingRecordingStore.fileURL(relativePath: path),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return CoachingClipLink(url: url)
     }
 
     /// Equal-width segments follow action occurrences, never muscle or exercise IDs.
@@ -862,7 +2035,11 @@ struct PlanPlayerScreen: View {
     @ViewBuilder
     private var backgroundLayer: some View {
         if let exercise = backgroundExercise {
-            FullBleedExerciseImage(exercise: exercise, playbackEnabled: !inlineYouTubeActive && store.currentSegment?.isRest != true, contentMode: .fit)
+            FullBleedExerciseImage(
+                exercise: exercise,
+                playbackEnabled: !inlineYouTubeActive && store.currentSegment?.isRest != true,
+                contentMode: CameraSessionLayout.cameraDemoUsesFit ? .fit : .fill
+            )
                 .overlay {
                     if store.currentSegment?.isRest == true {
                         Color.black.opacity(0.55)
@@ -874,7 +2051,7 @@ struct PlanPlayerScreen: View {
     }
 
     /// A static, softly blurred poster extends the media colors behind the header.
-    /// The live media itself remains a single, uncropped player.
+    /// The live in-workout media is center-cropped to its square.
     private var trainingMediaBackdrop: some View {
         ZStack {
             MasoColor.background
@@ -896,7 +2073,7 @@ struct PlanPlayerScreen: View {
 
     /// 信息区 — 仅 exercise 段调. rest 段走 restCountdownRing + restNextExerciseHint 各自渲染.
     @ViewBuilder
-    private func infoSection(seg: Segment) -> some View {
+    private func infoSection(seg: Segment, compactParameterEntry: Bool = false, showsHeading: Bool = false) -> some View {
         switch seg.kind {
         case .exercise(let ex, let setN, let total, let reps, let weight, let dur, let countdown):
             ExerciseInfo(
@@ -907,7 +2084,8 @@ struct PlanPlayerScreen: View {
                 isCountdown: countdown,
                 remaining: store.remainingSeconds,
                 compact: false,
-                // tap "Replace exercise" 入口 → 通过共享 replacingStepId 状态拉 ExercisePickerSheet.
+                hideHeading: showsHeading ? false : cameraCoachingStageOn(seg),
+                compactParameterEntry: compactParameterEntry,
                 onRequestReplace: { replacingStepId = seg.stepId },
                 onRequestOtherExercise: {
                     replacementUsesAllMuscles = true
@@ -1031,6 +2209,7 @@ struct PlanPlayerScreen: View {
             RestNextHint(
                 next: next,
                 compact: false,
+                usesCameraParameterChip: cameraStageEnabled && CameraSessionLayout.cameraRestUsesExerciseParameterChip,
                 nextReps: targets.reps,
                 nextWeight: targets.weight,
                 nextSetNumber: targets.setNumber,
@@ -1063,6 +2242,8 @@ struct PlanPlayerScreen: View {
             store.togglePlay()
         case .exercise(_, _, _, _, _, _, false):
             // ✓ 记组. (撤销 toast 已移除 — owner 反馈气泡干扰; 误记走休息屏"刚才 · Adjust" 修正.)
+            // The armed clip is stamped in recordSet so a watch tap or countdown uses the same file.
+            if coachingCamera.isRecording { coachingCamera.stopRecording() }
             store.advance { rec in data.recordSet(rec) }
         default:
             store.advance { rec in data.recordSet(rec) }
@@ -1268,11 +2449,12 @@ struct PlanPlayerScreen: View {
     /// updatedAt 刷新让该 plan 在 Plans tab 排在前面.
     /// 底部控制条 — 抽出整段 Controls(...) 调用, 给 player body 表达式减负 (否则类型检查超时).
     @ViewBuilder
-    private func controlsBar(seg: Segment) -> some View {
+    private func controlsBar(seg: Segment, compact: Bool = false) -> some View {
         Controls(
             seg: seg,
             playing: store.session?.playing ?? true,
             canGoBack: store.canUndoPlayback,
+            compact: compact,
             onBack: { handleBack() },
             onPrimary: { handlePrimary(seg: seg) },
             onTogglePlay: { store.togglePlay() },
@@ -1296,6 +2478,7 @@ struct PlanPlayerScreen: View {
                 }
             }.id(seg.id)
         }
+        .matchedGeometryEffect(id: CameraStageSwitch.controlsMorphID, in: cameraStageMorph)
     }
 
     /// Undo the most recent set/rest transition and its exact completion record.
@@ -1392,6 +2575,34 @@ private struct TopRoundedSheetShape: Shape {
 
 /// 动作信息区 — 紧贴控件上方
 /// BodyHint + name + chips, 文字白色 / chip 半透明黑底, 在渐变背景上易读
+private struct CameraParameterChip: View {
+    let summary: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Text(summary)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("workout.camera.parameters")
+    }
+}
+
 private struct ExerciseInfo: View {
     @Environment(DataStore.self) private var data
     @Environment(TrainingSessionStore.self) private var store
@@ -1404,6 +2615,10 @@ private struct ExerciseInfo: View {
     let isCountdown: Bool
     let remaining: Int?
     var compact = false
+    /// Camera coaching shows the heading in the top intro card instead.
+    var hideHeading = false
+    /// Camera card hides the wide parameter panel behind one tappable summary.
+    var compactParameterEntry = false
     /// "替换动作" 回调 — 通过 EditCurrentStepSheet 的 onReplace 触发. parent 用它弹 ExercisePickerSheet.
     var onRequestReplace: (() -> Void)? = nil
     var onRequestOtherExercise: (() -> Void)? = nil
@@ -1427,32 +2642,67 @@ private struct ExerciseInfo: View {
 
     private var metricsRow: some View {
         HStack(alignment: .center, spacing: 0) {
-            metric(value: "\(setNumber)/\(totalSets)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets)
-            if let r = reps {
-                parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps")
-                metric(value: "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
-            }
             if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
-                parameterDivider.accessibilityIdentifier("workout.parameter.divider.weight")
                 metric(value: weight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight)
+            }
+            if let r = reps {
+                if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
+                    parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps")
+                }
+                metric(value: "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
             }
             if isCountdown, let remaining {
                 parameterDivider
                 metric(value: formatRemaining(remaining), label: NSLocalizedString("Time", comment: ""), parameter: .duration)
             }
+            if weight != nil || ExerciseWeightReference.expectsLoad(exercise) || reps != nil || isCountdown {
+                parameterDivider.accessibilityIdentifier("workout.parameter.divider.sets")
+            }
+            metric(value: "\(setNumber)/\(totalSets)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets)
         }
     }
 
+    private var compactSummary: String {
+        CameraSessionParameterSummary.text(
+            setNumber: setNumber,
+            totalSets: totalSets,
+            reps: reps,
+            weight: weight.map(weightLabel),
+            duration: isCountdown ? remaining.map(formatRemaining) : nil
+        )
+    }
+
     var body: some View {
-        PlayerExerciseInfoLayout(compact: compact) {
-            PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
-                                  onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
-        } status: {
-            EmptyView()
-        } parameters: {
-            PlayerParameterPanel(title: "Edit exercise parameters") {
-                Haptics.tap(); editOpen = true
-            } content: { metricsRow }
+        Group {
+            if compactParameterEntry {
+                PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading, expandsParameters: true) {
+                    if hideHeading {
+                        EmptyView()
+                    } else {
+                        PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                                              onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
+                    }
+                } status: {
+                    EmptyView()
+                } parameters: {
+                    CameraParameterChip(summary: compactSummary) { editOpen = true }
+                }
+            } else {
+                PlayerExerciseInfoLayout(compact: compact, showsHeading: !hideHeading) {
+                    if hideHeading {
+                        EmptyView()
+                    } else {
+                        PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                                              onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
+                    }
+                } status: {
+                    EmptyView()
+                } parameters: {
+                    PlayerParameterPanel(title: "Edit exercise parameters") {
+                        Haptics.tap(); editOpen = true
+                    } content: { metricsRow }
+                }
+            }
         }
         .sheet(isPresented: $detailOpen) {
             ExerciseDetailSheet(exercise: exercise)
@@ -1651,6 +2901,8 @@ private struct RestNextHint: View {
     let next: Exercise
     @State private var detailOpen = false
     var compact = false
+    /// Camera-on rest uses the in-set summary chip. Camera-off rest keeps the metric panel.
+    var usesCameraParameterChip = false
     /// 下一动作的目标 reps / weight — 让用户休息时提前知道下一组上多少.
     var nextReps: Int? = nil
     var nextWeight: Double? = nil
@@ -1680,8 +2932,30 @@ private struct RestNextHint: View {
         return store.plan?.steps.first { $0.id == segment.stepId }?.isSuggested(parameter) == true
     }
 
+    private var cameraChipSummary: String {
+        CameraSessionParameterSummary.text(
+            setNumber: nextSetNumber ?? 1,
+            totalSets: max(nextTotalSets ?? 1, 1),
+            reps: nextReps,
+            weight: nextWeight.map(weightLabel),
+            duration: nextDurationLabel
+        )
+    }
+
+    /// Timed next sets put duration in the same slot the in-set chip uses when reps are absent.
+    private var nextDurationLabel: String? {
+        guard nextReps == nil, let index = store.session?.segmentIndex else { return nil }
+        for segment in store.segments.dropFirst(index + 1) {
+            if case .exercise(let exercise, _, _, _, _, let seconds, let countdown) = segment.kind, exercise.id == next.id {
+                guard countdown, let seconds else { return nil }
+                return PrescribedParameters.durationLabel(seconds)
+            }
+        }
+        return nil
+    }
+
     var body: some View {
-        PlayerExerciseInfoLayout(compact: compact) {
+        PlayerExerciseInfoLayout(compact: compact, expandsParameters: usesCameraParameterChip) {
             PlayerExerciseHeading(exercise: next, compact: compact, onDetail: { detailOpen = true },
                                   onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
         } status: {
@@ -1689,19 +2963,25 @@ private struct RestNextHint: View {
                 .font(.system(size: 11, weight: .bold)).tracking(2).textCase(.uppercase)
                 .foregroundStyle(MasoColor.accent).lineLimit(1)
         } parameters: {
-            if let onEdit {
+            if usesCameraParameterChip {
+                CameraParameterChip(summary: cameraChipSummary) { onEdit?() }
+            } else if let onEdit {
                 PlayerParameterPanel(title: "Edit next exercise", onEdit: { Haptics.tap(); onEdit() }) {
                     HStack(alignment: .center, spacing: 0) {
-                        if let number = nextSetNumber, let total = nextTotalSets {
-                            PlayerParameterValue(value: "\(number)/\(total)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets, onAdjust: onAdjustParameter, isSuggested: suggested("sets"))
+                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
+                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next))
                         }
                         if let reps = nextReps {
-                            if nextTotalSets != nil { PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.reps") }
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
+                                PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.reps")
+                            }
                             PlayerParameterValue(value: "\(reps)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps, onAdjust: onAdjustParameter, isSuggested: suggested("reps"))
                         }
-                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
-                            if nextTotalSets != nil || nextReps != nil { PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.weight") }
-                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next))
+                        if let number = nextSetNumber, let total = nextTotalSets {
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) || nextReps != nil {
+                                PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.sets")
+                            }
+                            PlayerParameterValue(value: "\(number)/\(total)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets, onAdjust: onAdjustParameter, isSuggested: suggested("sets"))
                         }
                     }
                 }
@@ -1731,22 +3011,25 @@ private struct Pill: View {
 
 /// Both footer rows share identical columns, even when the YouTube link is absent.
 private struct PlayerTransportRow<Leading: View, Center: View, Trailing: View>: View {
+    var compact = false
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let center: () -> Center
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
+        let side: CGFloat = compact ? 36 : 44
+        let middle: CGFloat = compact ? CameraSessionLayout.compactPrimarySide : 72
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            leading().frame(width: 44, height: 44)
+            leading().frame(width: side, height: side)
             Spacer(minLength: 0)
-            center().frame(width: 72)
+            center().frame(width: middle)
             Spacer(minLength: 0)
-            trailing().frame(width: 44, height: 44)
+            trailing().frame(width: side, height: side)
             Spacer(minLength: 0)
         }
         .environment(\.layoutDirection, .leftToRight)
-        .padding(.horizontal, MasoMetrics.cardPadding)
+        .padding(.horizontal, compact ? 4 : MasoMetrics.cardPadding)
     }
 }
 
@@ -1787,6 +3070,7 @@ private struct Controls: View {
     let seg: Segment
     let playing: Bool
     let canGoBack: Bool
+    var compact = false
     let onBack: () -> Void
     let onPrimary: () -> Void
     let onTogglePlay: () -> Void
@@ -1817,15 +3101,15 @@ private struct Controls: View {
         //
         // 之前末尾用过 fixed 36pt Spacer 占位, 但那样 primary 被推回偏左, cancel 像贴在左边缘.
         // 改用全 flex Spacer 后, 三个按钮均匀分布在 row 中间, 两侧都有等宽呼吸.
-        PlayerTransportRow {
+        PlayerTransportRow(compact: compact) {
             backBtn
         } center: {
             primaryBtn
         } trailing: {
             cancelBtn
         }
-        .padding(.top, 2)     // 顶部留更小间距 — 按钮栏跟上方 info 区贴更紧, 视觉收得稳
-        .padding(.bottom, 12)
+        .padding(.top, compact ? 0 : 2)
+        .padding(.bottom, compact ? 0 : 12)
     }
 
     /// 主操作按钮 — 48×48 accent 圆 + 庆祝动效:
@@ -1849,8 +3133,8 @@ private struct Controls: View {
             if isPrimaryComplete { celebrateTrigger &+= 1 }
         }) {
             primaryIcon
-                .font(.system(size: 18, weight: .semibold))
-                .frame(width: 72, height: 72)
+                .font(.system(size: compact ? 16 : 18, weight: .semibold))
+                .frame(width: compact ? CameraSessionLayout.compactPrimarySide : 72, height: compact ? CameraSessionLayout.compactPrimarySide : 72)
                 .contentShape(Circle())
                 .glassCircleButtonBackground(tint: MasoColor.accent.opacity(0.85), fallback: MasoColor.accent)
         }
@@ -1867,9 +3151,9 @@ private struct Controls: View {
             // stop.fill — 跟主按钮的 play/pause 形成 transport controls 隐喻.
             // 字号 / 字重 / 颜色 跟 backward.end.fill (上一动作) 完全一致, 视觉对称.
             Image(systemName: "stop.fill")
-                .font(.system(size: 18))
+                .font(.system(size: compact ? 14 : 18))
                 .foregroundStyle(MasoColor.text)
-                .frame(width: 44, height: 44)
+                .frame(width: compact ? 36 : 44, height: compact ? 36 : 44)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("End workout")
@@ -1882,9 +3166,9 @@ private struct Controls: View {
         }) {
             // Retain transport styling; the action now undoes the previous transition.
             Image(systemName: "backward.end.fill")
-                .font(.system(size: 18))
+                .font(.system(size: compact ? 14 : 18))
                 .foregroundStyle(MasoColor.text)
-                .frame(width: 44, height: 44)
+                .frame(width: compact ? 36 : 44, height: compact ? 36 : 44)
         }
         .buttonStyle(.borderless)
         .disabled(!canGoBack)
@@ -2285,17 +3569,9 @@ private struct InlinePlaylist: View {
                             .strikethrough(isCompleted, color: MasoColor.textDim)
                     }
                     HStack(spacing: 5) {
-                        // 显示进度环的行 (当前 / 练过的) 组数由环展示, 这里不重复;
-                        // 只有显缩略图的行 (没碰过的) 才直接显示总组数.
-                        if !showsRing {
-                            Text(String(format: NSLocalizedString("%d sets", comment: "total sets"), step.sets))
-                                .font(.system(size: 12).monospacedDigit())
-                                .foregroundStyle(step.isSuggested("sets") ? MasoColor.parameterSuggestion : MasoColor.textDim)
-                        }
-                        if let r = step.reps { Text("× \(r)").font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(step.isSuggested("reps") ? MasoColor.parameterSuggestion : MasoColor.textDim) }
-                        if let w = step.weight, w > 0 { Text("· \(weightLabel(w))").font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(step.isSuggested("weight") ? MasoColor.parameterSuggestion : MasoColor.textDim) }
+                        Text(prescribedStepLine(step))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(MasoColor.textDim)
                     }
                     .foregroundStyle(MasoColor.textDim)
                     .lineLimit(1)
@@ -2763,40 +4039,7 @@ private enum RoutineDiff {
     /// 一个 step 的参数概要 — "3 × 12 · 38 kg" / 逐组不同 "3 × 12/12/10 · 38/38/40 kg" /
     /// 计时段 "3 × 30s". includeRest 时附 "· rest 90s" (只在 rest 被改时开, 避免常态噪音).
     static func stepSummary(_ step: PlanStep, includeRest: Bool = false) -> String {
-        var out: String
-        if let d = step.duration, d > 0, step.reps == nil, step.setReps == nil {
-            // 逐组不同时长 (60s/45s/30s) → 列出每组; 全组同时长 → 统一 "3 × 30s".
-            if step.setDurations?.contains(where: { $0 != nil }) == true {
-                let ds = (1...max(step.sets, 1)).map { n in step.durationForSet(n).map { durationLabel($0) } ?? "–" }
-                out = "\(step.sets) × " + ds.joined(separator: "/")
-            } else {
-                out = "\(step.sets) × " + durationLabel(d)
-            }
-        } else {
-            out = "\(step.sets)"
-            if step.setReps?.contains(where: { $0 != nil }) == true {
-                let reps = (1...max(step.sets, 1)).map { n in step.repsForSet(n).map(String.init) ?? "–" }
-                out += " × " + reps.joined(separator: "/")
-            } else if let r = step.reps {
-                out += " × \(r)"
-            } else {
-                out = String(format: NSLocalizedString("%d sets", comment: ""), step.sets)
-            }
-            if step.setWeights?.contains(where: { $0 != nil }) == true {
-                let ws = (1...max(step.sets, 1)).map { n in step.weightForSet(n).map { formatWeight($0) } ?? "–" }
-                out += " · " + ws.joined(separator: "/") + " kg"
-            } else if let w = step.weight, w > 0 {
-                out += " · \(weightLabel(w))"
-            }
-            // 罕见的 reps + duration 并存 (e.g. 计时辅助的力量段) — duration 也得进概要,
-            // 否则"只改了 duration"会被上面的 oldS == newS 降级藏掉.
-            if step.setDurations?.contains(where: { $0 != nil }) == true {
-                let ds = (1...max(step.sets, 1)).map { n in step.durationForSet(n).map { durationLabel($0) } ?? "–" }
-                out += " · " + ds.joined(separator: "/")
-            } else if let d = step.duration, d > 0 {
-                out += " · " + durationLabel(d)
-            }
-        }
+        var out = prescribedStepLine(step)
         if includeRest {
             out += " · " + String(format: NSLocalizedString("rest %@", comment: "rest suffix in diff summary"),
                                   durationLabel(step.restBetweenSets))
@@ -3036,6 +4279,8 @@ private struct CompletedView: View {
     @State private var showSavePrompt = false
     /// 练满 2 次时软问一次"要不要开召回提醒" (正向时刻, 全生命周期一次).
     @State private var showReminderOffer = false
+    @State private var showWorkoutVideo = false
+    @ObservedObject private var workoutFootage = CoachingWorkoutFootage.shared
 
     #if DEBUG
     /// A tiny fixture image so the photo opt-in can be rendered locally. Production passes no photo here.
@@ -3095,7 +4340,20 @@ private struct CompletedView: View {
             // The report entry stays outside the 60fps celebration timeline. While that
             // timeline is running, XCTest can miss the button for the whole wait.
             VStack(spacing: 8) {
-                PrimaryActionButton(title: "Workout report", icon: "chart.bar.xaxis", size: .large) { showWorkoutReport = true }
+                if WorkoutCompletionAction.showsVideo(didRecord: workoutFootage.didRecord) {
+                    PrimaryActionButton(
+                        title: "Workout video", icon: "film",
+                        prominent: WorkoutCompletionAction.primary(didRecord: workoutFootage.didRecord) == .video,
+                        size: .large
+                    ) { showWorkoutVideo = true }
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .accessibilityIdentifier("workout.completed.video")
+                }
+                PrimaryActionButton(
+                    title: "Workout report", icon: "chart.bar.xaxis",
+                    prominent: WorkoutCompletionAction.primary(didRecord: workoutFootage.didRecord) == .summary,
+                    size: .large
+                ) { showWorkoutReport = true }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .accessibilityIdentifier("workout.completed.report")
                 Button {
@@ -3143,6 +4401,9 @@ private struct CompletedView: View {
                 }
                 .frame(maxWidth: ProcessInfo.processInfo.environment["MASO_TEST_NARROW"] == "1" ? 320 : .infinity)
                 .sessionReportSheetChrome()
+            }
+            .sheet(isPresented: $showWorkoutVideo) {
+                WorkoutVideoExportSheet(recordedSets: sessionRecords.count)
             }
             // 自由训练 (onSavePlan 非 nil): 分享页关掉后问一次是否存为 plan.
             .alert(NSLocalizedString("Save as plan?", comment: ""), isPresented: $showSavePrompt) {
@@ -3420,12 +4681,6 @@ struct EditCurrentStepSheet: View {
                         .listRowBackground(MasoColor.surface)
                     }
 
-                    // Sets — 始终显示. 用 Stepper 风格 — label + 大字号 value, 自带 -/+
-                    Section {
-                        intStepperRow(field: "sets", label: "Sets", value: input("sets", $sets), range: 1...30)
-                    }
-                    .listRowBackground(MasoColor.surface)
-
                     if showsRepsWeight {
                         if !uniformParameters {
                             Section {
@@ -3443,14 +4698,14 @@ struct EditCurrentStepSheet: View {
                                 ForEach(perSetReps.indices, id: \.self) { i in
                                     VStack(alignment: .leading, spacing: 12) {
                                         Text("Set \(i + 1)").font(.subheadline).foregroundStyle(.secondary)
-                                        intStepperRow(field: "reps", label: "Reps", value: Binding(
-                                            get: { perSetReps.indices.contains(i) ? perSetReps[i] : reps },
-                                            set: { if perSetReps.indices.contains(i) { editedParameters.insert("reps"); perSetReps[i] = $0 } }
-                                        ), range: 1...50)
                                         weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: Binding(
                                             get: { perSetWeights.indices.contains(i) ? perSetWeights[i] : weight },
                                             set: { if perSetWeights.indices.contains(i) { editedParameters.insert("weight"); perSetWeights[i] = $0 } }
                                         ))
+                                        intStepperRow(field: "reps", label: "Reps", value: Binding(
+                                            get: { perSetReps.indices.contains(i) ? perSetReps[i] : reps },
+                                            set: { if perSetReps.indices.contains(i) { editedParameters.insert("reps"); perSetReps[i] = $0 } }
+                                        ), range: 1...50)
                                     }
                                 }
                             } header: {
@@ -3459,8 +4714,8 @@ struct EditCurrentStepSheet: View {
                             .listRowBackground(MasoColor.surface)
                         } else {
                             Section {
-                                intStepperRow(field: "reps", label: "Reps", value: input("reps", $reps), range: 1...50)
                                 weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: input("weight", $weight))
+                                intStepperRow(field: "reps", label: "Reps", value: input("reps", $reps), range: 1...50)
                             }
                             .listRowBackground(MasoColor.surface)
                         }
@@ -3472,6 +4727,11 @@ struct EditCurrentStepSheet: View {
                         }
                         .listRowBackground(MasoColor.surface)
                     }
+
+                    Section {
+                        intStepperRow(field: "sets", label: "Sets", value: input("sets", $sets), range: 1...30)
+                    }
+                    .listRowBackground(MasoColor.surface)
 
                     if ExerciseWeightReference.expectsLoad(exercise) {
                         Section {
@@ -3783,6 +5043,9 @@ private enum PlayerExerciseInfoMetrics {
 /// Fixed slots prevent optional history/status text and rest transitions from moving the rows.
 private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters: View>: View {
     let compact: Bool
+    var showsHeading = true
+    /// Camera-on parameter entry: keep the full summary visible instead of the fixed metric row.
+    var expandsParameters = false
     @ViewBuilder let heading: () -> Heading
     @ViewBuilder let status: () -> Status
     @ViewBuilder let parameters: () -> Parameters
@@ -3791,10 +5054,13 @@ private struct PlayerExerciseInfoLayout<Heading: View, Status: View, Parameters:
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 0 : PlayerExerciseInfoMetrics.spacing) {
-            heading().frame(height: titleHeight)
-                .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["heading": $0] }
+            if showsHeading {
+                heading().frame(height: titleHeight)
+                    .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["heading": $0] }
+            }
             if !compact {
-                parameters().frame(height: PlayerExerciseInfoMetrics.parameterHeight)
+                parameters()
+                    .frame(height: expandsParameters ? nil : PlayerExerciseInfoMetrics.parameterHeight)
                     .anchorPreference(key: PlayerLayoutBoundsKey.self, value: .bounds) { ["parameters": $0] }
             }
         }
@@ -3895,13 +5161,7 @@ private struct PlayerExerciseHeading: View {
             .accessibilityLabel(Text(exercise.displayName))
             .accessibilityHint("Exercise details")
             .accessibilityIdentifier("workout.current.info")
-            Button {
-                variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 16, height: 16)
-            }
+            variantSwitchButton
             .sheet(item: $variantPicker, onDismiss: {
                 if pendingOtherExercise { pendingOtherExercise = false; onRequestReplace?() }
                 if let variant = pendingVariant { pendingVariant = nil; onSelectVariant?(variant) }
@@ -3942,16 +5202,26 @@ private struct PlayerExerciseHeading: View {
                 }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
                     .accessibilityIdentifier("workout.variant.list")
             }
-            .nativeGlassButtonStyle()
-            .buttonBorderShape(.circle)
-            .controlSize(.regular)
-            .frame(minWidth: 44, minHeight: 44)
-            .offset(x: 2)
-            .accessibilityLabel("Variants")
-            .accessibilityIdentifier("workout.variants")
         }
         .foregroundStyle(MasoColor.text)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var variantSwitchButton: some View {
+        Button {
+            variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 16, height: 16)
+        }
+        .nativeGlassButtonStyle()
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
+        .frame(minWidth: 44, minHeight: 44)
+        .offset(x: 2)
+        .accessibilityLabel("Variants")
+        .accessibilityIdentifier("workout.variants")
     }
 
     private func targetGroupRow(_ item: Exercise, group: ExerciseGroup, isVariant: Bool, selectedID: String) -> some View {
@@ -4048,7 +5318,9 @@ private struct PlayerParameterPanel<Content: View>: View {
     let title: LocalizedStringKey
     let onEdit: () -> Void
     @ViewBuilder let content: () -> Content
+    @Environment(\.cameraCoachingGlass) private var cameraCoachingGlass
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content()
             .zIndex(1)
             .foregroundStyle(MasoColor.text)
@@ -4057,9 +5329,14 @@ private struct PlayerParameterPanel<Content: View>: View {
             .frame(maxWidth: .infinity, minHeight: 84)
             .background {
                 Button(action: onEdit) {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(.white.opacity(0.06))
-                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                    Group {
+                        if cameraCoachingGlass {
+                            Color.clear.glassCardBackground(cornerRadius: 14)
+                        } else {
+                            shape.fill(Color.white.opacity(0.06))
+                        }
+                    }
+                    .contentShape(shape)
                 }
                 .buttonStyle(.plain)
                 .zIndex(0)
@@ -4200,12 +5477,14 @@ struct WorkoutHeartRateButton: View {
     @Environment(DataStore.self) private var data
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    var embedded = false
     @State private var settingsPresented = false
     @State private var expanded = false
     @State private var expandedByWarning = false
     @State private var now = Date()
 
     private func toggleCard() {
+        if embedded { return }
         expanded.toggle()
         expandedByWarning = false
         data.settings.workoutHeartRateShowCard = expanded
@@ -4304,14 +5583,20 @@ struct WorkoutHeartRateButton: View {
     var body: some View {
         heartControl(bpm: store.heartRate.freshBPM(at: now))
         .onAppear {
+            if embedded {
+                expanded = false
+                return
+            }
             expanded = data.settings.workoutHeartRateShowCard == true
             if store.heartRate.warningPending { expanded = true; expandedByWarning = true }
         }
         .onChange(of: data.settings.workoutHeartRateShowCard) { _, value in
+            if embedded { expanded = false; return }
             expanded = value == true
             expandedByWarning = false
         }
         .onChange(of: store.heartRate.warningPending) { _, pending in
+            if embedded { expanded = false; return }
             if pending && !expanded { expanded = true; expandedByWarning = true }
             else if !pending && expandedByWarning { expanded = data.settings.workoutHeartRateShowCard == true; expandedByWarning = false }
         }

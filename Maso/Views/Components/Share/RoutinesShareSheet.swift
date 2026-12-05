@@ -219,14 +219,6 @@ struct MultiRoutinesShareCard: View {
 
     /// 同 RoutineShareCard.stepSummary — "N × M (· W kg/lb)" / 计时 "N × 30s".
     private func stepSummary(_ s: PlanStep) -> String {
-        if s.reps == nil, let d = s.duration, d > 0 {
-            let dur = d >= 60 ? "\(d / 60)m\(d % 60 == 0 ? "" : " \(d % 60)s")" : "\(d)s"
-            return "\(s.sets) × \(dur)"
-        }
-        var out = "\(s.sets) × \(s.reps ?? 0)"
-        if let w = s.weight, w > 0 {
-            out += " · \(weightLabel(w))"
-        }
-        return out
+        prescribedStepLine(s)
     }
 }
