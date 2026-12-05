@@ -1844,7 +1844,7 @@ struct CoachingCutPlan: Equatable, Sendable {
 
     /// Training clips stay included. Idle marks stay out. A recording with no training span stays one full clip.
     func exportClips(recordingDuration: Double) -> [CoachingCutClip] {
-        let training = clips.filter { $0.included && $0.kind != .idle && $0.end - $0.start > 0.05 }
+        let training = clips.filter { $0.kind != .idle && $0.end - $0.start > 0.05 }
         if offerFullRecording || training.isEmpty {
             return [CoachingCutClip(
                 start: 0, end: max(recordingDuration, 0.1), title: "Full recording",
