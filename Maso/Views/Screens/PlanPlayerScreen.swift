@@ -1453,19 +1453,6 @@ struct PlanPlayerScreen: View {
             .frame(width: 44, alignment: .top)
             .disabled(timelapseExporting)
             Spacer(minLength: 8)
-            Button {
-                data.settings.cameraCoachSpeechMuted = !data.settings.isCameraCoachSpeechMuted
-                data.save()
-            } label: {
-                Image(systemName: data.settings.isCameraCoachSpeechMuted ? "speaker.slash" : "speaker.wave.2")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(data.settings.isCameraCoachSpeechMuted ? "Unmute coach" : "Mute coach")
-            .accessibilityIdentifier("workout.camera.coach.mute")
             Button { coachingCamera.flip() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")
                     .font(.system(size: 16, weight: .semibold))
@@ -1573,6 +1560,22 @@ struct PlanPlayerScreen: View {
             }
     }
 
+    private var cameraCoachMuteButton: some View {
+        Button {
+            data.settings.cameraCoachSpeechMuted = !data.settings.isCameraCoachSpeechMuted
+            data.save()
+        } label: {
+            Image(systemName: data.settings.isCameraCoachSpeechMuted ? "speaker.slash" : "speaker.wave.2")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassCircleButtonBackground(fallback: Color.white.opacity(0.18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(data.settings.isCameraCoachSpeechMuted ? "Unmute coach" : "Mute coach")
+        .accessibilityIdentifier("workout.camera.coach.mute")
+    }
+
     private var cameraCardSheetHandle: some View {
         Capsule()
             .fill(Color.white.opacity(0.55))
@@ -1614,6 +1617,11 @@ struct PlanPlayerScreen: View {
                                 .padding(.top, CameraSessionLayout.heartRateCornerInset)
                                 .padding(.trailing, CameraSessionLayout.heartRateCornerInset)
                         }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        cameraCoachMuteButton
+                            .padding(.top, CameraSessionLayout.heartRateCornerInset)
+                            .padding(.leading, CameraSessionLayout.heartRateCornerInset)
                     }
                     .offset(y: cameraCardDragOffset)
             }
