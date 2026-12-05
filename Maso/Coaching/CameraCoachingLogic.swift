@@ -191,7 +191,7 @@ enum CoachingSpeechPolicy {
     /// Companion lines use `CoachingCoachSpeech.allowsSpeech(muted:)`.
     static func decision(hasExternalAudioRoute: Bool) -> CoachingSpeechDecision {
         _ = hasExternalAudioRoute
-        CoachingSpeechDecision(showText: true, speak: false)
+        return CoachingSpeechDecision(showText: true, speak: false)
     }
 }
 
