@@ -426,6 +426,26 @@ final class CoachingVideoExportHandle: ObservableObject {
     }
 }
 
+struct CoachingCutTimelineBar: View {
+    var marks: [CoachingCutTimelineMark]
+
+    var body: some View {
+        let span = max(marks.map(\.end).max() ?? 0, 0.1)
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                ForEach(marks) { mark in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(mark.training ? MasoColor.accent : MasoColor.textDim.opacity(0.35))
+                        .frame(width: max(2, geo.size.width * CGFloat((mark.end - mark.start) / span)))
+                        .offset(x: geo.size.width * CGFloat(mark.start / span))
+                }
+            }
+        }
+        .frame(height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
 struct WorkoutVideoExportSheet: View {
     var recordedSets: Int
     /// Saved recordings for a past workout. Empty uses the live session footage.
@@ -455,6 +475,26 @@ struct WorkoutVideoExportSheet: View {
                     .accessibilityIdentifier("workout.video.preview")
             }
             List {
+                if !timelineMarks.isEmpty {
+                    Section("Segments") {
+                        CoachingCutTimelineBar(marks: timelineMarks)
+                            .accessibilityIdentifier("workout.video.timeline")
+                        ForEach(timelineMarks) { mark in
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(mark.training ? MasoColor.accent : MasoColor.textDim.opacity(0.45))
+                                    .frame(width: 8, height: 8)
+                                Text(mark.training ? "Training" : "Idle")
+                                Spacer(minLength: 8)
+                                Text(verbatim: "\(CoachingCutTimeline.clock(mark.start))–\(CoachingCutTimeline.clock(mark.end))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier(mark.training ? "workout.video.timeline.training" : "workout.video.timeline.idle")
+                        }
+                    }
+                }
                 Section {
                     Picker("Speed", selection: $speed) {
                         Text("1×").tag(1.0)
@@ -523,6 +563,11 @@ struct WorkoutVideoExportSheet: View {
 
     private var selectedClips: [CoachingCutClip] {
         footage.makePlan().exportClips(recordingDuration: footage.recordingDuration)
+    }
+
+    /// Live finish uses the plan. A past workout uses only the cut that was saved with it.
+    private var timelineMarks: [CoachingCutTimelineMark] {
+        CoachingCutTimeline.marks(clipURLs.isEmpty ? selectedClips : savedCut)
     }
 
     private var selectedPieces: [CoachingWorkoutVideoAssembler.Piece] {

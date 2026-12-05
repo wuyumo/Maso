@@ -1752,6 +1752,33 @@ enum CoachingCutKind: String, Equatable, Hashable, Codable, Sendable {
     case exercise, uncertain, idle
 }
 
+struct CoachingCutTimelineMark: Equatable, Sendable, Identifiable {
+    var id: String { "\(start)-\(end)-\(training)" }
+    var start: Double
+    var end: Double
+    var training: Bool
+}
+
+enum CoachingCutTimeline {
+    /// One row per saved span. Training stays in; idle stays out of the default splice.
+    static func marks(_ clips: [CoachingCutClip]) -> [CoachingCutTimelineMark] {
+        clips.compactMap { clip in
+            guard clip.end - clip.start > 0.05 else { return nil }
+            return CoachingCutTimelineMark(
+                start: clip.start, end: clip.end, training: clip.included && clip.kind != .idle)
+        }.sorted { $0.start < $1.start }
+    }
+
+    static func splice(_ clips: [CoachingCutClip]) -> [CoachingCutClip] {
+        clips.filter { $0.included && $0.kind != .idle && $0.end - $0.start > 0.05 }
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 struct CoachingCutClip: Identifiable, Equatable, Hashable, Codable, Sendable {
     var id: String { "\(start)-\(end)" }
     var start: Double

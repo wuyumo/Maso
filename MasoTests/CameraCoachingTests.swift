@@ -1434,6 +1434,33 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(fullPieces[0].duration, 20, accuracy: 0.05)
     }
 
+    func testCutTimelineShowsTrainingAndIdleWhileTheSpliceDropsIdle() {
+        var samples: [CoachingCaptureSample] = []
+        for second in 0..<9 {
+            samples.append(captureSample(time: Double(second), signal: .working, reps: second / 2, movement: .squat))
+        }
+        for second in 9..<30 {
+            samples.append(captureSample(time: Double(second), signal: .lockout, reps: 4, movement: .squat, motion: 0))
+        }
+        let cut = CoachingSessionCut.clips(
+            samples: samples,
+            timeline: [CoachingTimelineMark(time: 0, kind: .exercise, title: "Back squat", setNumber: 1)],
+            duration: 30)
+        let marks = CoachingCutTimeline.marks(cut)
+        XCTAssertTrue(marks.contains { $0.training && $0.start < 1 })
+        XCTAssertTrue(marks.contains { !$0.training && $0.end > 20 })
+        XCTAssertEqual(CoachingCutTimeline.clock(marks.first { $0.training }?.end ?? 0), "0:10")
+        let splice = CoachingCutTimeline.splice(cut)
+        XCTAssertFalse(splice.contains { $0.kind == .idle })
+        XCTAssertTrue(splice.allSatisfy(\.included))
+        let file = URL(fileURLWithPath: "/tmp/maso-timeline.mov")
+        let pieces = CoachingWorkoutVideoAssembler.pieces(
+            clips: splice,
+            fragments: [CoachingFootageFragment(url: file, mediaStart: 0, duration: 30)])
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertLessThan(pieces[0].duration, 12)
+    }
+
     func testVeryLittleKeptFootageStaysMarkedInsteadOfAFullRecording() {
         let sample = [captureSample(time: 0, signal: .working, reps: 1, movement: .curl)]
         let plan = CoachingCutPlanner().plan(samples: sample, timeline: [], duration: 1)
