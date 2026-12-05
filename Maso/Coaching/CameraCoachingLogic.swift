@@ -297,6 +297,7 @@ struct CoachingVoiceCoach: Equatable, Sendable {
     var hadPerson = false
     var announcedLost = false
     var lastSpoken: String?
+    var lastSpokenAt: Date?
     var lastEncouragedCount: Int?
     /// A short praise line, not on the rep that was just counted.
     static let encouragementGap: TimeInterval = 12
@@ -321,7 +322,7 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         if signal == .lost || !repRecognized {
             guard hadPerson, !announcedLost else { return nil }
             announcedLost = true
-            return emit(languageCode.lowercased().hasPrefix("zh") ? "回到画面里" : "back in frame")
+            return emit(languageCode.lowercased().hasPrefix("zh") ? "回到画面里" : "back in frame", now: now)
         }
         announcedLost = false
         hadPerson = true
@@ -330,26 +331,31 @@ struct CoachingVoiceCoach: Equatable, Sendable {
             previousCount: previousCount, count: count, cameraOn: true, repRecognized: true,
             hasExternalAudioRoute: true, languageCode: languageCode) {
             lastCountAt = now
-            return emit(number)
+            return emit(number, now: now)
         }
         if !spokePhaseCue, phase == .descending,
            let cue = Self.phaseCue(movement: movement, phase: phase, languageCode: languageCode) {
             spokePhaseCue = true
-            return emit(cue)
+            return emit(cue, now: now)
         }
         guard signal == .lockout, phase == .lockout, count >= 1, count == previousCount else { return nil }
         if let lastCountAt, now.timeIntervalSince(lastCountAt) < Self.countClearance { return nil }
         let decade = count % 10 == 0 && lastEncouragedCount != count
         let gap = lastEncouragementAt == nil || now.timeIntervalSince(lastEncouragementAt!) >= Self.encouragementGap
         guard decade || gap else { return nil }
+        guard let line = emit(Self.encouragement(count: count, languageCode: languageCode), now: now) else { return nil }
         lastEncouragementAt = now
         lastEncouragedCount = count
-        return emit(Self.encouragement(count: count, languageCode: languageCode))
+        return line
     }
 
-    private mutating func emit(_ line: String) -> String? {
-        guard line != lastSpoken else { return nil }
+    /// Same line is skipped only while it would land back to back. After the encouragement gap it can be said again.
+    private mutating func emit(_ line: String, now: Date) -> String? {
+        if line == lastSpoken, let lastSpokenAt, now.timeIntervalSince(lastSpokenAt) < Self.encouragementGap {
+            return nil
+        }
         lastSpoken = line
+        lastSpokenAt = now
         return line
     }
 

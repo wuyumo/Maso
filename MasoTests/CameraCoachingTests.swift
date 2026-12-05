@@ -280,10 +280,10 @@ final class CameraCoachingTests: XCTestCase {
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
             languageCode: "zh-Hans", now: now), "缓慢下降")
         XCTAssertFalse(CoachingSpeechPolicy.decision(hasExternalAudioRoute: false).speak)
-        XCTAssertNil(coach.utterance(
+        XCTAssertEqual(coach.utterance(
             previousCount: 0, count: 0, phase: .descending, movement: .squat, signal: .lost,
             cameraOn: true, repRecognized: false, hasExternalAudioRoute: true, resting: false,
-            languageCode: "en", now: now))
+            languageCode: "en", now: now), "back in frame")
         XCTAssertNil(coach.utterance(
             previousCount: 1, count: 1, phase: .lockout, movement: .squat, signal: .seated,
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
