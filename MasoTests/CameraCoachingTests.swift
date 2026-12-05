@@ -1194,6 +1194,43 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNotEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: false), 2)
     }
 
+    func testVisiblePartsFinishARepWithoutFeetAndRestDoesNot() {
+        func hips(y: Double) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftHip: point(0.42, y),
+                .rightHip: point(0.58, y)
+            ])
+        }
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 8_800)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: hips(y: 0.62), now: start).count, 0)
+        counter.observe(movement: .squat, frame: hips(y: 0.40), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: hips(y: 0.62), now: start.addingTimeInterval(1.1)).count, 1)
+        var twitch = CoachingRepCounter()
+        twitch.observe(movement: .squat, frame: hips(y: 0.62), now: start)
+        twitch.observe(movement: .squat, frame: hips(y: 0.40), now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(twitch.observe(movement: .squat, frame: hips(y: 0.62), now: start.addingTimeInterval(0.2)).count, 0)
+        var resting = CoachingRepCounter()
+        resting.observe(movement: .squat, frame: hips(y: 0.62), now: start, resting: true)
+        resting.observe(movement: .squat, frame: hips(y: 0.40), now: start.addingTimeInterval(0.5), resting: true)
+        XCTAssertEqual(resting.observe(movement: .squat, frame: hips(y: 0.62), now: start.addingTimeInterval(1.1), resting: true).count, 0)
+        let burst = CoachingRepFeedback.make(previous: 0, count: 1, muted: true)
+        XCTAssertEqual(burst?.showsVisual, true)
+        XCTAssertEqual(burst?.speaks, false)
+
+        let cue = CoachingCueCatalog.startCue(exerciseId: "squat", name: "Squat", languageCode: "en")
+        let first = CoachingExerciseGuidance.firstSet(exerciseID: "squat", cue: cue, alreadySpoken: [], muted: false)
+        XCTAssertEqual(first?.tip.showsText, true)
+        XCTAssertEqual(first?.tip.speaks, true)
+        XCTAssertTrue(first?.tip.text.contains("shoulder-width") == true)
+        let again = CoachingExerciseGuidance.firstSet(
+            exerciseID: "squat", cue: cue, alreadySpoken: first?.spoken ?? [], muted: false)
+        XCTAssertNil(again)
+        let quiet = CoachingExerciseGuidance.firstSet(exerciseID: "curl", cue: CoachingCueCatalog.startCue(exerciseId: "curl", name: "Curl", languageCode: "en"), alreadySpoken: [], muted: true)
+        XCTAssertEqual(quiet?.tip.showsText, true)
+        XCTAssertEqual(quiet?.tip.speaks, false)
+    }
+
     func testAShallowRepCountsAndTheBurstShowsEvenWhenMuted() {
         func pose(hip: (Double, Double), knee: (Double, Double), ankle: (Double, Double)) -> CoachingPoseFrame {
             CoachingPoseFrame(personCount: 1, joints: [

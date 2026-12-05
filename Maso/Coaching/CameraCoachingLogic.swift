@@ -195,6 +195,20 @@ enum CoachingSpeechPolicy {
     }
 }
 
+/// First time an exercise shows up in this workout. Later sets of the same exercise stay quiet.
+struct CoachingExerciseGuidance: Equatable, Sendable {
+    var text: String
+    var showsText: Bool
+    var speaks: Bool
+
+    static func firstSet(exerciseID: String, cue: CoachingCue, alreadySpoken: Set<String>, muted: Bool) -> (tip: Self, spoken: Set<String>)? {
+        guard !exerciseID.isEmpty, !alreadySpoken.contains(exerciseID) else { return nil }
+        var spoken = alreadySpoken
+        spoken.insert(exerciseID)
+        return (Self(text: cue.title + ". " + cue.detail, showsText: true, speaks: !muted), spoken)
+    }
+}
+
 /// Speaks only a rep the counter just accepted. Setup cues and set-start countdowns stay out.
 enum CoachingRepAnnouncer {
     static func announcement(
@@ -1280,36 +1294,93 @@ struct CoachingRepCounter: Sendable {
     private var phase = CoachingRepPhase.lockout
     private var cycleStartedAt: Date?
     private var sawDepth = false
+    /// Where the visible parts were when the rep started.
+    private var home: [CoachingJoint: CoachingJointPoint] = [:]
+    private var leftHome = false
+    /// Clear travel in normalized frame space. Smaller than this is a flicker.
+    private let departDistance = 0.05
+    private let returnDistance = 0.02
 
     mutating func reset() {
         count = 0
         phase = .lockout
         cycleStartedAt = nil
         sawDepth = false
+        home = [:]
+        leftHome = false
     }
 
-    mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) -> CoachingRepObservation {
+    mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date, resting: Bool = false) -> CoachingRepObservation {
+        if resting {
+            return CoachingRepObservation(count: count, signal: .seated, phase: .lockout)
+        }
         guard movement.countsCameraReps, frame.personCount == 1 else {
             return CoachingRepObservation(count: count, signal: .lost, phase: phase)
         }
-        if !CoachingPoseFraming.canCount(movement, frame, minimumConfidence: minimumConfidence),
-           CoachingPoseFraming.certainty(joints: frame.joints) == .none {
-            return CoachingRepObservation(count: count, signal: .lost, phase: phase)
-        }
+        updateVisibleCycle(movement: movement, frame: frame, now: now)
         let seated = isSeated(frame)
-        switch movement {
-        case .squat: updateSquat(frame, now: now)
-        case .lunge: updateLunge(frame, now: now)
-        case .press: updatePress(frame, now: now)
-        case .curl: updateCurl(frame, now: now)
-        case .hinge: updateHinge(frame, now: now)
-        case .row: updateRow(frame, now: now)
-        case .other: break
-        }
         // A squat or hinge held at the bottom also bends the hips and knees.
         // Only call that seated rest after the lifter has stood back up.
         if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated, phase: phase) }
         return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working, phase: phase)
+    }
+
+    /// Joints that describe this movement. Missing ones are skipped; the rest can finish a rep.
+    private static func relevantJoints(_ movement: CoachingMovement) -> [CoachingJoint] {
+        switch movement {
+        case .squat, .lunge, .hinge:
+            return [.leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle]
+        case .press, .curl, .row:
+            return [.leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftWrist, .rightWrist]
+        case .other:
+            return []
+        }
+    }
+
+    private mutating func updateVisibleCycle(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) {
+        let visible = Self.relevantJoints(movement).filter { joint in
+            guard let point = frame.joints[joint], point.confidence >= minimumConfidence else { return false }
+            return point.x >= -0.25 && point.x <= 1.25 && point.y >= -0.25 && point.y <= 1.25
+        }
+        guard !visible.isEmpty else { return }
+        if home.isEmpty {
+            for joint in visible { home[joint] = frame.joints[joint] }
+            return
+        }
+        guard let travel = travel(of: visible, in: frame) else { return }
+        if !leftHome {
+            guard travel >= departDistance else { return }
+            leftHome = true
+            phase = .descending
+            cycleStartedAt = now
+            sawDepth = true
+            return
+        }
+        phase = .descending
+        guard travel <= returnDistance else { return }
+        if let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
+            count += 1
+        }
+        leftHome = false
+        sawDepth = false
+        phase = .lockout
+        cycleStartedAt = nil
+        home = [:]
+        for joint in visible { home[joint] = frame.joints[joint] }
+    }
+
+    private func travel(of joints: [CoachingJoint], in frame: CoachingPoseFrame) -> Double? {
+        var total = 0.0
+        var samples = 0
+        for joint in joints {
+            guard let origin = home[joint], let point = frame.joints[joint] else { continue }
+            let dx = point.x - origin.x
+            let dy = point.y - origin.y
+            total += (dx * dx + dy * dy).squareRoot()
+            samples += 1
+        }
+        guard samples > 0 else { return nil }
+        return total / Double(samples)
     }
 
     private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {

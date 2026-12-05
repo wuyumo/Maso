@@ -146,6 +146,7 @@ struct PlanPlayerScreen: View {
     @State private var liveRepCount = 0
     @State private var repBurstCount = 0
     @State private var repBurstToken = 0
+    @State private var guidedExerciseIDs: Set<String> = []
     @State private var autoCompletedSetKey: String?
     @State private var coachingClip = CoachingClipLedger()
     @State private var visibleFormCue: FormCue?
@@ -617,6 +618,7 @@ struct PlanPlayerScreen: View {
         .onChange(of: store.workoutSessionID) { old, new in
             guard let new, new != old, store.session?.completed != true else { return }
             CoachingWorkoutFootage.shared.resetForNewWorkout()
+            guidedExerciseIDs = []
         }
         .onChange(of: store.session?.playing) { _, playing in
             guard let playing else { return }
@@ -981,6 +983,7 @@ struct PlanPlayerScreen: View {
         }
         .onChange(of: coachingCamera.personCount) { _, _ in observeCameraReps() }
         .task(id: cameraSetKey) {
+            offerExerciseGuidance()
             resetRepTracking()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
@@ -1101,6 +1104,26 @@ struct PlanPlayerScreen: View {
         updateCameraChromeHold()
         if !show, coachingCamera.isRecording { coachingCamera.stopRecording() }
         coachingCamera.setRunning(show)
+    }
+
+    /// Once per exercise in this workout, at the first set. No pose is required.
+    private func offerExerciseGuidance() {
+        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
+              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else { return }
+        let cue = CoachingCueCatalog.startCue(
+            exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
+            languageCode: LanguageManager.currentLanguageCode)
+        guard let scheduled = CoachingExerciseGuidance.firstSet(
+            exerciseID: exercise.id, cue: cue, alreadySpoken: guidedExerciseIDs,
+            muted: data.settings.isCameraCoachSpeechMuted) else { return }
+        guidedExerciseIDs = scheduled.spoken
+        cameraGuidance = scheduled.tip.text
+        guard scheduled.tip.speaks else { return }
+        SpeechManager.shared.speakCoach(
+            text: scheduled.tip.text,
+            voiceIdentifier: data.settings.cameraCoachVoiceIdentifier,
+            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
+            source: "camera-guide-\(exercise.id)")
     }
 
     private func evaluateFormCue() {
