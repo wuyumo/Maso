@@ -247,11 +247,11 @@ final class CameraCoachingTests: XCTestCase {
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
             languageCode: "zh-Hans", now: start.addingTimeInterval(1)))
         XCTAssertEqual(coach.utterance(
-            previousCount: 0, count: 0, phase: .lost, movement: .press, signal: .lost,
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lost,
             cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
             languageCode: "zh-Hans", now: start.addingTimeInterval(2)), "回到画面里")
         XCTAssertNil(coach.utterance(
-            previousCount: 0, count: 0, phase: .lost, movement: .press, signal: .lost,
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lost,
             cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
             languageCode: "zh-Hans", now: start.addingTimeInterval(3)))
         XCTAssertNil(coach.utterance(
