@@ -136,7 +136,7 @@ struct SettingsScreen: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
-                        Text("Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. Cues are spoken only when headphones or another audio device is connected.")
+                        Text("Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen.")
                     }
                 }
 
