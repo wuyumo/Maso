@@ -962,6 +962,54 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testPoseTurnsGreenOnlyWhenTheTorsoIsLocked() {
+        var unsure: [CoachingJoint: CoachingJointPoint] = [
+            .leftWrist: CoachingJointPoint(x: 0.2, y: 0.4, confidence: 0.5)
+        ]
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: unsure), .uncertain)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.uncertain), "white")
+        unsure[.leftShoulder] = CoachingJointPoint(x: 0.42, y: 0.72, confidence: 0.5)
+        unsure[.rightShoulder] = CoachingJointPoint(x: 0.58, y: 0.72, confidence: 0.5)
+        unsure[.leftHip] = CoachingJointPoint(x: 0.46, y: 0.5, confidence: 0.45)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: unsure), .recognized)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.recognized), "green")
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: [:]), .none)
+        XCTAssertEqual(CoachingPoseFraming.overlayColorName(.none), "none")
+    }
+
+    func testSquatCountsWithoutAnklesAndIgnoresAWeakerSecondBody() {
+        func leg(standing: Bool) -> [CoachingJoint: CoachingJointPoint] {
+            let hipY = standing ? 0.62 : 0.40
+            let hipX = standing ? 0.46 : 0.30
+            return [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.78, confidence: 0.5),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.78, confidence: 0.5),
+                .leftHip: CoachingJointPoint(x: hipX, y: hipY, confidence: 0.5),
+                .rightHip: CoachingJointPoint(x: 1 - hipX, y: hipY, confidence: 0.5),
+                .leftKnee: CoachingJointPoint(x: 0.46, y: 0.38, confidence: 0.5),
+                .rightKnee: CoachingJointPoint(x: 0.54, y: 0.38, confidence: 0.5),
+                .leftAnkle: CoachingJointPoint(x: 0.46, y: 0.1, confidence: 0.15)
+            ]
+        }
+        var counter = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 5_000)
+        let standing = CoachingPoseFrame(personCount: CoachingPoseFraming.lockedPersonCount(keptPrimary: true), joints: leg(standing: true))
+        let deep = CoachingPoseFrame(personCount: 1, joints: leg(standing: false))
+        XCTAssertEqual(counter.observe(movement: .squat, frame: standing, now: start).count, 0)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: deep, now: start.addingTimeInterval(0.5)).signal, .working)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: standing, now: start.addingTimeInterval(1.1)).count, 1)
+
+        let weak: [CoachingJoint: CoachingJointPoint] = [
+            .leftShoulder: CoachingJointPoint(x: 0.1, y: 0.9, confidence: 0.41),
+            .rightShoulder: CoachingJointPoint(x: 0.16, y: 0.9, confidence: 0.41),
+            .leftHip: CoachingJointPoint(x: 0.12, y: 0.86, confidence: 0.41)
+        ]
+        let chosen = CoachingPoseFraming.primaryJoints([weak, leg(standing: true)])
+        XCTAssertEqual(chosen?[.leftShoulder]?.x ?? 0, 0.42, accuracy: 0.001)
+        XCTAssertEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: chosen != nil), 1)
+        XCTAssertNotEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: false), 2)
+    }
+
     func testEdgeJointDoesNotStopAReadableRepAndARowCounts() {
         var joints: [CoachingJoint: CoachingJointPoint] = [:]
         for joint in CoachingMovement.squat.repJoints {
@@ -971,8 +1019,9 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CoachingPoseFraming.isUsable(
             CoachingPoseFrame(personCount: 1, joints: joints), required: CoachingMovement.squat.repJoints))
         joints[.leftAnkle] = CoachingJointPoint(x: 0.5, y: 0.01, confidence: 0.2)
-        XCTAssertFalse(CoachingPoseFraming.isUsable(
-            CoachingPoseFrame(personCount: 1, joints: joints), required: CoachingMovement.squat.repJoints))
+        XCTAssertTrue(CoachingPoseFraming.isUsable(
+            CoachingPoseFrame(personCount: 1, joints: joints),
+            required: CoachingPoseFraming.countingJoints(for: .squat)))
 
         func arms(straight: Bool) -> CoachingPoseFrame {
             let wristY: Double = straight ? 0.25 : 0.62

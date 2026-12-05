@@ -238,11 +238,10 @@ final class CoachingCameraController: NSObject, ObservableObject,
         } catch {
             return
         }
-        let count = observations.count
-        var mapped: [CoachingJoint: CoachingJointPoint] = [:]
-        if count == 1, let body = observations.first {
-            mapped = Self.joints(from: body)
-        }
+        let bodies = observations.map { Self.joints(from: $0) }
+        let primary = CoachingPoseFraming.primaryJoints(bodies)
+        let mapped = primary ?? [:]
+        let count = CoachingPoseFraming.lockedPersonCount(keptPrimary: primary != nil)
         Task { @MainActor in
             self.personCount = count
             self.joints = mapped
@@ -347,9 +346,12 @@ struct CoachingPoseOverlay: View {
     ]
 
     var body: some View {
-        Canvas { context, size in
+        let certainty = CoachingPoseFraming.certainty(joints: joints)
+        let color: Color = certainty == .recognized ? MasoColor.accent : .white
+        return Canvas { context, size in
+            guard certainty != .none else { return }
             func placed(_ joint: CoachingJoint) -> CGPoint? {
-                guard let point = joints[joint], point.confidence >= 0.35 else { return nil }
+                guard let point = joints[joint], point.confidence >= CoachingPoseFraming.drawConfidence else { return nil }
                 return CoachingPoseProjector.viewPoint(
                     normalizedX: CGFloat(point.x), normalizedY: CGFloat(point.y),
                     buffer: bufferSize, view: size, mirrored: false)
@@ -360,11 +362,11 @@ struct CoachingPoseOverlay: View {
                 path.move(to: start)
                 path.addLine(to: end)
             }
-            context.stroke(path, with: .color(MasoColor.accent.opacity(0.9)), lineWidth: 3)
+            context.stroke(path, with: .color(color.opacity(certainty == .recognized ? 0.9 : 1)), lineWidth: 3)
             for joint in CoachingJoint.allCases {
                 guard let center = placed(joint) else { continue }
                 let dot = Path(ellipseIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
-                context.fill(dot, with: .color(MasoColor.accent))
+                context.fill(dot, with: .color(color))
             }
         }
         .allowsHitTesting(false)
