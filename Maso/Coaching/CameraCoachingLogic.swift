@@ -1162,6 +1162,90 @@ enum CoachingPoseFraming {
         }
         return true
     }
+
+    /// One readable side is enough. A cropped wrist or ankle does not make the person unreadable.
+    static func canCount(_ movement: CoachingMovement, _ frame: CoachingPoseFrame, minimumConfidence: Double) -> Bool {
+        guard frame.personCount == 1 else { return false }
+        func ready(_ joints: [CoachingJoint]) -> Bool {
+            joints.allSatisfy { joint in
+                guard let point = frame.joints[joint] else { return false }
+                return point.confidence >= minimumConfidence
+                    && point.x >= -0.05 && point.x <= 1.05 && point.y >= -0.05 && point.y <= 1.05
+            }
+        }
+        switch movement {
+        case .squat, .lunge, .hinge:
+            return ready([.leftHip, .leftKnee]) || ready([.rightHip, .rightKnee])
+        case .press, .curl, .row:
+            return ready([.leftShoulder, .leftElbow, .leftWrist]) || ready([.rightShoulder, .rightElbow, .rightWrist])
+        case .other:
+            return false
+        }
+    }
+}
+
+struct CoachingLockedPose: Equatable, Sendable {
+    var joints: [CoachingJoint: CoachingJointPoint]
+    var personCount: Int
+}
+
+/// Keeps the last confident person through a flicker. A shape that was never green is not locked.
+struct CoachingPersonLock: Equatable, Sendable {
+    /// Long enough that one missed frame is not an exit. A real step out of frame lasts longer.
+    static let releaseAfter: TimeInterval = 0.6
+    private var heldJoints: [CoachingJoint: CoachingJointPoint] = [:]
+    private var locked = false
+    private var absentSince: Date?
+
+    mutating func update(bodies: [[CoachingJoint: CoachingJointPoint]], now: Date) -> CoachingLockedPose {
+        let primary = CoachingPoseFraming.primaryJoints(bodies)
+        if let primary, CoachingPoseFraming.certainty(joints: primary) == .recognized {
+            heldJoints = primary
+            locked = true
+            absentSince = nil
+            return CoachingLockedPose(joints: primary, personCount: 1)
+        }
+        guard locked else {
+            return CoachingLockedPose(joints: primary ?? [:], personCount: primary == nil ? 0 : 1)
+        }
+        if let primary, Self.samePerson(previous: heldJoints, current: primary) {
+            heldJoints = Self.carry(previous: heldJoints, current: primary)
+            absentSince = nil
+            return CoachingLockedPose(joints: heldJoints, personCount: 1)
+        }
+        if absentSince == nil { absentSince = now }
+        if let absentSince, now.timeIntervalSince(absentSince) >= Self.releaseAfter {
+            locked = false
+            heldJoints = [:]
+            self.absentSince = nil
+            return CoachingLockedPose(joints: [:], personCount: 0)
+        }
+        return CoachingLockedPose(joints: heldJoints, personCount: 1)
+    }
+
+    private static func samePerson(previous: [CoachingJoint: CoachingJointPoint], current: [CoachingJoint: CoachingJointPoint]) -> Bool {
+        let core = CoachingPoseFraming.torso.compactMap { previous[$0] }
+        guard !core.isEmpty else { return false }
+        let px = core.map(\.x).reduce(0, +) / Double(core.count)
+        let py = core.map(\.y).reduce(0, +) / Double(core.count)
+        let live = current.values.filter { $0.confidence >= CoachingPoseFraming.drawConfidence }
+        return live.contains { hypot($0.x - px, $0.y - py) < 0.45 }
+    }
+
+    /// Fresh visible joints, with the last sure torso filled back in so green does not flicker to white.
+    private static func carry(previous: [CoachingJoint: CoachingJointPoint], current: [CoachingJoint: CoachingJointPoint]) -> [CoachingJoint: CoachingJointPoint] {
+        var result: [CoachingJoint: CoachingJointPoint] = [:]
+        for (joint, point) in current where point.confidence >= CoachingPoseFraming.drawConfidence {
+            result[joint] = point
+        }
+        for joint in CoachingPoseFraming.torso {
+            if (result[joint]?.confidence ?? 0) < CoachingPoseFraming.personConfidence,
+               let old = previous[joint], old.confidence >= CoachingPoseFraming.personConfidence {
+                result[joint] = old
+            }
+        }
+        return result
+    }
 }
 
 /// Counts one completed descent-and-return. A twitch faster than `minimumCycle` is ignored.
@@ -1182,8 +1266,11 @@ struct CoachingRepCounter: Sendable {
     }
 
     mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) -> CoachingRepObservation {
-        guard movement.countsCameraReps,
-              CoachingPoseFraming.isUsable(frame, required: CoachingPoseFraming.countingJoints(for: movement), minimumConfidence: minimumConfidence, edgeMargin: edgeMargin) else {
+        guard movement.countsCameraReps, frame.personCount == 1 else {
+            return CoachingRepObservation(count: count, signal: .lost, phase: phase)
+        }
+        if !CoachingPoseFraming.canCount(movement, frame, minimumConfidence: minimumConfidence),
+           CoachingPoseFraming.certainty(joints: frame.joints) == .none {
             return CoachingRepObservation(count: count, signal: .lost, phase: phase)
         }
         let seated = isSeated(frame)
@@ -1303,14 +1390,20 @@ struct CoachingRepCounter: Sendable {
     }
 
     private func bilateralHip(_ frame: CoachingPoseFrame) -> Double? {
-        guard let left = hipAngle(frame, side: .left), let right = hipAngle(frame, side: .right) else { return nil }
-        return min(left, right)
+        let left = hipAngle(frame, side: .left)
+        let right = hipAngle(frame, side: .right)
+        switch (left, right) {
+        case let (left?, right?): return min(left, right)
+        case let (left?, nil): return left
+        case let (nil, right?): return right
+        default: return nil
+        }
     }
 
     private func kneeAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
         guard let hip = frame.joints[side.hip], hip.confidence >= minimumConfidence,
               let knee = frame.joints[side.knee], knee.confidence >= minimumConfidence else { return nil }
-        if let ankle = frame.joints[side.ankle], ankle.confidence >= minimumConfidence {
+        if let ankle = frame.joints[side.ankle], readable(ankle) {
             return coachingJointAngle(at: knee, a: hip, b: ankle)
         }
         // No readable ankle. Treat the thigh against vertical: straight up is a lockout.
@@ -1323,13 +1416,22 @@ struct CoachingRepCounter: Sendable {
     }
 
     private func elbowAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
-        guard let shoulder = frame.joints[side.shoulder], let elbow = frame.joints[side.elbow], let wrist = frame.joints[side.wrist] else { return nil }
+        guard let shoulder = frame.joints[side.shoulder], readable(shoulder),
+              let elbow = frame.joints[side.elbow], readable(elbow),
+              let wrist = frame.joints[side.wrist], readable(wrist) else { return nil }
         return coachingJointAngle(at: elbow, a: shoulder, b: wrist)
     }
 
     private func hipAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
-        guard let shoulder = frame.joints[side.shoulder], let hip = frame.joints[side.hip], let knee = frame.joints[side.knee] else { return nil }
+        guard let shoulder = frame.joints[side.shoulder], readable(shoulder),
+              let hip = frame.joints[side.hip], readable(hip),
+              let knee = frame.joints[side.knee], readable(knee) else { return nil }
         return coachingJointAngle(at: hip, a: shoulder, b: knee)
+    }
+
+    private func readable(_ point: CoachingJointPoint) -> Bool {
+        point.confidence >= minimumConfidence
+            && point.x >= -0.05 && point.x <= 1.05 && point.y >= -0.05 && point.y <= 1.05
     }
 
     private enum BodySide {

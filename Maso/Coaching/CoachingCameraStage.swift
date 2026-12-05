@@ -37,6 +37,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
     private let videoOutput = AVCaptureVideoDataOutput()
     private var configured = false
     nonisolated(unsafe) private var lastVisionAt = Date.distantPast
+    nonisolated(unsafe) private var personLock = CoachingPersonLock()
     nonisolated(unsafe) private var captureFacing: CoachingCameraFacing = .front
     nonisolated(unsafe) private var cachedOrientation: CGImagePropertyOrientation = .leftMirrored
 
@@ -239,12 +240,10 @@ final class CoachingCameraController: NSObject, ObservableObject,
             return
         }
         let bodies = observations.map { Self.joints(from: $0) }
-        let primary = CoachingPoseFraming.primaryJoints(bodies)
-        let mapped = primary ?? [:]
-        let count = CoachingPoseFraming.lockedPersonCount(keptPrimary: primary != nil)
+        let pose = personLock.update(bodies: bodies, now: now)
         Task { @MainActor in
-            self.personCount = count
-            self.joints = mapped
+            self.personCount = pose.personCount
+            self.joints = pose.joints
             if oriented.width > 1, oriented.height > 1 { self.bufferSize = oriented }
         }
     }

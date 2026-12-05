@@ -557,7 +557,7 @@ final class CameraCoachingTests: XCTestCase {
     private func curlFlexed(elbowConfidence: Double = 0.92) -> CoachingPoseFrame {
         CoachingPoseFrame(personCount: 1, joints: [
             .leftShoulder: point(0.42, 0.70), .rightShoulder: point(0.58, 0.70),
-            .leftElbow: point(0.28, 0.48, elbowConfidence), .rightElbow: point(0.72, 0.48),
+            .leftElbow: point(0.28, 0.48, elbowConfidence), .rightElbow: point(0.72, 0.48, elbowConfidence),
             .leftWrist: point(0.40, 0.66), .rightWrist: point(0.60, 0.66),
         ])
     }
@@ -1015,6 +1015,57 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CoachingPoseFraming.overlayColorName(.recognized), "green")
         XCTAssertEqual(CoachingPoseFraming.certainty(joints: [:]), .none)
         XCTAssertEqual(CoachingPoseFraming.overlayColorName(.none), "none")
+    }
+
+    func testLockHoldsThroughAFlickerAndACroppedLimbStillCounts() {
+        func body(confidence: Double = 0.8) -> [CoachingJoint: CoachingJointPoint] {
+            [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.74, confidence: confidence),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.74, confidence: confidence),
+                .leftHip: CoachingJointPoint(x: 0.46, y: 0.52, confidence: confidence),
+                .rightHip: CoachingJointPoint(x: 0.54, y: 0.52, confidence: confidence)
+            ]
+        }
+        var fresh = CoachingPersonLock()
+        let start = Date(timeIntervalSince1970: 7_000)
+        let stray = fresh.update(bodies: [[.leftWrist: CoachingJointPoint(x: 0.2, y: 0.4, confidence: 0.5)]], now: start)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: stray.joints), .uncertain)
+        XCTAssertTrue(fresh.update(bodies: [], now: start.addingTimeInterval(0.12)).joints.isEmpty)
+
+        var lock = CoachingPersonLock()
+        let seen = lock.update(bodies: [body()], now: start)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: seen.joints), .recognized)
+        let flicker = lock.update(bodies: [], now: start.addingTimeInterval(0.12))
+        XCTAssertEqual(flicker.personCount, 1)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: flicker.joints), .recognized)
+        let dipped = lock.update(bodies: [body(confidence: 0.36)], now: start.addingTimeInterval(0.24))
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: dipped.joints), .recognized)
+        let gap = lock.update(bodies: [], now: start.addingTimeInterval(0.36))
+        XCTAssertEqual(gap.personCount, 1)
+        let released = lock.update(bodies: [], now: start.addingTimeInterval(0.36 + CoachingPersonLock.releaseAfter))
+        XCTAssertEqual(released.personCount, 0)
+        XCTAssertTrue(released.joints.isEmpty)
+
+        func arms(flexed: Bool, cropLeftWrist: Bool) -> CoachingPoseFrame {
+            var joints: [CoachingJoint: CoachingJointPoint] = [
+                .leftShoulder: point(0.40, 0.70), .rightShoulder: point(0.60, 0.70),
+                .leftHip: point(0.44, 0.48), .rightHip: point(0.56, 0.48),
+                .leftElbow: point(0.40, 0.50), .rightElbow: point(0.60, 0.50),
+                .rightWrist: point(flexed ? 0.40 : 0.60, flexed ? 0.48 : 0.30)
+            ]
+            if cropLeftWrist {
+                joints[.leftWrist] = point(-0.2, 0.3, 0.9)
+            } else {
+                joints[.leftWrist] = point(flexed ? 0.60 : 0.40, flexed ? 0.48 : 0.30)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: joints)
+        }
+        var curl = CoachingRepCounter()
+        curl.observe(movement: .curl, frame: arms(flexed: false, cropLeftWrist: true), now: start)
+        curl.observe(movement: .curl, frame: arms(flexed: true, cropLeftWrist: true), now: start.addingTimeInterval(0.5))
+        let counted = curl.observe(movement: .curl, frame: arms(flexed: false, cropLeftWrist: true), now: start.addingTimeInterval(1.1))
+        XCTAssertEqual(counted.count, 1)
+        XCTAssertNotEqual(counted.signal, .lost)
     }
 
     func testSquatCountsWithoutAnklesAndIgnoresAWeakerSecondBody() {
