@@ -242,10 +242,47 @@ enum CoachingRepAnnouncer {
 }
 
 /// Mid-rep speech. Counts stay on `CoachingRepAnnouncer`. Setup voices stay out.
+struct CoachingInstalledVoice: Equatable, Sendable {
+    var identifier: String
+    var name: String
+    var language: String
+    /// 0 default, 1 enhanced, 2 premium. Higher is preferred. System voices only.
+    var quality: Int
+}
+
+enum CoachingCoachSpeech {
+    /// Companion mode speaks on the speaker. Mute is the off switch, not headphones.
+    static func allowsSpeech(muted: Bool) -> Bool { !muted }
+    static let rateFactor: Float = 0.85
+
+    static func defaultVoice(languageCode: String, installed: [CoachingInstalledVoice]) -> String? {
+        let chinese = languageCode.lowercased().hasPrefix("zh")
+        let prefix = chinese ? "zh" : "en"
+        let preferred = chinese ? "zh-CN" : "en-US"
+        let pool = installed.filter { $0.language.lowercased().hasPrefix(prefix) }
+        return pool.sorted { lhs, rhs in
+            let leftPreferred = lhs.language.caseInsensitiveCompare(preferred) == .orderedSame
+            let rightPreferred = rhs.language.caseInsensitiveCompare(preferred) == .orderedSame
+            if leftPreferred != rightPreferred { return leftPreferred }
+            return lhs.quality > rhs.quality
+        }.first?.identifier
+    }
+
+    static func resolved(stored: String?, languageCode: String, installed: [CoachingInstalledVoice]) -> String? {
+        if let stored, installed.contains(where: { $0.identifier == stored }) { return stored }
+        return defaultVoice(languageCode: languageCode, installed: installed)
+    }
+}
+
 struct CoachingVoiceCoach: Equatable, Sendable {
     var phase: CoachingRepPhase = .lockout
     var lastEncouragementAt: Date?
     var lastCountAt: Date?
+    var spokePhaseCue = false
+    var hadPerson = false
+    var announcedLost = false
+    var lastSpoken: String?
+    var lastEncouragedCount: Int?
     /// A short praise line, not on the rep that was just counted.
     static let encouragementGap: TimeInterval = 12
     /// Long enough for the spoken number to finish before another line starts.
@@ -264,25 +301,41 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         languageCode: String,
         now: Date
     ) -> String? {
-        let visible = cameraOn && repRecognized && !resting
-            && signal != .lost && signal != .seated
         _ = hasExternalAudioRoute
-        guard visible else { return nil }
+        if !cameraOn || resting || signal == .seated { return nil }
+        if signal == .lost || !repRecognized {
+            guard hadPerson, !announcedLost else { return nil }
+            announcedLost = true
+            return emit(languageCode.lowercased().hasPrefix("zh") ? "回到画面里" : "back in frame")
+        }
+        announcedLost = false
+        hadPerson = true
         defer { self.phase = phase }
         if let number = CoachingRepAnnouncer.announcement(
             previousCount: previousCount, count: count, cameraOn: true, repRecognized: true,
             hasExternalAudioRoute: true, languageCode: languageCode) {
             lastCountAt = now
-            return number
+            return emit(number)
         }
-        if phase != self.phase, let cue = Self.phaseCue(movement: movement, phase: phase, languageCode: languageCode) {
-            return cue
+        if !spokePhaseCue, phase == .descending,
+           let cue = Self.phaseCue(movement: movement, phase: phase, languageCode: languageCode) {
+            spokePhaseCue = true
+            return emit(cue)
         }
         guard signal == .lockout, phase == .lockout, count >= 1, count == previousCount else { return nil }
         if let lastCountAt, now.timeIntervalSince(lastCountAt) < Self.countClearance { return nil }
-        if let lastEncouragementAt, now.timeIntervalSince(lastEncouragementAt) < Self.encouragementGap { return nil }
+        let decade = count % 10 == 0 && lastEncouragedCount != count
+        let gap = lastEncouragementAt == nil || now.timeIntervalSince(lastEncouragementAt!) >= Self.encouragementGap
+        guard decade || gap else { return nil }
         lastEncouragementAt = now
-        return Self.encouragement(count: count, languageCode: languageCode)
+        lastEncouragedCount = count
+        return emit(Self.encouragement(count: count, languageCode: languageCode))
+    }
+
+    private mutating func emit(_ line: String) -> String? {
+        guard line != lastSpoken else { return nil }
+        lastSpoken = line
+        return line
     }
 
     static func phaseCue(movement: CoachingMovement, phase: CoachingRepPhase, languageCode: String) -> String? {

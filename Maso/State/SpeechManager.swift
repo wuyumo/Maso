@@ -70,6 +70,27 @@ final class SpeechManager: NSObject {
         isSpeaking = true
     }
 
+    /// Camera coach. Uses a playback session and a voice already installed on the phone.
+    func speakCoach(text: String, voiceIdentifier: String?, locale: String, source: String) {
+        stop()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard AppAudioSession.activateForCoachSpeech() else { return }
+        let utterance = AVSpeechUtterance(string: trimmed)
+        if let voiceIdentifier, let voice = AVSpeechSynthesisVoice(identifier: voiceIdentifier) {
+            utterance.voice = voice
+        } else {
+            utterance.voice = bestVoice(for: locale)
+        }
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * CoachingCoachSpeech.rateFactor
+        utterance.pitchMultiplier = 1
+        utterance.volume = 1
+        activeUtterance = utterance
+        currentSource = source
+        synthesizer.speak(utterance)
+        isSpeaking = true
+    }
+
     /// 立即停止朗读. 用户主动 tap stop / sheet dismiss / 切换语言 时调用.
     func stop() {
         activeUtterance = nil

@@ -169,10 +169,10 @@ final class CameraCoachingTests: XCTestCase {
             previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
             languageCode: "en", now: start.addingTimeInterval(0.25)))
-        XCTAssertEqual(coach.utterance(
+        XCTAssertNil(coach.utterance(
             previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
-            cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
-            languageCode: "en", now: start.addingTimeInterval(0.8)), "push up")
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.8)))
         XCTAssertNil(coach.utterance(
             previousCount: 0, count: 0, phase: .ascending, movement: .press, signal: .working,
             cameraOn: true, repRecognized: true, hasExternalAudioRoute: true, resting: false,
@@ -222,6 +222,46 @@ final class CameraCoachingTests: XCTestCase {
                 XCTAssertFalse(line.localizedCaseInsensitiveContains("set started"))
             }
         }
+    }
+
+    func testCoachSpeaksWithoutHeadphonesAndStaysSparse() {
+        XCTAssertTrue(CoachingCoachSpeech.allowsSpeech(muted: false))
+        XCTAssertFalse(CoachingCoachSpeech.allowsSpeech(muted: true))
+        let voices = [
+            CoachingInstalledVoice(identifier: "zh-compact", name: "Tingting", language: "zh-CN", quality: 0),
+            CoachingInstalledVoice(identifier: "zh-premium", name: "Tingting Premium", language: "zh-CN", quality: 2),
+            CoachingInstalledVoice(identifier: "en-compact", name: "Samantha", language: "en-US", quality: 0)
+        ]
+        XCTAssertEqual(CoachingCoachSpeech.defaultVoice(languageCode: "zh-Hans", installed: voices), "zh-premium")
+        XCTAssertEqual(CoachingCoachSpeech.resolved(stored: "missing", languageCode: "en", installed: voices), "en-compact")
+        XCTAssertEqual(CoachingCoachSpeech.rateFactor, 0.85)
+
+        var coach = CoachingVoiceCoach()
+        let start = Date(timeIntervalSince1970: 9_200)
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start), "缓慢下降")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(1)))
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: .lost, movement: .press, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(2)), "回到画面里")
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lost, movement: .press, signal: .lost,
+            cameraOn: true, repRecognized: false, hasExternalAudioRoute: false, resting: false,
+            languageCode: "zh-Hans", now: start.addingTimeInterval(3)))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .descending, movement: .press, signal: .working,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: true,
+            languageCode: "en", now: start))
+        XCTAssertNil(coach.utterance(
+            previousCount: 0, count: 0, phase: .lockout, movement: .press, signal: .lockout,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start))
     }
 
     func testAssistSpeechStaysQuietUntilWorkIsUnderway() {
