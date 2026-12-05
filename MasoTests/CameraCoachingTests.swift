@@ -204,8 +204,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .squat, phase: .ascending, languageCode: "zh-Hans"), "站起来")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .descending, languageCode: "zh-Hans"), "缓慢下蹲")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .lunge, phase: .ascending, languageCode: "en"), "stand up")
-        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
-        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .ascending, languageCode: "en"), "lower slowly")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "缓慢放下")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .ascending, languageCode: "en"), "curl up")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .descending, languageCode: "zh-Hans"), "髋后坐")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .hinge, phase: .ascending, languageCode: "en"), "stand tall")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .press, phase: .descending, languageCode: "zh-Hans"), "缓慢下降")
@@ -213,7 +213,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .press, phase: .lockout, languageCode: "en"))
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .descending, languageCode: "en"), "pull back")
         XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .row, phase: .ascending, languageCode: "zh-Hans"), "缓慢放开")
-        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "向上弯")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .descending, languageCode: "zh-Hans"), "缓慢放下")
+        XCTAssertEqual(CoachingVoiceCoach.phaseCue(movement: .curl, phase: .ascending, languageCode: "zh-Hans"), "向上弯")
         XCTAssertNil(CoachingVoiceCoach.phaseCue(movement: .other, phase: .ascending, languageCode: "zh-Hans"))
         for movement in [CoachingMovement.squat, .lunge, .press, .curl, .hinge] {
             for phase in [CoachingRepPhase.descending, .ascending, .lockout] {
@@ -308,18 +309,20 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNil(CoachingRepAnnouncer.announcement(
             previousCount: 2, count: 2, cameraOn: true, repRecognized: true,
             hasExternalAudioRoute: true, languageCode: "en"))
-        XCTAssertNil(CoachingRepAnnouncer.announcement(
+        XCTAssertEqual(CoachingRepAnnouncer.announcement(
             previousCount: 0, count: 1, cameraOn: true, repRecognized: true,
-            hasExternalAudioRoute: false, languageCode: "zh-Hans"))
+            hasExternalAudioRoute: false, languageCode: "zh-Hans"), "一")
     }
 
-    func testTextAlwaysShowsAndSpeechRequiresARoutedOutput() {
+    func testFormTextShowsAndDoesNotTakeTheSpeaker() {
         let speaker = CoachingSpeechPolicy.decision(hasExternalAudioRoute: false)
         XCTAssertTrue(speaker.showText)
         XCTAssertFalse(speaker.speak)
         let headphones = CoachingSpeechPolicy.decision(hasExternalAudioRoute: true)
         XCTAssertTrue(headphones.showText)
-        XCTAssertTrue(headphones.speak)
+        XCTAssertFalse(headphones.speak)
+        XCTAssertTrue(CoachingCoachSpeech.allowsSpeech(muted: false))
+        XCTAssertFalse(CoachingCoachSpeech.allowsSpeech(muted: true))
 
         XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.headphones]))
         XCTAssertTrue(CoachingAudioRoute.hasExternalOutput(ports: [.bluetoothA2DP, .builtInSpeaker]))

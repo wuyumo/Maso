@@ -4,8 +4,8 @@ import Foundation
 import SwiftUI
 
 // On-device camera coaching for the set that is already in progress.
-// Cues, framing, and the headphone gate live here so they can be tested
-// without a camera. Video frames never leave the phone.
+// Cues and framing live here so they can be tested without a camera.
+// Video frames never leave the phone. Companion speech uses the mute toggle.
 
 enum CoachingMovement: String, Equatable, Sendable {
     case squat, lunge, press, curl, hinge, row, other
@@ -187,10 +187,11 @@ struct CoachingSpeechDecision: Equatable, Sendable {
 }
 
 enum CoachingSpeechPolicy {
-    /// The card is always available. Speech stays off unless audio is already
-    /// routed to headphones or another external output, so a gym speaker stays quiet.
+    /// Form copy stays on screen. It does not take the speaker, with or without headphones.
+    /// Companion lines use `CoachingCoachSpeech.allowsSpeech(muted:)`.
     static func decision(hasExternalAudioRoute: Bool) -> CoachingSpeechDecision {
-        CoachingSpeechDecision(showText: true, speak: hasExternalAudioRoute)
+        _ = hasExternalAudioRoute
+        CoachingSpeechDecision(showText: true, speak: false)
     }
 }
 
@@ -205,7 +206,7 @@ enum CoachingRepAnnouncer {
         languageCode: String
     ) -> String? {
         guard cameraOn, repRecognized, count > previousCount, count >= 1 else { return nil }
-        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: hasExternalAudioRoute).speak else { return nil }
+        _ = hasExternalAudioRoute
         return spokenCount(count, languageCode: languageCode)
     }
 
@@ -368,8 +369,8 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         case (.squat, .ascending): return zh ? "站起来" : "stand up"
         case (.lunge, .descending): return zh ? "缓慢下蹲" : "lower slowly"
         case (.lunge, .ascending): return zh ? "站起来" : "stand up"
-        case (.curl, .descending): return zh ? "向上弯" : "curl up"
-        case (.curl, .ascending): return zh ? "缓慢放下" : "lower slowly"
+        case (.curl, .descending): return zh ? "缓慢放下" : "lower slowly"
+        case (.curl, .ascending): return zh ? "向上弯" : "curl up"
         case (.hinge, .descending): return zh ? "髋后坐" : "hips back"
         case (.hinge, .ascending): return zh ? "站直" : "stand tall"
         case (.row, .descending): return zh ? "向后拉" : "pull back"

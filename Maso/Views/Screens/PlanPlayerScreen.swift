@@ -1107,11 +1107,6 @@ struct PlanPlayerScreen: View {
             now: Date(), languageCode: LanguageManager.currentLanguageCode) else { return }
         visibleFormCue = cue
         formCueToken += 1
-        guard CoachingSpeechPolicy.decision(hasExternalAudioRoute: CoachingAudioRoute.currentHasExternalOutput).speak else { return }
-        SpeechManager.shared.speak(
-            steps: [cue.title, cue.detail],
-            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
-            source: "camera-form-\(cue.id)")
     }
 
     private func toggleSessionRecording() {
