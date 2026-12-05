@@ -1012,6 +1012,44 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertFalse(kept.offerFullRecording)
     }
 
+    func testPartialBodyLocksCountsAndARealExitStillReleases() {
+        func leg(standing: Bool) -> [CoachingJoint: CoachingJointPoint] {
+            let hipY = standing ? 0.62 : 0.40
+            let hipX = standing ? 0.46 : 0.30
+            return [
+                .leftHip: CoachingJointPoint(x: hipX, y: hipY, confidence: 0.5),
+                .leftKnee: CoachingJointPoint(x: 0.46, y: 0.38, confidence: 0.5)
+            ]
+        }
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: leg(standing: true)), .recognized)
+        let oneArm: [CoachingJoint: CoachingJointPoint] = [
+            .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.7, confidence: 0.5),
+            .leftElbow: CoachingJointPoint(x: 0.42, y: 0.5, confidence: 0.5),
+            .leftWrist: CoachingJointPoint(x: 0.42, y: 0.3, confidence: 0.5)
+        ]
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: oneArm), .recognized)
+        var lock = CoachingPersonLock()
+        let start = Date(timeIntervalSince1970: 8_200)
+        let seen = lock.update(bodies: [leg(standing: true)], now: start)
+        XCTAssertEqual(seen.personCount, 1)
+        XCTAssertEqual(lock.update(bodies: [], now: start.addingTimeInterval(0.12)).personCount, 1)
+        var counter = CoachingRepCounter()
+        let stood = CoachingPoseFrame(personCount: 1, joints: leg(standing: true))
+        let deep = CoachingPoseFrame(personCount: 1, joints: leg(standing: false))
+        XCTAssertNotEqual(counter.observe(movement: .squat, frame: stood, now: start).signal, .lost)
+        let working = counter.observe(movement: .squat, frame: deep, now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(working.signal, .working)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stood, now: start.addingTimeInterval(1.1)).count, 1)
+        var coach = CoachingVoiceCoach()
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: working.phase, movement: .squat, signal: working.signal,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.5)), "sit down slowly")
+        let released = lock.update(bodies: [], now: start.addingTimeInterval(0.12 + CoachingPersonLock.releaseAfter))
+        XCTAssertEqual(released.personCount, 0)
+        XCTAssertTrue(released.joints.isEmpty)
+    }
+
     func testPoseTurnsGreenOnlyWhenTheTorsoIsLocked() {
         var unsure: [CoachingJoint: CoachingJointPoint] = [
             .leftWrist: CoachingJointPoint(x: 0.2, y: 0.4, confidence: 0.5)

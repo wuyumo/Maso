@@ -1105,8 +1105,18 @@ enum CoachingPoseFraming {
     static func certainty(joints: [CoachingJoint: CoachingJointPoint]) -> CoachingPoseCertainty {
         let drawable = joints.values.contains { $0.confidence >= drawConfidence }
         guard drawable else { return .none }
-        let locked = torso.filter { (joints[$0]?.confidence ?? 0) >= personConfidence }.count
-        return locked >= 3 ? .recognized : .uncertain
+        return hasReadablePerson(joints) ? .recognized : .uncertain
+    }
+
+    /// A close or one-sided figure is still a person. A lone wrist is not.
+    static func hasReadablePerson(_ joints: [CoachingJoint: CoachingJointPoint]) -> Bool {
+        func ok(_ joint: CoachingJoint) -> Bool {
+            (joints[joint]?.confidence ?? 0) >= personConfidence
+        }
+        if torso.filter(ok).count >= 2 { return true }
+        if (ok(.leftHip) && ok(.leftKnee)) || (ok(.rightHip) && ok(.rightKnee)) { return true }
+        if (ok(.leftShoulder) && ok(.leftElbow)) || (ok(.rightShoulder) && ok(.rightElbow)) { return true }
+        return false
     }
 
     /// Green when the torso is locked. White when a pose is only a guess. Nothing when there is no pose.
