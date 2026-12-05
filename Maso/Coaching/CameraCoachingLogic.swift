@@ -1130,39 +1130,38 @@ struct CoachingRepCounter: Sendable {
 
     private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralKnee(frame) else { return }
-        cycle(isLockout: angle > 155, isDescending: angle < 155, isDepth: angle < 115, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 145, isDepth: angle < 130, now: now)
     }
 
     private mutating func updateLunge(_ frame: CoachingPoseFrame, now: Date) {
         guard let left = kneeAngle(frame, side: .left), let right = kneeAngle(frame, side: .right) else { return }
         // Both knees bending together is a squat, not two walking-lunge steps.
-        guard abs(left - right) > 12 else { return }
+        guard abs(left - right) > 8 else { return }
         let front = min(left, right)
-        cycle(isLockout: front > 155, isDescending: front < 155, isDepth: front < 115, now: now)
+        cycle(isLockout: front >= 145, isDescending: front < 145, isDepth: front < 130, now: now)
     }
 
     private mutating func updatePress(_ frame: CoachingPoseFrame, now: Date) {
-        guard let angle = bilateralElbow(frame), wristsAboveShoulders(frame) || angle < 140 else { return }
-        let wristsUp = wristsAboveShoulders(frame)
-        cycle(isLockout: angle > 160 && wristsUp, isDescending: angle < 140, isDepth: angle < 110, now: now)
+        guard let angle = bilateralElbow(frame) else { return }
+        cycle(isLockout: angle >= 150, isDescending: angle < 145, isDepth: angle < 130, now: now)
     }
 
     private mutating func updateCurl(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle > 155, isDescending: angle < 120, isDepth: angle < 80, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 100, now: now)
     }
 
     /// A row is an elbow bend with the same depth gate as a curl. Shoulders stay readable.
     private mutating func updateRow(_ frame: CoachingPoseFrame, now: Date) {
         guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle > 155, isDescending: angle < 120, isDepth: angle < 80, now: now)
+        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 100, now: now)
     }
 
     private mutating func updateHinge(_ frame: CoachingPoseFrame, now: Date) {
         guard let knee = bilateralKnee(frame), let hip = bilateralHip(frame) else { return }
         // Knees have to stay relatively straight or this is a squat, not a hinge.
-        guard knee > 150 else { return }
-        cycle(isLockout: hip > 155, isDescending: hip < 145, isDepth: hip < 115, now: now)
+        guard knee > 140 else { return }
+        cycle(isLockout: hip >= 145, isDescending: hip < 145, isDepth: hip < 130, now: now)
     }
 
     private mutating func cycle(isLockout: Bool, isDescending: Bool, isDepth: Bool, now: Date) {
@@ -1219,19 +1218,19 @@ struct CoachingRepCounter: Sendable {
     }
 
     private func bilateralElbow(_ frame: CoachingPoseFrame) -> Double? {
-        guard let left = elbowAngle(frame, side: .left), let right = elbowAngle(frame, side: .right) else { return nil }
-        return min(left, right)
+        let left = elbowAngle(frame, side: .left)
+        let right = elbowAngle(frame, side: .right)
+        switch (left, right) {
+        case let (left?, right?): return min(left, right)
+        case let (left?, nil): return left
+        case let (nil, right?): return right
+        default: return nil
+        }
     }
 
     private func bilateralHip(_ frame: CoachingPoseFrame) -> Double? {
         guard let left = hipAngle(frame, side: .left), let right = hipAngle(frame, side: .right) else { return nil }
         return min(left, right)
-    }
-
-    private func wristsAboveShoulders(_ frame: CoachingPoseFrame) -> Bool {
-        guard let ls = frame.joints[.leftShoulder], let rs = frame.joints[.rightShoulder],
-              let lw = frame.joints[.leftWrist], let rw = frame.joints[.rightWrist] else { return false }
-        return lw.y > ls.y + 0.02 && rw.y > rs.y + 0.02
     }
 
     private func kneeAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {

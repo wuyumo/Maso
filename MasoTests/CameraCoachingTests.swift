@@ -1010,6 +1010,51 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertNotEqual(CoachingPoseFraming.lockedPersonCount(keptPrimary: false), 2)
     }
 
+    func testMidRangeRepsCountAndATwitchDoesNot() {
+        func torso(hipX: Double, hipY: Double, knee: (Double, Double), ankle: (Double, Double)) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: point(0.40, 0.80), .rightShoulder: point(0.60, 0.80),
+                .leftHip: point(hipX, hipY), .rightHip: point(1 - hipX, hipY),
+                .leftKnee: point(knee.0, knee.1), .rightKnee: point(1 - knee.0, knee.1),
+                .leftAnkle: point(ankle.0, ankle.1), .rightAnkle: point(1 - ankle.0, ankle.1)
+            ])
+        }
+        let stand = torso(hipX: 0.42, hipY: 0.62, knee: (0.42, 0.40), ankle: (0.42, 0.18))
+        // Knee angle sits between the old 115° depth and the looser 130° depth.
+        let midSquat = torso(hipX: 0.32, hipY: 0.52, knee: (0.50, 0.40), ankle: (0.50, 0.15))
+        var squat = CoachingRepCounter()
+        let start = Date(timeIntervalSince1970: 6_000)
+        squat.observe(movement: .squat, frame: stand, now: start)
+        squat.observe(movement: .squat, frame: midSquat, now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(squat.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(1.1)).count, 1)
+        var twitch = CoachingRepCounter()
+        twitch.observe(movement: .squat, frame: stand, now: start)
+        twitch.observe(movement: .squat, frame: midSquat, now: start.addingTimeInterval(0.05))
+        XCTAssertEqual(twitch.observe(movement: .squat, frame: stand, now: start.addingTimeInterval(0.2)).count, 0)
+
+        func arms(flexed: Bool) -> CoachingPoseFrame {
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftShoulder: point(0.40, 0.70), .rightShoulder: point(0.60, 0.70),
+                .leftElbow: point(0.40, 0.50), .rightElbow: point(0.60, 0.50),
+                .leftWrist: point(flexed ? 0.60 : 0.40, flexed ? 0.48 : 0.30),
+                .rightWrist: point(flexed ? 0.40 : 0.60, flexed ? 0.48 : 0.30)
+            ])
+        }
+        var curl = CoachingRepCounter()
+        curl.observe(movement: .curl, frame: arms(flexed: false), now: start)
+        curl.observe(movement: .curl, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(curl.observe(movement: .curl, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+        var row = CoachingRepCounter()
+        row.observe(movement: .row, frame: arms(flexed: false), now: start)
+        row.observe(movement: .row, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(row.observe(movement: .row, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+
+        var press = CoachingRepCounter()
+        press.observe(movement: .press, frame: arms(flexed: false), now: start)
+        press.observe(movement: .press, frame: arms(flexed: true), now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(press.observe(movement: .press, frame: arms(flexed: false), now: start.addingTimeInterval(1.1)).count, 1)
+    }
+
     func testEdgeJointDoesNotStopAReadableRepAndARowCounts() {
         var joints: [CoachingJoint: CoachingJointPoint] = [:]
         for joint in CoachingMovement.squat.repJoints {

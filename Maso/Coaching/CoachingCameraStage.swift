@@ -347,7 +347,7 @@ struct CoachingPoseOverlay: View {
 
     var body: some View {
         let certainty = CoachingPoseFraming.certainty(joints: joints)
-        let color: Color = certainty == .recognized ? MasoColor.accent : .white
+        let color: Color = certainty == .recognized ? .green : .white
         return Canvas { context, size in
             guard certainty != .none else { return }
             func placed(_ joint: CoachingJoint) -> CGPoint? {
