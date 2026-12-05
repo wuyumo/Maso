@@ -1199,19 +1199,25 @@ struct CoachingPersonLock: Equatable, Sendable {
 
     mutating func update(bodies: [[CoachingJoint: CoachingJointPoint]], now: Date) -> CoachingLockedPose {
         let primary = CoachingPoseFraming.primaryJoints(bodies)
-        if let primary, CoachingPoseFraming.certainty(joints: primary) == .recognized {
-            heldJoints = primary
-            locked = true
-            absentSince = nil
-            return CoachingLockedPose(joints: primary, personCount: 1)
+        let current = primary ?? (locked ? Self.weakMatch(bodies, previous: heldJoints) : nil)
+        if let current {
+            if CoachingPoseFraming.certainty(joints: current) == .recognized {
+                heldJoints = current
+                locked = true
+                absentSince = nil
+                return CoachingLockedPose(joints: current, personCount: 1)
+            }
+            if !locked {
+                return CoachingLockedPose(joints: current, personCount: 1)
+            }
+            // A dip still belongs to this person. Count and draw this frame, not the last standing pose.
+            if primary == nil || Self.samePerson(previous: heldJoints, current: current) {
+                absentSince = nil
+                return CoachingLockedPose(joints: current, personCount: 1)
+            }
         }
         guard locked else {
-            return CoachingLockedPose(joints: primary ?? [:], personCount: primary == nil ? 0 : 1)
-        }
-        if let primary, Self.samePerson(previous: heldJoints, current: primary) {
-            heldJoints = Self.carry(previous: heldJoints, current: primary)
-            absentSince = nil
-            return CoachingLockedPose(joints: heldJoints, personCount: 1)
+            return CoachingLockedPose(joints: [:], personCount: 0)
         }
         if absentSince == nil { absentSince = now }
         if let absentSince, now.timeIntervalSince(absentSince) >= Self.releaseAfter {
@@ -1228,30 +1234,24 @@ struct CoachingPersonLock: Equatable, Sendable {
         guard !core.isEmpty else { return false }
         let px = core.map(\.x).reduce(0, +) / Double(core.count)
         let py = core.map(\.y).reduce(0, +) / Double(core.count)
-        let live = current.values.filter { $0.confidence >= CoachingPoseFraming.drawConfidence }
+        let live = current.values.filter { $0.confidence > 0 }
         return live.contains { hypot($0.x - px, $0.y - py) < 0.45 }
     }
 
-    /// Fresh visible joints, with the last sure torso filled back in so green does not flicker to white.
-    private static func carry(previous: [CoachingJoint: CoachingJointPoint], current: [CoachingJoint: CoachingJointPoint]) -> [CoachingJoint: CoachingJointPoint] {
-        var result: [CoachingJoint: CoachingJointPoint] = [:]
-        for (joint, point) in current where point.confidence >= CoachingPoseFraming.drawConfidence {
-            result[joint] = point
-        }
-        for joint in CoachingPoseFraming.torso {
-            if (result[joint]?.confidence ?? 0) < CoachingPoseFraming.personConfidence,
-               let old = previous[joint], old.confidence >= CoachingPoseFraming.personConfidence {
-                result[joint] = old
-            }
-        }
-        return result
+    /// Joints Vision still returned, below the drawable score, but near the locked person.
+    private static func weakMatch(
+        _ bodies: [[CoachingJoint: CoachingJointPoint]],
+        previous: [CoachingJoint: CoachingJointPoint]
+    ) -> [CoachingJoint: CoachingJointPoint]? {
+        bodies.first { samePerson(previous: previous, current: $0) }
     }
 }
 
 /// Counts one completed descent-and-return. A twitch faster than `minimumCycle` is ignored.
 struct CoachingRepCounter: Sendable {
     private(set) var count = 0
-    var minimumConfidence = CoachingPoseFraming.personConfidence
+    /// Drawable joints can still form an angle. Green stays at the higher person threshold.
+    var minimumConfidence = CoachingPoseFraming.drawConfidence
     var edgeMargin = 0.04
     var minimumCycle: TimeInterval = 0.4
     private var phase = CoachingRepPhase.lockout
@@ -1927,7 +1927,11 @@ struct CoachingCutPlanner: Sendable {
         if sample.signal == .seated { return .seated }
         if sample.movement.countsCameraReps {
             if sample.repCount > previousRep || sample.signal == .working { return .keep }
-            if sample.signal == .lockout { return .lockout }
+            if sample.signal == .lockout {
+                // A moving person is training even when the rep counter never left lockout.
+                if sample.motion > stillMotion { return .keep }
+                return .lockout
+            }
             if sample.signal == .lost { return .uncertain }
             return .still
         }

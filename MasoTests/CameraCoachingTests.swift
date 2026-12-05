@@ -1039,7 +1039,8 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(flicker.personCount, 1)
         XCTAssertEqual(CoachingPoseFraming.certainty(joints: flicker.joints), .recognized)
         let dipped = lock.update(bodies: [body(confidence: 0.36)], now: start.addingTimeInterval(0.24))
-        XCTAssertEqual(CoachingPoseFraming.certainty(joints: dipped.joints), .recognized)
+        XCTAssertEqual(dipped.joints[.leftHip]?.confidence ?? 0, 0.36, accuracy: 0.001)
+        XCTAssertEqual(CoachingPoseFraming.certainty(joints: dipped.joints), .uncertain)
         let gap = lock.update(bodies: [], now: start.addingTimeInterval(0.36))
         XCTAssertEqual(gap.personCount, 1)
         let released = lock.update(bodies: [], now: start.addingTimeInterval(0.36 + CoachingPersonLock.releaseAfter))
@@ -1066,6 +1067,48 @@ final class CameraCoachingTests: XCTestCase {
         let counted = curl.observe(movement: .curl, frame: arms(flexed: false, cropLeftWrist: true), now: start.addingTimeInterval(1.1))
         XCTAssertEqual(counted.count, 1)
         XCTAssertNotEqual(counted.signal, .lost)
+    }
+
+    func testAConfidenceDipKeepsTheMovingPoseAndAMovingSetIsCut() {
+        func pose(standing: Bool, confidence: Double) -> [CoachingJoint: CoachingJointPoint] {
+            let hipY = standing ? 0.62 : 0.40
+            let hipX = standing ? 0.46 : 0.30
+            return [
+                .leftShoulder: CoachingJointPoint(x: 0.42, y: 0.78, confidence: confidence),
+                .rightShoulder: CoachingJointPoint(x: 0.58, y: 0.78, confidence: confidence),
+                .leftHip: CoachingJointPoint(x: hipX, y: hipY, confidence: confidence),
+                .rightHip: CoachingJointPoint(x: 1 - hipX, y: hipY, confidence: confidence),
+                .leftKnee: CoachingJointPoint(x: 0.46, y: 0.38, confidence: confidence),
+                .rightKnee: CoachingJointPoint(x: 0.54, y: 0.38, confidence: confidence)
+            ]
+        }
+        var lock = CoachingPersonLock()
+        let start = Date(timeIntervalSince1970: 8_000)
+        _ = lock.update(bodies: [pose(standing: true, confidence: 0.8)], now: start)
+        let dipped = lock.update(bodies: [pose(standing: false, confidence: 0.36)], now: start.addingTimeInterval(0.2))
+        XCTAssertEqual(dipped.joints[.leftHip]?.y ?? 0, 0.40, accuracy: 0.001)
+        XCTAssertEqual(dipped.personCount, 1)
+
+        var counter = CoachingRepCounter()
+        let stood = CoachingPoseFrame(personCount: 1, joints: pose(standing: true, confidence: 0.8))
+        let deep = CoachingPoseFrame(personCount: dipped.personCount, joints: dipped.joints)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stood, now: start).signal, .lockout)
+        let working = counter.observe(movement: .squat, frame: deep, now: start.addingTimeInterval(0.5))
+        XCTAssertEqual(working.signal, .working)
+        XCTAssertEqual(counter.observe(movement: .squat, frame: stood, now: start.addingTimeInterval(1.1)).count, 1)
+        var coach = CoachingVoiceCoach()
+        XCTAssertEqual(coach.utterance(
+            previousCount: 0, count: 0, phase: working.phase, movement: .squat, signal: working.signal,
+            cameraOn: true, repRecognized: true, hasExternalAudioRoute: false, resting: false,
+            languageCode: "en", now: start.addingTimeInterval(0.5)), "sit down slowly")
+
+        var samples = (0..<10).map { captureSample(time: Double($0), signal: .lockout, reps: 0, movement: .squat, motion: 0.05) }
+        samples += (10..<20).map { captureSample(time: Double($0), signal: .lockout, reps: 0, movement: .squat, motion: 0) }
+        let plan = CoachingCutPlanner().plan(samples: samples, timeline: [], duration: 20)
+        XCTAssertFalse(plan.offerFullRecording)
+        XCTAssertEqual(plan.clips.count, 1)
+        XCTAssertLessThan(plan.clips[0].end, 12)
+        XCTAssertGreaterThan(plan.clips[0].end, 9)
     }
 
     func testSquatCountsWithoutAnklesAndIgnoresAWeakerSecondBody() {
