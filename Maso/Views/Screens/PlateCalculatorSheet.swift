@@ -104,6 +104,11 @@ struct PlateCalculatorSheet: View {
                 }
             }
             .tint(MasoColor.text)
+            .onAppear {
+                Analytics.shared.track("plate_calculator_open", [
+                    "unit": .string(unit.rawValue),
+                ])
+            }
         }
     }
 
