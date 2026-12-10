@@ -262,13 +262,18 @@ struct SettingsScreen: View {
 
                     // ⚠️ 用了分析就**必须**在界面里能看见、能关 —— 1.0(5) 那次被 Apple 按
                     //    Guideline 2.5.1 拒过一模一样的问题 (用了 HealthKit 但 UI 里没有任何体现).
-                    //    取反绑定: 存的是 optOut, 展示的是"参与", 开=发, 关=一条都不发.
+                    //    展示的是"参与": 要显式同意 (默认关), 且 legacy opt-out 未打开.
+                    //    开=发, 关=一条都不发.
                     ToggleRow(
                         title: "Share anonymous usage data",
                         desc: "Sends anonymous counts like \"a routine was generated\" or \"onboarding finished\" so I can see which parts of the app work. Never your workouts, weights, notes, or anything you typed. No account, no ads, no third-party ad networks. Turn it off and nothing is sent at all.",
                         isOn: Binding(
-                            get: { !data.settings.analyticsOptOut },
-                            set: { data.settings.analyticsOptOut = !$0 }
+                            get: { Analytics.shared.sharingConsentGranted && !data.settings.analyticsOptOut },
+                            set: { enabled in
+                                Analytics.shared.setSharingEnabled(enabled)
+                                data.settings.analyticsOptOut = !enabled
+                                if !enabled { Analytics.shared.clearPendingEvents() }
+                            }
                         )
                     )
                 }
