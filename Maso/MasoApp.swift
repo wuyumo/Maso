@@ -85,7 +85,8 @@ struct MasoApp: App {
                 // 之前是 NoOpSink, 事件生成完直接丢 → 我们对自己 app 里发生的一切一无所知,
                 // 所有产品判断只能靠竞品的公开评论。装上才知道漏斗和留存长什么样。
                 // Debug 构建自动进 Test Mode (见 TelemetryDeckSink.isTestMode), 不污染真实数据。
-                // ⚠️ 用户仍可在设置里 opt-out —— context 里的 optOut 是硬门, 关了一条都不发。
+                // ⚠️ 默认不发送. 用户要在设置里打开 “Share anonymous usage data”
+                //    (sharingConsentGranted). settings.analyticsOptOut 仍是硬门, 任一成立都不发。
                 dataStore.mintAnonymousIdIfNeeded()
                 Analytics.shared.configure(
                     sink: TelemetryDeckSink(appID: "C35260B1-60E3-4BB7-80B0-5B3E2D9D9445"),

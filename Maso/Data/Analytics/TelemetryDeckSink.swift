@@ -58,6 +58,7 @@ struct TelemetryDeckSink: AnalyticsSink {
         req.httpBody = body
 
         do {
+            try Task.checkCancellation()
             let (_, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             // 只有 2xx 才算收下. 其余 (含 5xx / 断网) 返回 false → Analytics 保留缓冲下次重试.

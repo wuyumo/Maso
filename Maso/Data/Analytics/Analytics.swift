@@ -9,17 +9,30 @@ import Observation
 //     永不卡 UI; 真正的网络发送 (sink.send) 在 sink 内部 async, 不占 main actor.
 //   - 缓冲落自己的 JSON 文件 Documents/maso-analytics.json (不挤进 maso-data.json, 避免给主快照
 //     每次写盘增负), 用 PersistenceController 同款 atomic write.
-//   - 门控: MasoFlags.analyticsEnabled (编译期总开关) && !optOut (用户开关) && 非 MASO_SHOWCASE
+//   - 门控: MasoFlags.analyticsEnabled (编译期总开关) && !optOut (用户开关)
+//     && sharingConsentGranted (显式同意, 默认关) && 非 MASO_SHOWCASE
 //     (截图流水线零事件). #if DEBUG 下默认只 print 不缓冲 (本机调试看控制台).
 //   - 无 PII: props 是 [String: AnyCodableScalar] (仅标量), 没有路径能附名字/标题/自由文本.
 @MainActor
 @Observable
 final class Analytics {
     static let shared = Analytics()
+    private static let sharingConsentKey = "masso.analyticsSharingConsent.v1"
+    private(set) var sharingConsentGranted = UserDefaults.standard.bool(forKey: "masso.analyticsSharingConsent.v1")
+
+    /// A legacy default-on value is not an explicit sharing decision.
+    func setSharingEnabled(_ enabled: Bool) {
+        if enabled != sharingConsentGranted { clearPendingEvents() }
+        sharingConsentGranted = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.sharingConsentKey)
+    }
 
     /// 内存 + 落盘缓冲 (newest appended). 本地查看器读这个 (newest-first 由 UI 反转).
     private(set) var buffer: [AnalyticsEvent] = []
     private var lastFlushAt: Date?
+    private var sendTask: Task<Bool, Never>?
+    private var isFlushing = false
+    private var privacyGeneration = 0
 
     /// 攒够这么多条就机会式 flush 一次.
     private let flushThreshold = 20
@@ -30,7 +43,7 @@ final class Analytics {
     private var sink: AnalyticsSink = NoOpSink()
 
     /// 门控 / 信封上下文 — DataStore 在 boot 时注入 (闭包读 settings.anonymousId / analyticsOptOut).
-    /// 没注入前 (理论上不会发生) optOut 视为 false, anonId 空.
+    /// 没注入前 optOut 视为 true. 未授予 sharingConsent 时 currentContext 一律视为退出.
     @ObservationIgnored private var contextProvider: (() -> Context)?
 
     /// 本次前台会话已记录的事件数 — app_background 的 session_event_count 用. 回前台时清零.
@@ -54,6 +67,14 @@ final class Analytics {
     func configure(sink: AnalyticsSink, context: @escaping () -> Context) {
         self.sink = sink
         self.contextProvider = context
+        if context().optOut || !sharingConsentGranted { clearPendingEvents() }
+    }
+
+    func clearPendingEvents() {
+        sendTask?.cancel()
+        privacyGeneration += 1
+        buffer.removeAll()
+        persist()
     }
 
     // MARK: - 唯一对外 API (call-site 只用这个)
@@ -108,19 +129,32 @@ final class Analytics {
     /// 把缓冲整批交给 sink. 成功 → 清掉已发的; 失败 → 留着下次重试 (FeedbackStore digest 同款).
     /// Phase 0 sink = NoOpSink (总成功 → 缓冲被清空, 但什么都没离开设备).
     func flush() async {
-        guard !buffer.isEmpty else { return }
+        guard contextProvider != nil, MasoFlags.analyticsEnabled, !currentContext().optOut,
+              !isFlushing, !buffer.isEmpty else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+        let generation = privacyGeneration
+        let batchCount = buffer.count
         let batch = buffer
-        let ok = await sink.send(batch, envelope: makeEnvelope())
-        if ok {
-            buffer.removeFirst(min(batch.count, buffer.count))
+        let sink = self.sink
+        let envelope = makeEnvelope()
+        let task = Task { await sink.send(batch, envelope: envelope) }
+        sendTask = task
+        let ok = await task.value
+        sendTask = nil
+        if ok && generation == privacyGeneration && !currentContext().optOut {
+            buffer.removeFirst(min(batchCount, buffer.count))
             lastFlushAt = Date()
             persist()
         }
         // 失败 → 保留缓冲, 下次 launch / foreground / 阈值触发再试.
+        // 同意在发送途中变化时不改缓冲; 撤回已由 clearPendingEvents 清空.
     }
 
     private func currentContext() -> Context {
-        contextProvider?() ?? Context(anonymousId: "", optOut: false)
+        var context = contextProvider?() ?? Context(anonymousId: "", optOut: true)
+        context.optOut = context.optOut || !sharingConsentGranted
+        return context
     }
 
     private func makeEnvelope() -> AnalyticsEnvelope {

@@ -296,8 +296,9 @@ struct UserSettings: Codable, Sendable {
     /// freshInstall 时若为空就铸一个. Codable 有默认值 → 老数据安全解码.
     var anonymousId: String = UUID().uuidString
 
-    /// 用户是否选择退出匿名使用统计 — 默认 false (opt-IN). Phase 0 仅作门控逻辑用 (Analytics 读它),
-    /// 还没有 Settings UI 行 (Phase 1 才加"分享匿名使用数据"开关). Codable 默认值 → 老数据安全解码.
+    /// Legacy opt-out flag kept for Codable compatibility. Transmission also requires
+    /// explicit `Analytics.sharingConsentGranted` (Settings → Share anonymous usage data);
+    /// default remains false, but consent defaults OFF until the user enables sharing.
     var analyticsOptOut: Bool = false
 
     /// Progress → Insights 段用户自定义的卡片排序 — 存 InsightCard.rawValue 序列.
