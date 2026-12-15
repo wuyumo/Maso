@@ -1,0 +1,188 @@
+{
+  "createdAt": "2026-11-13T10:21:18.537491+08:00",
+  "ownerAuthorization": "t326 user delegated App Store upload to Codex",
+  "status": "WAITING_FOR_FINAL_RENDER_ACCEPTANCE_AND_CORRECT_NEW_VERSION_TARGET",
+  "acceptedImages": [],
+  "existingExportRejected": [
+    {
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/iphone/1320x2868/zh/02-recovery.png",
+      "sha256": "6888756f0f3acf72dcee1b4efcb38c373c99e850dad2d623f47a296912529393",
+      "reason": "obsoleteProcaptionandterminalperiod;notcurrentcandidate"
+    }
+  ],
+  "candidateSource": "design/app-store-studio-2026-10-29/candidates/pro-20261113/project.json",
+  "candidateSourceSHA256": "3d56c1957d7dbc434e15c51bb76c4535b1789ee6d4e670c4512388b2146e1fa4",
+  "candidateOutputRoot": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios",
+  "mapping": [
+    "iphone/1320x2868",
+    "iphone-medium/1206x2622",
+    "ipad/2064x2752",
+    "duo/2007x2853",
+    "watch/416x496"
+  ],
+  "locales": [
+    "zh",
+    "zh-Hant",
+    "en",
+    "ja",
+    "ko",
+    "es",
+    "fr",
+    "de",
+    "it",
+    "pt-BR",
+    "ru",
+    "ar"
+  ],
+  "pageOrder": {
+    "phoneTabletDuo": [
+      "01-plan",
+      "02-recovery",
+      "03-training",
+      "04-diet",
+      "05-devices"
+    ],
+    "watch": [
+      "01-exercise-185",
+      "02-rest-160"
+    ]
+  },
+  "dependencies": [
+    "RealposterPNGexportwithcurrentcopy",
+    "Per-imagepixel/font/overflow/RTL/dimensionRGBinspectionandparentapproval",
+    "Anexplicitlyverified3.0.2draftscreen-targetwhichisnotpublished43",
+    "FinalimageSHA/order/locale/deviceacceptedmanifestfromparent"
+  ],
+  "forbidden": [
+    "No51binaryreupload;51alreadyVALIDperparent",
+    "Noformalreview/withdraw43/metadataorimagewriteonpublished43",
+    "NoDEPLOY/ads/purchase/contactthirdparty",
+    "No8838retry/alternateport/browserautomation/networkchanges",
+    "Nocredential/token/privatekeyreadsorJWTminting",
+    "NoresumingPAUSEDmassoautomationorfinish-releaseworkflow",
+    "NoclaimthatwritinghandoffmeansCodexaccepted",
+    "NoPNGsubstitutionfrom43orrawinnersasnewposters"
+  ],
+  "officialReadbackRequirements": [
+    "BeforeanyfutureuploadverifytargetversionID,state,localizationanddisplaytypeviaexistingsanctionedofficialsurface",
+    "OnlyacceptedImagesexactSHA,size,locale,sloteligible",
+    "Afteruploadreadbackeveryassetdelivery/state,sizeandorderedplacement;retainreceipt",
+    "Stoponmissingauth/tool,403,blockedactionorwrongtarget;donotusecookies/internalAPIworkarounds"
+  ],
+  "candidateImagesPendingParentFinalAcceptance": [
+    {
+      "locale": "zh",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "01-exercise-185.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/zh/01-exercise-185.png",
+      "sha256": "233e95ed1810cdee93e0837b217b602585c9bd76595d72e812acd6d2f827f050",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "3eda998d2b78bc4f4d677676210b9a516b4cb0d89e1ec88bf22f803371d83871",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "c8c2d486e8a7a8e2c7917ab2b53d108c7849e00004ed15ac1432062e92de3471"
+    },
+    {
+      "locale": "zh",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "02-rest-160.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/zh/02-rest-160.png",
+      "sha256": "7f533d08418b88bc49664a6743a20d61417d54523e98a0d72f1d210fb0a491f2",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "100224b3d772b0fc65c65460b331268d9657eb1612710c3ca15a2446d76f0ff8",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "86c478c91ed6c9d2589c68f27d9b7dd03aad33a046bcefd5a3854795dc30672a"
+    },
+    {
+      "locale": "en",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "01-exercise-185.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/en/01-exercise-185.png",
+      "sha256": "b80252913169d5589b7ee4b7e562914c479c29a2429c79f84ebf95e175c70e50",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "fd69b76aee4ad6b44ff08ca78b8348bd9f9995c96c534d928448c65ad13e13d3",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "9ba8a0f9f1e0f43a098c0e7296cba35cb36926e4cf33e0c8708ba560a0a097a8"
+    },
+    {
+      "locale": "en",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "02-rest-160.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/en/02-rest-160.png",
+      "sha256": "fbb603e4ce024ab57f6e57ef52c3ab3ef96729d3902fceb73eb21901269a364b",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "47f8ed657d0b7876219db61fe8c58792d4c13f31192eb40585a3302e2b893aea",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "b21d040ee2e2b7403f588a0af7dae545473b8b438616782cba511b388a766d0e"
+    },
+    {
+      "locale": "zh-Hant",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "01-exercise-185.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/zh-Hant/01-exercise-185.png",
+      "sha256": "5cc28178f03c4da10e613d745d3077bcaa4014d0db16ee876df045578686250d",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "1143b4c0c35f345a422c0a79d744cf73ca07ff088201adc25725b59c0660d14a",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "771910174d630443781e30035dbbd72458f2de562bc9312a4dd4dceee50f69c4"
+    },
+    {
+      "locale": "zh-Hant",
+      "device": "watch",
+      "dimensions": [
+        416,
+        496
+      ],
+      "name": "02-rest-160.png",
+      "path": "design/app-store-studio-2026-10-29/exports/candidates/pro-20261113/ios/watch/416x496/zh-Hant/02-rest-160.png",
+      "sha256": "daa9e257a2934e43673af1931eb6cc7db0af1572b8bdde0dc4927c62ee8495cd",
+      "mode": "RGB",
+      "provenance": "Authentic native Watch PNG, existing export Sharp flatten/removeAlpha encoding only. Source alpha is entirely255; RGB pixels byte-identical. No browser/DOM/poster rendering.",
+      "pixelsEdited": false,
+      "parentFinalUploadAcceptance": false,
+      "sourceSha256": "6e21f57095bd8fc50d99e995566a2f84e5d8f6fcfb99dfbe7dfbdd32d487e2ee",
+      "encodingOnly": true,
+      "alphaRemoved": true,
+      "nativeRgbSha256": "d59371790c4d8ef337e15aff29f64cbaa05fcbd3f4d8b63a9603ee46dfb47a60"
+    }
+  ]
+}

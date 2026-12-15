@@ -1,368 +1,488 @@
 import SwiftUI
+import StoreKit
 
-// Maso Pro 付费墙 — 外部 (Polar) 网页结账版.
-//
-// 为什么不是 Apple IAP: 账号身份签不了美国 Paid Apps 协议. 改走 Polar (merchant of record,
-// 代收税). 仅美区显示 (Epic v. Apple 判决后美区 app 内可放外链付费, 0 抽成); 其他区
-// isPro 恒 true, 根本不会弹这个墙 (见 UserSettings.isPro / showProUpsell).
-//
-// 流程:
-//   1. 选月/年档 → Continue → 打开该档 Polar checkout (Safari 外链).
-//   2. 结账成功 → Polar 回跳 /pro/return → 深链 maso://activate?key= 自动回 app 激活.
-//   3. 兜底: 「Enter code」手动输 Polar 邮件里的激活码 → Worker 校验 → 解锁.
-//   价格是外部定价, 硬编码显示 (非 StoreKit); 真值在 Polar product.
+enum PaywallContext { case upgrade, welcome, aiReminder }
+
+#if DEBUG
+private final class RestoreGate {
+    var released = false
+}
+
+/// Off unless `MASO_RESTORE_TRACE=1`. Release builds omit it.
+@Observable
+final class RestoreTrace {
+    static let shared = RestoreTrace()
+    var text = ""
+    var enabled: Bool { ProcessInfo.processInfo.environment["MASO_RESTORE_TRACE"] == "1" }
+    @MainActor func mark(_ stage: String) {
+        guard enabled else { return }
+        let line = String(format: "%.3f %@", Date().timeIntervalSince1970, stage)
+        text = text.isEmpty ? line : text + " | " + line
+        print("RESTORE_TRACE \(line)")
+    }
+    @MainActor static func mark(_ stage: String) { shared.mark(stage) }
+}
+#else
+enum RestoreTrace { static func mark(_ stage: String) {} }
+#endif
+
+/// Restores Claude Code's custom layout (f0ebc0e / 83277c3), with current
+/// StoreKit products, verified trial eligibility and the approved free/Pro split.
 struct PaywallScreen: View {
     @Environment(DataStore.self) private var data
+    @Environment(SubscriptionManager.self) private var subscriptions
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-
     var source: String = "unknown"
-
+    var context: PaywallContext = .upgrade
+    @State private var referralSheetShown = false
     @State private var selectedPlan: SubscriptionTier = .yearly
-    @State private var showConfirm: Bool = false
-    @State private var codeSheetShown: Bool = false
+    @State private var processing = false
+    #if DEBUG
+    /// Holds the real StoreKit restore until a debug test has observed the in-flight state.
+    @State private var restoreGate = RestoreGate()
+    #endif
+    private struct Notice { let message: String; var canRetry = false }
+    @State private var notice: Notice?
+    @State private var eligibleTrials: Set<String> = []
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var brandTitleSize = 32
 
     static let termsURL = URL(string: "https://wuyumo.github.io/Maso/terms.html")!
     static let privacyURL = URL(string: "https://wuyumo.github.io/Maso/privacy-policy.html")!
 
-    // 硬编码外部定价 (跟 Polar product 对齐). 仅美区显示 → 美元.
-    private static let monthlyPrice = "$4.99"
-    private static let yearlyPrice = "$29.99"
-
     var body: some View {
-        NavigationStack {
-            ZStack {
-                backgroundGradient.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 0) {
-                        heroSection.padding(.top, 8).padding(.bottom, 28)
-                        featureList.padding(.bottom, 32)
-                        planCards.padding(.bottom, 24)
-                        ctaButton.padding(.bottom, 16)
-                        footer.padding(.bottom, 24)
-                    }
-                    .padding(.horizontal, MasoMetrics.pagePaddingHorizontal)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .tint(MasoColor.text)
-        }
-        .preferredColorScheme(.dark)
-        .alert("You're now Maso Pro!", isPresented: $showConfirm) {
-            Button("Done") { dismiss() }
-        } message: {
-            Text("Enjoy unlimited plans, unlimited AI, and deep analytics. Welcome aboard.")
-        }
-        .sheet(isPresented: $codeSheetShown) {
-            ActivationCodeSheet(onActivated: {
-                codeSheetShown = false
-                showConfirm = true
-            })
-            .environment(data)
-        }
-        .task {
-            Analytics.shared.track("paywall_shown", ["source": .string(source)])
-        }
-    }
-
-    // MARK: - sections
-
-    private var backgroundGradient: some View {
-        ZStack {
-            Color.black
-            RadialGradient(
-                colors: [MasoColor.accent.opacity(0.18), .clear],
-                center: .init(x: 0.5, y: 0.12), startRadius: 20, endRadius: 320
-            )
-        }
-    }
-
-    private var heroSection: some View {
-        VStack(spacing: 16) {
-            MasoMarkIcon(color: MasoColor.accent)
-                .frame(width: 72, height: 72)
-            VStack(spacing: 6) {
-                Text("Maso Pro")
-                    .font(.system(size: 32, weight: .heavy))
-                    .foregroundStyle(MasoColor.text)
-                Text("Unlock your full training.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(MasoColor.textDim)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    // 卖点与真实 gate 一一对应 (不画饼): ①3-plan cap ②AI 每日额度 ③深度力量分析卡 (逐动作
-    // 1RM/e1RM/MEV·MAV) + 周报 AI 小结 ④逐肌恢复精度 (muscleDetailEnabled) ⑤自建动作. 原
-    // "Full history"(历史本就免费) / "Smart progression"(无 gate) / "Apple Health"(免费) 已移除.
-    private var featureList: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            FeatureRow(icon: "infinity", title: "Unlimited workout plans",
-                       desc: "No more 3-plan cap — build a plan for every split.")
-            FeatureRow(icon: "sparkles", title: "Unlimited AI coach",
-                       desc: "Generate and refine plans in chat with no daily limit.")
-            FeatureRow(icon: "chart.bar.xaxis", title: "Deep analytics",
-                       desc: "Per-lift 1RM trends, weak spots, and weekly AI summaries.")
-            FeatureRow(icon: "figure.run.circle", title: "Fine-grained recovery",
-                       desc: "Per-muscle recovery status, not just broad zones.")
-            FeatureRow(icon: "plus.app.fill", title: "Custom exercises",
-                       desc: "Add your own moves with notes and photos.")
-        }
-        .padding(.horizontal, 4)
-    }
-
-    private var planCards: some View {
-        HStack(spacing: 12) {
-            ExternalPlanCard(
-                label: "Monthly", price: Self.monthlyPrice, period: "/ month",
-                detail: "Billed monthly", badge: nil,
-                selected: selectedPlan == .monthly,
-                onTap: { selectedPlan = .monthly }
-            )
-            ExternalPlanCard(
-                label: "Yearly", price: Self.yearlyPrice, period: "/ year",
-                detail: "Best value", badge: "POPULAR",
-                selected: selectedPlan == .yearly,
-                onTap: { selectedPlan = .yearly }
-            )
-        }
-    }
-
-    private var ctaButton: some View {
-        Button(action: handleContinue) {
-            HStack(spacing: 8) {
-                Text("Continue")
-                    .font(.system(size: 16, weight: .heavy))
-                Image(systemName: "arrow.up.forward")
-                    .font(.system(size: 13, weight: .heavy))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(MasoColor.accent)
-            .foregroundStyle(.black)
-            .clipShape(Capsule())
-            .shadow(color: MasoColor.accent.opacity(0.35), radius: 18, y: 8)
-        }
-        .buttonStyle(.plain)
-        .disabled(checkoutURL(for: selectedPlan) == nil)
-        .opacity(checkoutURL(for: selectedPlan) == nil ? 0.6 : 1)
-    }
-
-    private var footer: some View {
-        VStack(spacing: 10) {
-            // 诚实说明: 结账在 Polar 网页 (非 Apple), recurring, 网页可管理.
-            Text(String(format: NSLocalizedString("Secure checkout on the web via Polar. %@ / %@, renews until cancelled — manage or cancel anytime on the Polar page.", comment: "external paywall disclaimer"),
-                        selectedPlan == .monthly ? Self.monthlyPrice : Self.yearlyPrice,
-                        NSLocalizedString(selectedPlan == .monthly ? "month" : "year", comment: "")))
-                .font(.system(size: 11))
-                .foregroundStyle(MasoColor.textFaint)
-                .multilineTextAlignment(.center)
-
-            HStack(spacing: 20) {
-                Button(action: { codeSheetShown = true }) {
-                    Text("Enter code")
-                }
-                Link("Terms", destination: Self.termsURL)
-                Link("Privacy", destination: Self.privacyURL)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(MasoColor.textDim)
-        }
-    }
-
-    // MARK: - Actions
-
-    /// 从 Info.plist 读该档的 Polar checkout 链接 (Polar 后台建 product 后填).
-    private func checkoutURL(for tier: SubscriptionTier) -> URL? {
-        let key = tier == .monthly ? "MasoCheckoutMonthlyURL" : "MasoCheckoutYearlyURL"
-        guard let s = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              !s.isEmpty, s.hasPrefix("http"), let u = URL(string: s) else { return nil }
-        return u
-    }
-
-    private func handleContinue() {
-        guard let url = checkoutURL(for: selectedPlan) else { return }
-        Analytics.shared.track("paywall_checkout_open", ["plan": .string(selectedPlan.rawValue)])
-        Haptics.tap()
-        openURL(url)   // Safari 外链 — 美区合规
-    }
-}
-
-// MARK: - 激活码 sheet
-
-private struct ActivationCodeSheet: View {
-    @Environment(DataStore.self) private var data
-    @Environment(\.dismiss) private var dismiss
-    var onActivated: () -> Void
-
-    @State private var code: String = ""
-    @State private var checking = false
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
+        AppNavigationStack {
             ZStack {
                 MasoColor.background.ignoresSafeArea()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Enter your activation code")
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundStyle(MasoColor.text)
-                    Text("After buying on the web, your code was emailed to you (and shown on the confirmation page). Paste it here to unlock Pro on this device.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(MasoColor.textDim)
-
-                    TextField("XXXX-XXXX-XXXX", text: $code)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.system(size: 16, weight: .semibold).monospaced())
-                        .padding(14)
-                        .background(MasoColor.surface, in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(MasoColor.text)
-
-                    if let error {
-                        Text(error)
-                            .font(.system(size: 12))
-                            .foregroundStyle(MasoColor.negative)
+                RadialGradient(colors: [MasoColor.accent.opacity(0.18), .clear],
+                               center: .init(x: 0.5, y: 0.1), startRadius: 20, endRadius: 340)
+                    .ignoresSafeArea().allowsHitTesting(false)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        marketingContent
+                        subscriptionOptions
+                            .padding(.top, 24)
+                        purchaseSection
+                        footer
                     }
-
-                    Button(action: activate) {
-                        HStack(spacing: 8) {
-                            if checking { ProgressView().tint(.black) }
-                            Text("Activate").font(.system(size: 16, weight: .heavy))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
-                        .background(MasoColor.accent)
-                        .foregroundStyle(.black)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(checking || code.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .opacity(code.trimmingCharacters(in: .whitespaces).isEmpty ? 0.6 : 1)
-
-                    Spacer()
+                    .padding(.horizontal, MasoMetrics.pagePaddingHorizontal)
+                    .padding(.top, 10).padding(.bottom, 24)
                 }
-                .padding(20)
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).accessibilityIdentifier("paywall.close")
                 }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .tint(MasoColor.text)
-    }
-
-    private func activate() {
-        error = nil
-        checking = true
-        Task {
-            do {
-                let ok = try await data.activatePolar(key: code)
-                checking = false
-                Analytics.shared.track("pro_activate_result", ["success": .bool(ok)])
-                if ok {
-                    Haptics.trainingComplete()
-                    dismiss()
-                    onActivated()
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) { restoreToolbarContent }
+                        .sharedBackgroundVisibility(.hidden)
                 } else {
-                    error = NSLocalizedString("That code isn't active yet. Double-check it, or try again in a moment.", comment: "")
+                    ToolbarItem(placement: .topBarTrailing) { restoreToolbarContent }
                 }
-            } catch {
-                checking = false
-                self.error = NSLocalizedString("Couldn't verify — check your connection and try again.", comment: "")
             }
         }
-    }
-}
-
-// MARK: - 小组件
-
-private struct FeatureRow: View {
-    let icon: String
-    let title: String
-    let desc: String
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(MasoColor.accent)
-                .frame(width: 30, height: 30)
-                .background(MasoColor.accent.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(LocalizedStringKey(title))
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(MasoColor.text)
-                Text(LocalizedStringKey(desc))
-                    .font(.system(size: 12))
-                    .foregroundStyle(MasoColor.textDim)
-                    .lineLimit(2)
+        .preferredColorScheme(.dark).tint(MasoColor.text)
+        .presentationDetents([.large])
+        .accessibilityIdentifier("paywall.screen")
+        .overlay(alignment: .bottom) { restoreReleaseControl }
+        #if DEBUG
+        .overlay(alignment: .top) {
+            if RestoreTrace.shared.enabled {
+                Text(RestoreTrace.shared.text)
+                    .font(.caption2)
+                    .accessibilityIdentifier("paywall.restore.trace")
             }
         }
+        #endif
+        .sheet(isPresented: $referralSheetShown) { ReferralCodeSheet() }
+        .alert("Masso Pro", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } }), presenting: notice) { item in
+            if item.canRetry {
+                Button("Try again") { Task { await loadSubscriptionOptions() } }
+                Button("Not now", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: { item in Text(item.message) }
+        .onChange(of: subscriptions.lastError) { _, error in
+            if let error {
+                notice = Notice(message: error)
+                subscriptions.lastError = nil
+            }
+        }
+        .onChange(of: data.settings.isPro) { _, active in if active { dismiss() } }
+        .task {
+            Analytics.shared.track("paywall_shown", ["source": .string(source)])
+            if availableProducts.isEmpty { await loadSubscriptionOptions() }
+            else { await refreshTrialEligibility() }
+        }
+        .task(id: subscriptions.products.map(\.id)) { await refreshTrialEligibility() }
     }
-}
 
-private struct ExternalPlanCard: View {
-    let label: String
-    let price: String
-    let period: String
-    let detail: String
-    let badge: String?
-    let selected: Bool
-    let onTap: () -> Void
+    private var restoreToolbarContent: some View {
+                    ZStack {
+                        Button(action: restorePurchases) {
+                            restorePurchaseLabel.opacity(processing ? 0 : 1)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(processing)
+                        .accessibilityLabel(Text("Restore Purchase"))
+                        .accessibilityValue(processing ? "busy" : "idle")
+                        .accessibilityShowsLargeContentViewer { Text("Restore Purchase") }
+                        .accessibilityIdentifier("paywall.restore")
+                        if processing {
+                            ProgressView()
+                                .frame(minWidth: 44, minHeight: 44)
+                                .allowsHitTesting(false)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityIdentifier("paywall.restore.progress")
+                                .accessibilityLabel("Restoring")
+                                .accessibilityAddTraits(.updatesFrequently)
+                        }
+                    }
+    }
 
-    var body: some View {
-        Button(action: onTap) {
+    private var marketingContent: some View {
+        VStack(alignment: .leading, spacing: 32) {
             VStack(spacing: 6) {
-                Text(LocalizedStringKey(label))
-                    .font(.system(size: 11, weight: .bold)).tracking(1)
-                    .textCase(.uppercase)
-                    .foregroundStyle(selected ? MasoColor.accent : MasoColor.textDim)
-                Text(price)
-                    .font(.system(size: 18, weight: .heavy))
-                    .foregroundStyle(MasoColor.text)
-                    .minimumScaleFactor(0.6).lineLimit(1)
-                Text(LocalizedStringKey(period))
-                    .font(.system(size: 10))
-                    .foregroundStyle(MasoColor.textDim)
-                Text(LocalizedStringKey(detail))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(selected ? MasoColor.accent : MasoColor.textFaint)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-            }
-            .padding(.vertical, 14).padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
-            .background(MasoColor.surface)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(selected ? MasoColor.accent : Color.white.opacity(0.06), lineWidth: selected ? 2 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(alignment: .top) {
-                if let badge {
-                    Text(LocalizedStringKey(badge))
-                        .font(.system(size: 9, weight: .heavy)).tracking(1)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(MasoColor.accent)
-                        .clipShape(Capsule())
-                        .offset(y: -9)
-                }
+                MasoMarkIcon(color: MasoColor.accent).frame(width: 64, height: 64)
+                    .accessibilityIdentifier("paywall.brand-logo")
+                    .environment(\.layoutDirection, .leftToRight)
+                Text("Masso Pro").font(.system(size: brandTitleSize, weight: .heavy))
+            }.frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 12) {
+                benefit("Keep adapting with AI Coach", detail: "Adjust workouts around your time and equipment.", icon: "rectangle.stack", id: "plans")
+                benefit("See progress and recovery", detail: "Lift trends and per-muscle recovery estimates.", icon: "chart.xyaxis.line", id: "progress")
+                benefit("More room for your training", detail: "Save more plans and create more exercises.", icon: "figure.strengthtraining.traditional", id: "recovery")
             }
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func benefit(_ title: LocalizedStringKey, detail: LocalizedStringKey, icon: String, id: String) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment:.leading,spacing:8)) : AnyLayout(HStackLayout(alignment:.top,spacing:12))
+        return layout {
+            Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(MasoColor.accent)
+                .frame(width: 34, height: 34)
+                .background(MasoColor.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                    .accessibilityIdentifier("paywall.benefit." + id)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private var subscriptionOptions: some View {
+        if availableProducts.isEmpty {
+            if subscriptions.isLoadingProducts || !subscriptions.hasLoadedProducts {
+                ProgressView().accessibilityLabel("Loading price…")
+            } else {
+                Button { Task { await loadSubscriptionOptions() } } label: {
+                    Text("Try again")
+                        .font(.body.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(MasoColor.accent)
+                .accessibilityIdentifier("paywall.retry")
+            }
+        } else {
+            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            layout {
+                ForEach(availableProducts, id: \.id) { product in planCard(product) }
+            }
+        }
+    }
+
+    private var availableProducts: [Product] {
+        subscriptions.products.filter { SubscriptionManager.subscriptionProductIDs.contains($0.id) }
+    }
+
+    private var selectedProduct: Product? {
+        subscriptions.product(for: selectedPlan) ?? availableProducts.first
+    }
+
+    private func planCard(_ product: Product) -> some View {
+        let yearly = product.id == SubscriptionManager.yearlyProductID
+        let selected = product.id == selectedProduct?.id
+        return Button {
+            selectedPlan = yearly ? .yearly : .monthly
+            Haptics.tap()
+        } label: {
+            ZStack(alignment: .topLeading) {
+                // Match the tallest visible card, including only its actual disclosure.
+                ForEach(availableProducts, id: \.id) { candidate in
+                    planCardContent(candidate, selected: candidate.id == selectedProduct?.id,
+                                    hasTrial: trialDays(for: candidate) == 7)
+                        .hidden().accessibilityHidden(true)
+                }
+                planCardContent(product, selected: selected, hasTrial: trialDays(for: product) == 7)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(MasoColor.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16)
+                .stroke(selected ? MasoColor.accent : MasoColor.borderSoft, lineWidth: selected ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain).disabled(processing)
+        .accessibilityIdentifier("paywall.plan.\(yearly ? "yearly" : "monthly")")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func planCardContent(_ product: Product, selected: Bool, hasTrial: Bool) -> some View {
+        let yearly = product.id == SubscriptionManager.yearlyProductID
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top) {
+                Text(LocalizedStringKey(yearly ? "Yearly" : "Monthly")).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 2)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? MasoColor.accent : MasoColor.textDim)
+            }
+            Text(product.displayPrice).font(.title2.weight(.bold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(LocalizedStringKey(yearly ? "Billed yearly" : "Billed monthly"))
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if selected {
+                Text(disclosure(for: product, hasTrial: hasTrial)).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("paywall.renewal")
+            }
+        }
+    }
+
+    private var purchaseSection: some View {
+        VStack(spacing: 14) {
+            if let product = selectedProduct {
+                Button {
+                    guard !processing else { return }
+                    processing = true
+                    Task {
+                        let purchased = await subscriptions.purchase(product)
+                        processing = false
+                        if purchased { dismiss() }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        if processing { ProgressView().tint(.black) }
+                        Text(purchaseTitle).font(.body.weight(.semibold)).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 17)
+                    .background(MasoColor.accent, in: Capsule()).foregroundStyle(.black)
+                }
+                .buttonStyle(.plain).disabled(processing)
+                .accessibilityIdentifier("paywall.purchase")
+            }
+            Button { referralSheetShown = true } label: {
+                Text("Have a referral code?").fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(MasoColor.text)
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("paywall.referral")
+            if context == .aiReminder {
+                Text("AI access on this device")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private var purchaseTitle: String {
+        guard let product = selectedProduct else { return NSLocalizedString(subscriptions.hasLoadedProducts ? "Subscribe" : "Loading price…", comment: "") }
+        return NSLocalizedString(trialDays(for: product) == 7 ? "Start 7-day free trial" : "Subscribe", comment: "")
+    }
+
+    private var restorePurchaseLabel: some View {
+        Text("Restore Purchase")
+            .font(.body)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .allowsTightening(true)
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 150 : 210,
+                   minHeight: 44, alignment: .trailing)
+    }
+
+    private func restorePurchases() {
+        guard !processing else { return }
+        processing = true
+        #if DEBUG
+        let gate = restoreGate
+        gate.released = false
+        #endif
+        Task {
+            defer {
+                processing = false
+                RestoreTrace.mark("paywall.processing.cleared")
+            }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["MASO_RESTORE_HOLD"] == "1" {
+                RestoreTrace.mark("paywall.gate.wait")
+                while !gate.released {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                RestoreTrace.mark("paywall.gate.released")
+            }
+            #endif
+            RestoreTrace.mark("paywall.restore.call")
+            await subscriptions.restore()
+            if let error = subscriptions.lastError {
+                notice = Notice(message: error)
+                subscriptions.lastError = nil
+                RestoreTrace.mark("paywall.notice:\(error)")
+            } else {
+                RestoreTrace.mark("paywall.notice:none")
+            }
+            if data.settings.isPro {
+                RestoreTrace.mark("paywall.dismiss.pro")
+                dismiss()
+            }
+        }
+    }
+
+    @ViewBuilder private var restoreReleaseControl: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MASO_RESTORE_HOLD"] == "1", processing {
+            Button("Finish restore") { restoreGate.released = true }
+                .accessibilityIdentifier("paywall.restore.release")
+        }
+        #else
+        EmptyView()
+        #endif
+    }
+
+    private var footer: some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:22) { legalLinks }.fixedSize(horizontal:true,vertical:true)
+            VStack(spacing:4) { legalLinks }
+        }.font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var legalLinks: some View {
+        Link("Terms",destination:Self.termsURL).fixedSize(horizontal:true,vertical:true).frame(minHeight:44).accessibilityIdentifier("paywall.terms")
+        Link("Privacy",destination:Self.privacyURL).fixedSize(horizontal:true,vertical:true).frame(minHeight:44).accessibilityIdentifier("paywall.privacy")
+    }
+
+    private func loadSubscriptionOptions() async {
+        await subscriptions.loadProducts()
+        guard !Task.isCancelled else { return }
+        await refreshTrialEligibility()
+        guard !Task.isCancelled, !data.settings.isPro else { return }
+        if availableProducts.isEmpty && notice == nil {
+            notice = Notice(message: NSLocalizedString("Subscription options are unavailable right now", comment: ""), canRetry: true)
+        } else if !availableProducts.isEmpty && notice?.canRetry == true {
+            notice = nil
+        }
+    }
+
+    private func refreshTrialEligibility() async {
+        var eligible: Set<String> = []
+        for tier in [SubscriptionTier.monthly, .yearly] {
+            if await subscriptions.isEligibleForIntroOffer(tier), let product = subscriptions.product(for: tier) {
+                eligible.insert(product.id)
+            }
+        }
+        eligibleTrials = eligible
+    }
+
+    private func trialDays(for product: Product) -> Int? {
+        guard eligibleTrials.contains(product.id), let offer = product.subscription?.introductoryOffer,
+              offer.paymentMode == .freeTrial else { return nil }
+        switch offer.period.unit {
+        case .day: return offer.period.value * offer.periodCount
+        case .week: return offer.period.value * offer.periodCount * 7
+        default: return nil
+        }
+    }
+
+    private func disclosure(for product: Product, hasTrial: Bool) -> String {
+        let yearly = product.id == SubscriptionManager.yearlyProductID
+        let key: String
+        if hasTrial {
+            key = yearly
+                ? "7 days free, then renews yearly at the price above until cancelled."
+                : "7 days free, then renews monthly at the price above until cancelled."
+        } else {
+            key = yearly
+                ? "Renews yearly at the price above until cancelled."
+                : "Renews monthly at the price above until cancelled."
+        }
+        return NSLocalizedString(key, comment: "renewal at the main price in the same subscription card")
+    }
+
+}
+
+struct ReferralCodeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SubscriptionManager.self) private var subscriptions
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var code = ""
+    @State private var loading = false
+    @State private var offer: PartnerReferral.Offer?
+    @State private var failed = false
+    @State private var redemptionShown = false
+    @State private var redemptionFailed = false
+    @State private var codeCopied = false
+    var body: some View {
+        AppNavigationStack {
+            Form {
+                Section {
+                    TextField("Referral code", text: $code)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .onChange(of: code) { _, _ in offer = nil; failed = false; codeCopied = false; redemptionFailed = false }
+                        .accessibilityIdentifier("referral.code")
+                    Button("Check referral code") {
+                        loading = true; failed = false
+                        Task {
+                            do { offer = try await PartnerReferral.claim(code) }
+                            catch { failed = true }
+                            loading = false
+                        }
+                    }.disabled(loading || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .tint(MasoColor.accent)
+                    .accessibilityIdentifier("referral.check")
+                    if loading { ProgressView() }
+                } footer: {
+                    Text("Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared.")
+                }
+                if failed { Section { Text("Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later.").foregroundStyle(.secondary) } }
+                if let offer {
+                    Section {
+                        Text(offer.code).font(.headline)
+                        Button("Copy code and redeem with Apple") {
+                            UIPasteboard.general.string = offer.code
+                            codeCopied = true
+                            redemptionFailed = false
+                            redemptionShown = true
+                        }
+                            .accessibilityIdentifier("referral.redeem")
+                        if redemptionFailed {
+                            Text("Apple’s redemption sheet couldn’t open. Please try again.").foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        if codeCopied { Text("Your code is copied. Paste it into Apple’s redemption sheet if asked.") }
+                        Text("Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription.")
+                    }
+                }
+            }
+            .navigationTitle("Referral code").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("referral.close") } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await subscriptions.refreshEntitlements() } }
+            }
+            .offerCodeRedemption(isPresented: $redemptionShown) { result in
+                if case .failure(let error) = result { redemptionFailed = !PartnerReferral.isCancellation(error) }
+                Task { await subscriptions.refreshEntitlements() }
+            }
+        }
     }
 }
 
-#Preview {
-    PaywallScreen()
-        .environment(DataStore.makeMock())
-}
+

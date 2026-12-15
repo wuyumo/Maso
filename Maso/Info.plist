@@ -16,13 +16,23 @@
 	<array>
 		<string>en</string>
 		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>es</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>it</string>
+		<string>pt-BR</string>
+		<string>ru</string>
+		<string>ar</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.8</string>
+	<string>3.0.3</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -37,7 +47,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>29</string>
+	<string>56</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>MasoAIProxyFallbackURL</key>
@@ -51,13 +61,15 @@
 	<key>MasoClientToken</key>
 	<string>$(MASO_CLIENT_TOKEN)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Masso uses the camera so you can add a selfie to your shareable workout summary.</string>
+	<string>Masso uses the camera for workout sharing, body photos for AI training suggestions, and meal photos you choose to analyze for nutrition tracking. You can also turn on an on-device camera view during a workout. That video stays on this iPhone.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Masso reads your recent workouts from Apple Health to avoid double-counting sessions you already recorded on Apple Watch.</string>
+	<string>Masso reads weight, height, steps, energy, sleep, workouts and workout heart rate from Apple Health for your profile, local reports and personal rest reminders.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Masso saves your completed workouts to Apple Fitness so they appear in your Activity rings and Health timeline.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Masso reads a photo you pick from your library so you can add it to your shareable workout summary.</string>
+	<string>Masso uses photos you choose for workout sharing and AI training suggestions.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Masso saves a workout video to your photo library when you choose Save Video.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -67,18 +79,64 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>play.fill</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Start workout</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.yumowu.maso.quickAction.workout</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>fork.knife</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Add meal</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.yumowu.maso.quickAction.addMeal</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>figure.strengthtraining.traditional</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Free workout</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.yumowu.maso.quickAction.freeWorkout</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>bubble.left.and.bubble.right</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>AI Coach</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.yumowu.maso.quickAction.coach</string>
+		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
 		<string>launchBackground</string>
 	</dict>
 	<key>UIRequiresFullScreen</key>
-	<true/>
+	<false/>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
