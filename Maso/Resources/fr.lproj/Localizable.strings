@@ -2457,6 +2457,10 @@
 "Redeem with Apple" = "Utiliser avec Apple";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "La vérification associe votre parrain et transmet à Masso un identifiant anonyme et les transactions d’abonnement pour calculer les commissions. Aucune donnée de santé ou d’entraînement n’est partagée.";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "Impossible de vérifier ce code. Il est peut-être indisponible, déjà associé, ou le service est hors ligne. Réessayez plus tard.";
+"This device is already bound to another referral code and can’t switch." = "Cet appareil est déjà associé à un autre code de parrainage et ne peut pas en changer.";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "Cette association de parrainage a expiré et ne peut plus être utilisée pour une offre.";
+"This referral code is invalid or no longer available." = "Ce code de parrainage est invalide ou n’est plus disponible.";
+"Too many attempts. Please try again later." = "Trop de tentatives. Réessayez plus tard.";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "Apple confirme votre éligibilité, le prix réel, l’essai et les conditions de renouvellement. La réduction s’applique après confirmation de l’utilisation par Apple. Cette offre concerne l’abonnement annuel.";
 
 /* Personal working-load relationships */

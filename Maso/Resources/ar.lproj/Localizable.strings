@@ -2457,6 +2457,10 @@
 "Redeem with Apple" = "الاسترداد عبر Apple";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "يؤدي التحقق إلى ربط الإحالة ومشاركة معرّف مجهول ومعاملات الاشتراك مع Masso لحساب العمولات. لا تتم مشاركة بيانات الصحة أو التدريب.";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "تعذّر التحقق من الرمز. قد يكون غير متاح أو مرتبطًا مسبقًا أو الخدمة غير متصلة. حاول لاحقًا.";
+"This device is already bound to another referral code and can’t switch." = "هذا الجهاز مرتبط مسبقًا برمز إحالة آخر ولا يمكن تغييره.";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "انتهت صلاحية ربط الإحالة هذا ولم يعد بالإمكان استخدامه لاسترداد العرض.";
+"This referral code is invalid or no longer available." = "رمز الإحالة هذا غير صالح أو لم يعد متاحًا.";
+"Too many attempts. Please try again later." = "محاولات كثيرة جدًا. حاول لاحقًا.";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "تؤكد Apple الأهلية والسعر الفعلي وشروط التجربة والتجديد. لا يصبح الخصم فعالًا إلا بعد تأكيد Apple للاسترداد. يسري العرض على الاشتراك السنوي.";
 
 /* Personal working-load relationships */

@@ -21,6 +21,23 @@ final class SubscriptionTests: XCTestCase {
         }
     }
 
+    func testReferralClaimFailureMessageUsesSpecificKnownCodes() {
+        let bound = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(409, "referral_already_bound"))
+        XCTAssertEqual(bound, NSLocalizedString("This device is already bound to another referral code and can’t switch.", comment: "Partner referral claim failure"))
+        let expired = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(409, "referral_expired"))
+        XCTAssertEqual(expired, NSLocalizedString("This referral binding has expired. You can’t use it to redeem an offer anymore.", comment: "Partner referral claim failure"))
+        let unavailable = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(404, "code_unavailable"))
+        XCTAssertEqual(unavailable, NSLocalizedString("This referral code is invalid or no longer available.", comment: "Partner referral claim failure"))
+        let invalid = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(400, "invalid_code"))
+        XCTAssertEqual(invalid, unavailable)
+        let limited = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(429, "rate_limited"))
+        XCTAssertEqual(limited, NSLocalizedString("Too many attempts. Please try again later.", comment: "Partner referral claim failure"))
+        let generic = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.service(503, "service_unavailable"))
+        XCTAssertEqual(generic, NSLocalizedString("Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later.", comment: "Partner referral claim failure"))
+        let identity = PartnerReferral.claimFailureMessage(for: PartnerReferral.Failure.identity)
+        XCTAssertEqual(identity, generic)
+    }
+
     func testReferralDiagnosticDoesNotEchoResponseOrCredentials() {
         XCTAssertEqual(PartnerReferral.diagnostic(for: URLError(.cannotFindHost)), "referral: NSURLErrorDomain -1003")
         XCTAssertEqual(PartnerReferral.diagnostic(for: PartnerReferral.Failure.keychain(-25299)), "referral: keychain -25299")

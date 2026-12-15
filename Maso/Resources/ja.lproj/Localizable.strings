@@ -2457,6 +2457,10 @@
 "Redeem with Apple" = "Appleで引き換える";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "コードの確認により紹介元が登録され、紹介報酬の集計用に匿名IDとサブスクリプション取引がMassoに送信されます。健康・トレーニングデータは共有されません。";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "コードを確認できません。無効、登録済み、またはサービスがオフラインの可能性があります。後でもう一度お試しください。";
+"This device is already bound to another referral code and can’t switch." = "このデバイスは別の紹介コードに既に紐づいており、変更できません。";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "この紹介の紐づけは期限切れのため、特典の引き換えに使えません。";
+"This referral code is invalid or no longer available." = "この紹介コードは無効か、利用できなくなっています。";
+"Too many attempts. Please try again later." = "試行回数が多すぎます。しばらくしてからもう一度お試しください。";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "利用資格、実際の価格、体験期間、更新条件はAppleが確認します。Appleが引き換えを確認してから割引が適用されます。この特典は年間プランが対象です。";
 
 /* Personal working-load relationships */

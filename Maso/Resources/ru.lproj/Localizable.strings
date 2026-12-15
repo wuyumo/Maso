@@ -2457,6 +2457,10 @@
 "Redeem with Apple" = "Активировать через Apple";
 "Checking a code binds your referral and shares an anonymous identifier and subscription transactions with Masso for referral accounting. Your health and training data are not shared." = "Проверка закрепит источник рекомендации и передаст Masso анонимный идентификатор и транзакции подписки для расчёта вознаграждений. Данные о здоровье и тренировках не передаются.";
 "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later." = "Не удалось проверить код. Возможно, он недоступен, уже привязан или сервис не работает. Повторите позже.";
+"This device is already bound to another referral code and can’t switch." = "Это устройство уже привязано к другому реферальному коду, сменить его нельзя.";
+"This referral binding has expired. You can’t use it to redeem an offer anymore." = "Срок этой реферальной привязки истёк, предложение больше нельзя активировать.";
+"This referral code is invalid or no longer available." = "Этот реферальный код недействителен или больше недоступен.";
+"Too many attempts. Please try again later." = "Слишком много попыток. Повторите позже.";
 "Apple confirms eligibility, the actual price, trial and renewal terms. Your discount is active only after Apple confirms redemption. This offer applies to the annual subscription." = "Apple подтверждает доступность, фактическую цену, пробный период и условия продления. Скидка действует только после подтверждения активации Apple. Предложение относится к годовой подписке.";
 
 /* Personal working-load relationships */

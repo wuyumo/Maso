@@ -349,6 +349,28 @@ enum PartnerReferral {
         case service(Int, String)
     }
 
+    /// User-facing claim error. Known service codes stay specific; anything else stays generic.
+    static func claimFailureMessage(for error: Error) -> String {
+        let key: String
+        if case let Failure.service(_, code) = error {
+            switch code {
+            case "referral_already_bound":
+                key = "This device is already bound to another referral code and can’t switch."
+            case "referral_expired":
+                key = "This referral binding has expired. You can’t use it to redeem an offer anymore."
+            case "invalid_code", "code_unavailable":
+                key = "This referral code is invalid or no longer available."
+            case "rate_limited":
+                key = "Too many attempts. Please try again later."
+            default:
+                key = "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later."
+            }
+        } else {
+            key = "Couldn’t check this code. It may be unavailable, already bound, or the service may be offline. Try again later."
+        }
+        return NSLocalizedString(key, comment: "Partner referral claim failure")
+    }
+
     /// Diagnostics contain only a stage/status, never credentials, codes or response bodies.
     static func diagnostic(for error: Error) -> String {
         if let failure = error as? Failure {
