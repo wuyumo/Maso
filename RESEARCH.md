@@ -1,6 +1,6 @@
 # 健身素材库调研
 
-调研目的:给 Maso iOS 加入真实动作图片 / 动画 / 3D 模型,替换现在的 category 渐变占位。
+调研目的:给 Masso iOS 加入真实动作图片 / 动画 / 3D 模型,替换现在的 category 渐变占位。
 
 调研时间:2026-05-15
 调研范围:开源数据集、动画运行时、3D 解剖模型。
@@ -26,7 +26,7 @@
 
 **为什么推荐**:
 - License 最干净 — App Store 提交、付费版、再分发都没问题
-- 已被 web 端 Maso 验证过(`ExerciseImage.tsx` 双帧 cross-fade 就是接这个)
+- 已被 web 端 Masso 验证过(`ExerciseImage.tsx` 双帧 cross-fade 就是接这个)
 - iOS 接入零门槛 — `AsyncImage` + `TimelineView` 切两帧即可
 
 ---
@@ -44,7 +44,7 @@
 | 中文 | ❌ |
 | 接入方式 | 自建 API 或用 ascendapi.com 商业 tier |
 
-**License 详解**:AGPL 即使 iOS app 用网络方式调用都触发开源义务(比标准 GPL 还严)。如果 Maso 计划商业化或保持闭源,**不能用**。如果 Maso 永远开源,可以用,但生态注意。
+**License 详解**:AGPL 即使 iOS app 用网络方式调用都触发开源义务(比标准 GPL 还严)。如果 Masso 计划商业化或保持闭源,**不能用**。如果 Masso 永远开源,可以用,但生态注意。
 
 > 选这个的唯一理由是 11,000+ 这个数据量太诱人。但 800 个对健身 app 已经足够 — 大多数训练计划反复用 30-50 个核心动作。
 
@@ -71,7 +71,7 @@
 
 ## 2. 动画运行时
 
-### ⭐ 推荐:Rive(对 Maso 的"训练时优先"理念最对路)
+### ⭐ 推荐:Rive(对 Masso 的"训练时优先"理念最对路)
 
 | 项 | 内容 |
 |---|---|
@@ -87,7 +87,7 @@
 | 编辑器 | rive.app 自带(网页 + 桌面端),学习曲线略陡 |
 | 价格 | 编辑器 / 运行时免费;商业模板付费 |
 
-**为什么对 Maso 合适**:
+**为什么对 Masso 合适**:
 - 训练播放器的"组完成 ✓"、"休息倒计时"、"PR 触发小高亮"这些状态切换,用 Rive state machine 一个文件搞定,不用代码维护多套动画
 - 计时倒计时是数据驱动的 → 数据绑定能力直接派上用场
 - 60 FPS 在训练时屏幕上更舒服(手抖、出汗状态下流畅度感知更明显)
@@ -115,7 +115,7 @@
 - 主要做"装饰性"动画(欢迎页、空状态),不需要响应数据
 - 想拿 LottieFiles 现成包
 
-**Maso 现实选择**:
+**Masso 现实选择**:
 - 如果只是为了**给训练完成屏 / Onboarding 加几个动画**,Lottie 够用且 LottieFiles 有现成包
 - 如果想做**真正的交互式数据动画**(训练时实时反馈),选 Rive
 
@@ -123,7 +123,7 @@
 
 ### 第三选项:SwiftUI 内建动画
 
-不依赖外部 lib — `withAnimation`、`TimelineView`、`Canvas` 已经能做不少东西。Maso 当前的 BodyHint 就是纯 SwiftUI Canvas。
+不依赖外部 lib — `withAnimation`、`TimelineView`、`Canvas` 已经能做不少东西。Masso 当前的 BodyHint 就是纯 SwiftUI Canvas。
 
 **适用**:
 - 极简动画(透明度、缩放、位移)
@@ -193,7 +193,7 @@
 | **SceneKit**(iOS 8+,老但稳) | `SCNView` + `SCNScene` | ⭐⭐ |
 | **Quick Look 3D**(零代码) | `.usdz` 文件直接 `ARQuickLookView` 即可旋转预览 | ⭐(最简) |
 
-对 Maso 来说,**Quick Look 3D 看肌肉**就足够 90% 的场景 — 用户点一下进入全屏 3D 视图,旋转看肌肉。**RealityView** 适合做内嵌的"今日肌群"动效。
+对 Masso 来说,**Quick Look 3D 看肌肉**就足够 90% 的场景 — 用户点一下进入全屏 3D 视图,旋转看肌肉。**RealityView** 适合做内嵌的"今日肌群"动效。
 
 ---
 

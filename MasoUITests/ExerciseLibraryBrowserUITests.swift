@@ -537,6 +537,35 @@ final class TrainingRefinementsUITests: XCTestCase {
         }
     }
 
+    func testDietAndSleepSettingsSheetsTurnTheirModulesOff() {
+        for (scene, preferencesLabel, toggleLabel) in [
+            ("diet-targets", "Diet preferences", "Show Diet"),
+            ("sleep-screen", "Sleep preferences", "Show Sleep")
+        ] {
+            let app = launch(scene, language: "en")
+            let preferences = app.buttons[preferencesLabel]
+            XCTAssertTrue(preferences.waitForExistence(timeout: 15))
+            preferences.tap()
+            let toggle = app.switches[toggleLabel]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            if toggle.value as? String == "1" {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            }
+            let off = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in toggle.value as? String == "0" }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
+            app.buttons["Save"].tap()
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
+            preferences.tap()
+            let reopened = app.switches[toggleLabel]
+            XCTAssertTrue(reopened.waitForExistence(timeout: 8))
+            XCTAssertEqual(reopened.value as? String, "0")
+            reopened.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            let on = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in reopened.value as? String == "1" }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 5), .completed)
+            app.buttons["Save"].tap()
+            app.terminate()
+        }
+    }
     func testHealthBodyReferenceAndProfileAdoptionAcrossLanguages() {
         for language in ["en", "zh-Hans", "ar"] {
             let app = launch("diet-health", language: language)

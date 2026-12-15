@@ -140,6 +140,10 @@ struct PlanPlayerScreen: View {
     @StateObject private var coachingCamera = CoachingCameraController()
     @State private var formEngine = FormCueEngine()
     @State private var repCounter = CoachingRepCounter()
+    @State private var repLedger = CoachingRepCommitLedger()
+    @State private var speechGate = CoachingNumberSpeechGate()
+    @State private var lastPoseGeneration = 0
+    @State private var lastPoseFacing: CoachingCameraFacing? = nil
     @State private var voiceCoach = CoachingVoiceCoach()
     @State private var cameraGuidance: String?
     @State private var repPolicy = CoachingAutoCompletePolicy()
@@ -622,7 +626,10 @@ struct PlanPlayerScreen: View {
         }
         .onChange(of: store.session?.playing) { _, playing in
             guard let playing else { return }
-            if !playing { CoachingWorkoutFootage.shared.note(kind: .pause, title: "", setNumber: nil) }
+            if !playing {
+                CoachingWorkoutFootage.shared.note(kind: .pause, title: "", setNumber: nil)
+                if PullUpCountingV2Switch.isEnabled() { cancelHalfRepPreservingCount() }
+            }
         }
         .onChange(of: store.session?.completedSets.count) { old, count in
             guard let count, let old else { return }
@@ -947,6 +954,9 @@ struct PlanPlayerScreen: View {
             }
             stopWorkoutRecording()
             coachingCamera.stop()
+            if PullUpCountingV2Switch.isEnabled() {
+                recordSpeechTrace(speechGate.reset(reason: .staleSet))
+            }
             SpeechManager.shared.stop()
         }
         .onChange(of: data.settings.isCameraCoachingEnabled) { _, _ in
@@ -978,17 +988,40 @@ struct PlanPlayerScreen: View {
         .onChange(of: playlistExpanded) { _, _ in syncCoachingCamera() }
         .onChange(of: youtubeExerciseID) { _, _ in syncCoachingCamera() }
         .onChange(of: coachingCamera.joints) { _, _ in
-            evaluateFormCue()
-            observeCameraReps()
+            if !PullUpCountingV2Switch.isEnabled() {
+                observeCameraReps(freshPose: true)
+            }
         }
-        .onChange(of: coachingCamera.personCount) { _, _ in observeCameraReps() }
+        .onChange(of: coachingCamera.personCount) { _, count in
+            if count != 1 {
+                visibleFormCue = nil
+                formEngine.clearPending()
+            }
+            if !PullUpCountingV2Switch.isEnabled() {
+                observeCameraReps()
+            }
+        }
+        .onChange(of: coachingCamera.poseSample.sequence) { _, _ in
+            if PullUpCountingV2Switch.isEnabled() {
+                let sample = coachingCamera.poseSample
+                if let previousFacing = lastPoseFacing,
+                   lastPoseGeneration != sample.generation || previousFacing != sample.facing {
+                    cancelHalfRepPreservingCount()
+                }
+                lastPoseGeneration = sample.generation
+                lastPoseFacing = sample.facing
+                observeCameraReps(freshPose: true, sample: sample)
+            }
+        }
         .task(id: cameraSetKey) {
-            offerExerciseGuidance()
             resetRepTracking()
+            offerExerciseGuidance()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 if Task.isCancelled { return }
-                observeCameraReps()
+                if !PullUpCountingV2Switch.isEnabled() {
+                    observeCameraReps()
+                }
             }
         }
         .onChange(of: coachingCamera.clipFinishToken) { _, _ in
@@ -997,6 +1030,7 @@ struct PlanPlayerScreen: View {
         .task(id: formCueToken) {
             guard formCueToken > 0 else { return }
             try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
             visibleFormCue = nil
         }
         .sheet(item: $clipToPlay) { CoachingClipPlayer(url: $0.url) }
@@ -1113,32 +1147,10 @@ struct PlanPlayerScreen: View {
         let cue = CoachingCueCatalog.startCue(
             exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern,
             languageCode: LanguageManager.currentLanguageCode)
-        guard let scheduled = CoachingExerciseGuidance.firstSet(
-            exerciseID: exercise.id, cue: cue, alreadySpoken: guidedExerciseIDs,
-            muted: data.settings.isCameraCoachSpeechMuted) else { return }
-        guidedExerciseIDs = scheduled.spoken
-        cameraGuidance = scheduled.tip.text
-        guard scheduled.tip.speaks else { return }
-        SpeechManager.shared.speakCoach(
-            text: scheduled.tip.text,
-            voiceIdentifier: data.settings.cameraCoachVoiceIdentifier,
-            locale: SpeechManager.mapToVoiceLocale(LanguageManager.currentLanguageCode),
-            source: "camera-guide-\(exercise.id)")
-    }
-
-    private func evaluateFormCue() {
-        guard let seg = store.currentSegment, cameraCoachingStageOn(seg),
-              case .exercise(let exercise, _, _, _, _, _, _) = seg.kind else {
-            if store.currentSegment?.isExercise != true { visibleFormCue = nil }
-            return
-        }
-        let movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
-        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
-        guard let cue = formEngine.evaluate(
-            movement: movement, facing: coachingCamera.facing, frame: frame,
-            now: Date(), languageCode: LanguageManager.currentLanguageCode) else { return }
-        visibleFormCue = cue
-        formCueToken += 1
+        guard let tip = CoachingExerciseGuidance.firstSet(
+            exerciseID: exercise.id, cue: cue, alreadyShown: guidedExerciseIDs) else { return }
+        guidedExerciseIDs.insert(exercise.id)
+        cameraGuidance = tip
     }
 
     private func toggleSessionRecording() {
@@ -1240,11 +1252,33 @@ struct PlanPlayerScreen: View {
     }
 
     private func resetRepTracking() {
+        if PullUpCountingV2Switch.isEnabled() {
+            recordSpeechTrace(speechGate.reset(reason: .staleSet))
+            SpeechManager.shared.stop()
+        }
+        repLedger.reset()
+        formEngine = FormCueEngine()
+        visibleFormCue = nil
         repCounter.reset()
         voiceCoach = CoachingVoiceCoach()
         cameraGuidance = nil
         repPolicy.reset()
         liveRepCount = 0
+        autoCompletedSetKey = nil
+    }
+
+    /// Pause or camera switch clears half rep and baseline but keeps the confirmed count for the set.
+    private func cancelHalfRepPreservingCount() {
+        if PullUpCountingV2Switch.isEnabled() {
+            recordSpeechTrace(speechGate.reset(reason: .staleSet))
+            SpeechManager.shared.stop()
+        }
+        formEngine = FormCueEngine()
+        visibleFormCue = nil
+        repCounter.cancelPendingRepPreservingCount()
+        voiceCoach = CoachingVoiceCoach()
+        cameraGuidance = nil
+        repPolicy.reset()
         autoCompletedSetKey = nil
     }
 
@@ -1256,8 +1290,43 @@ struct PlanPlayerScreen: View {
         return (liveRepCount, target)
     }
 
-    private func observeCameraReps() {
+    private func recordSpeechTrace(_ items: [CoachingSpeechItem]) {
+        guard PullUpCountingV2Switch.isEnabled(), CoachingDebugTraceSwitch.isEnabled() else { return }
+        for item in items {
+            var record = CoachingTraceRecord()
+            record.kind = "speech"
+            record.profile = PullUpCountingConfig.version
+            record.setID = item.setID
+            record.exerciseID = "pull_up"
+            record.trackID = "primary"
+            record.repID = item.repID
+            record.attemptID = item.attemptID
+            record.count = item.count
+            record.phrase = item.phrase
+            record.queuedAt = item.queuedAt
+            record.speechStartAt = item.startedAt
+            record.speechCancelledReason = item.cancelledReason?.rawValue
+            record.monotonicTime = item.startedAt ?? item.queuedAt
+            CoachingTraceFile.shared.append(record)
+        }
+    }
+
+    private func recordPullUpTrace(_ step: PullUpStepResult?, routeLabel: String, exerciseID: String) {
+        guard PullUpCountingV2Switch.isEnabled(), CoachingDebugTraceSwitch.isEnabled() else { return }
+        guard let step, var record = step.trace else { return }
+        record.route = routeLabel
+        record.setKey = cameraSetKey
+        if exerciseID.isEmpty { record.exerciseID = "unknown" }
+        CoachingTraceFile.shared.append(record)
+    }
+
+    private var currentSessionID: String {
+        store.workoutSessionID ?? "local-session"
+    }
+
+    private func observeCameraReps(freshPose: Bool = false, sample: CoachingPoseSample? = nil) {
         guard let seg = store.currentSegment, cameraCoachingStageOn(seg) else { return }
+        let exerciseID: String
         let exerciseName: String
         let movement: CoachingMovement
         let countable: Bool
@@ -1265,6 +1334,7 @@ struct PlanPlayerScreen: View {
         let target: Int?
         let stepId: String?
         if case .exercise(let exercise, let number, _, let reps, _, let duration, let countdown) = seg.kind {
+            exerciseID = exercise.id
             exerciseName = exercise.name
             movement = CoachingCueCatalog.movement(exerciseId: exercise.id, name: exercise.name, pattern: exercise.movementPattern)
             countable = !countdown && duration == nil && movement.countsCameraReps
@@ -1272,6 +1342,7 @@ struct PlanPlayerScreen: View {
             target = reps
             stepId = seg.stepId
         } else {
+            exerciseID = ""
             exerciseName = "Rest"
             movement = .other
             countable = false
@@ -1279,22 +1350,89 @@ struct PlanPlayerScreen: View {
             target = nil
             stepId = nil
         }
-        let frame = CoachingPoseFrame(personCount: coachingCamera.personCount, joints: coachingCamera.joints)
+        let v2Enabled = PullUpCountingV2Switch.isEnabled()
+        let route = CoachingExerciseRoute.resolve(exerciseID: exerciseID, movement: movement, v2Enabled: v2Enabled)
+        let routeLabel = route.label
+        let frame: CoachingPoseFrame
+        let monotonicTime: TimeInterval
+        let frameSeq: Int
+        let framePTS: TimeInterval?
+        let facing: CoachingCameraFacing
+        if let sample {
+            frame = sample.frame
+            monotonicTime = sample.monotonicTime
+            frameSeq = sample.sequence
+            framePTS = sample.pts
+            facing = sample.facing
+        } else {
+            frame = CoachingPoseFrame(
+                personCount: coachingCamera.personCount, joints: coachingCamera.joints,
+                imageSize: CoachingImageSize(
+                    width: Double(coachingCamera.bufferSize.width),
+                    height: Double(coachingCamera.bufferSize.height)))
+            monotonicTime = ProcessInfo.processInfo.systemUptime
+            frameSeq = 0
+            framePTS = nil
+            facing = coachingCamera.facing
+        }
         let motion = captureMotion(frame)
         let observation: CoachingRepObservation
         if countable {
             let previousCount = repCounter.count
             let now = Date()
-            observation = repCounter.observe(movement: movement, frame: frame, now: now)
-            liveRepCount = observation.count
-            if let feedback = CoachingRepFeedback.make(
-                previous: previousCount, count: observation.count,
-                muted: data.settings.isCameraCoachSpeechMuted) {
-                repBurstCount = feedback.count
-                repBurstToken += 1
+            let v2Active: Bool
+            if case .pullUpV2 = route { v2Active = true } else { v2Active = false }
+            let unsupported: Bool
+            if case .unsupportedVariant = route { unsupported = true } else { unsupported = false }
+            observation = repCounter.observe(
+                exerciseID: exerciseID, movement: movement, frame: frame, now: now,
+                monotonicTime: monotonicTime, frameSeq: frameSeq, framePTS: framePTS,
+                facing: facing, cameraStable: nil, up: nil,
+                v2Enabled: v2Enabled, sessionID: currentSessionID, setID: cameraSetKey)
+            let step = repCounter.lastPullUpStep
+            recordPullUpTrace(step, routeLabel: routeLabel, exerciseID: exerciseID)
+            if v2Active {
+                if let event = step?.repEvent {
+                    if repLedger.commit(event) {
+                        liveRepCount = observation.count
+                        if let feedback = CoachingRepFeedback.make(
+                            previous: previousCount, count: observation.count,
+                            muted: data.settings.isCameraCoachSpeechMuted) {
+                            repBurstCount = feedback.count
+                            repBurstToken += 1
+                        }
+                        announceCameraCoach(
+                            previous: previousCount, observation: observation, movement: movement, now: now,
+                            v2Active: true, repEvent: event, monotonicTime: monotonicTime)
+                    }
+                } else {
+                    liveRepCount = observation.count
+                    announceCameraCoach(
+                        previous: previousCount, observation: observation, movement: movement, now: now,
+                        v2Active: true, repEvent: nil, monotonicTime: monotonicTime)
+                }
+            } else if unsupported {
+                liveRepCount = observation.count
+            } else {
+                liveRepCount = observation.count
+                if let feedback = CoachingRepFeedback.make(
+                    previous: previousCount, count: observation.count,
+                    muted: data.settings.isCameraCoachSpeechMuted) {
+                    repBurstCount = feedback.count
+                    repBurstToken += 1
+                }
+                announceCameraCoach(
+                    previous: previousCount, observation: observation, movement: movement, now: now)
             }
-            announceCameraCoach(
-                previous: previousCount, observation: observation, movement: movement, now: now)
+            if freshPose, let cue = formEngine.evaluateLive(
+                movement: movement, facing: facing, frame: frame,
+                signal: observation.signal, now: now, languageCode: LanguageManager.currentLanguageCode) {
+                visibleFormCue = cue
+                formCueToken += 1
+                if !SpeechManager.shared.isSpeaking, voiceCoach.canSpeakCorrection(at: now) {
+                    speakCameraCoach(cue.title + ". " + cue.detail, source: "camera-form")
+                }
+            }
             if let stepId, let setNumber {
                 let decision = repPolicy.evaluate(count: observation.count, signal: observation.signal, now: Date(), enabled: true)
                 if decision.shouldComplete {
@@ -1319,7 +1457,10 @@ struct PlanPlayerScreen: View {
             personBox: CoachingExportFraming.personBox(joints: coachingCamera.joints, personCount: coachingCamera.personCount)))
     }
 
-    private func announceCameraCoach(previous: Int, observation: CoachingRepObservation, movement: CoachingMovement, now: Date) {
+    private func announceCameraCoach(
+        previous: Int, observation: CoachingRepObservation, movement: CoachingMovement, now: Date,
+        v2Active: Bool = false, repEvent: PullUpRepEvent? = nil, monotonicTime: TimeInterval? = nil
+    ) {
         let recognized = observation.signal != .lost && coachingCamera.personCount == 1
         let route = CoachingAudioRoute.currentHasExternalOutput
         guard let phrase = voiceCoach.utterance(
@@ -1339,6 +1480,33 @@ struct PlanPlayerScreen: View {
             return
         }
         cameraGuidance = phrase
+        if v2Active, observation.count > previous {
+            let mono = monotonicTime ?? now.timeIntervalSinceReferenceDate
+            guard let repEvent else {
+                let cancelled = CoachingSpeechItem(
+                    sessionID: currentSessionID, setID: cameraSetKey, attemptID: "none", repID: "none",
+                    count: observation.count, phrase: phrase, queuedAt: mono, startedAt: nil,
+                    cancelledReason: .notCounted)
+                recordSpeechTrace([cancelled])
+                return
+            }
+            recordSpeechTrace(speechGate.offer(
+                sessionID: repEvent.sessionID, setID: repEvent.setID, attemptID: repEvent.attemptID,
+                repID: repEvent.repID, count: observation.count, phrase: phrase, now: mono))
+            if !CoachingCoachSpeech.allowsSpeech(muted: data.settings.isCameraCoachSpeechMuted) {
+                recordSpeechTrace(speechGate.consumeWithoutSpeech(reason: .muted))
+                return
+            }
+            let ready = speechGate.takeReady(now: mono)
+            recordSpeechTrace(ready.events)
+            guard let item = ready.item else { return }
+            speakCameraCoach(item.phrase, source: "camera-rep")
+            return
+        }
+        speakCameraCoach(phrase, source: observation.count > previous ? "camera-rep" : "camera-assist")
+    }
+
+    private func speakCameraCoach(_ phrase: String, source: String) {
         guard CoachingCoachSpeech.allowsSpeech(muted: data.settings.isCameraCoachSpeechMuted) else { return }
         let language = LanguageManager.currentLanguageCode
         let voice = CoachingCoachSpeech.resolved(
@@ -1349,7 +1517,7 @@ struct PlanPlayerScreen: View {
             text: phrase,
             voiceIdentifier: voice,
             locale: SpeechManager.mapToVoiceLocale(language),
-            source: observation.count > previous ? "camera-rep" : "camera-assist")
+            source: source)
     }
 
     private func captureMotion(_ frame: CoachingPoseFrame) -> Double {
@@ -2700,22 +2868,28 @@ private struct ExerciseInfo: View {
         PlayerParameterDivider()
     }
 
+    private var prescribedStep: PlanStep? {
+        guard let segment = store.currentSegment else { return nil }
+        return store.plan?.steps.first { $0.id == segment.stepId }
+    }
+
     private var metricsRow: some View {
         HStack(alignment: .center, spacing: 0) {
-            if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
+            let showsWeight = weight != nil || ExerciseWeightReference.expectsLoad(exercise)
+            if showsWeight {
                 metric(value: weight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight)
             }
             if let r = reps {
-                if weight != nil || ExerciseWeightReference.expectsLoad(exercise) {
-                    parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps")
-                }
-                metric(value: "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
+                if showsWeight { parameterDivider.accessibilityIdentifier("workout.parameter.divider.reps") }
+                let label = prescribedStep?.repRange?.lowerBound == r ? prescribedStep?.repsLabel : nil
+                metric(value: label ?? "\(r)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps)
             }
+            if showsWeight || reps != nil { parameterDivider.accessibilityIdentifier("workout.parameter.divider.weight") }
             if isCountdown, let remaining {
                 parameterDivider
                 metric(value: formatRemaining(remaining), label: NSLocalizedString("Time", comment: ""), parameter: .duration)
             }
-            if weight != nil || ExerciseWeightReference.expectsLoad(exercise) || reps != nil || isCountdown {
+            if showsWeight || reps != nil || isCountdown {
                 parameterDivider.accessibilityIdentifier("workout.parameter.divider.sets")
             }
             metric(value: "\(setNumber)/\(totalSets)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets)
@@ -2760,7 +2934,14 @@ private struct ExerciseInfo: View {
                 } parameters: {
                     PlayerParameterPanel(title: "Edit exercise parameters") {
                         Haptics.tap(); editOpen = true
-                    } content: { metricsRow }
+                    } content: {
+                        VStack(spacing: 3) {
+                            metricsRow
+                            if let effort = prescribedStep?.effortLabel {
+                                Text(effort).font(.caption2).foregroundStyle(MasoColor.textDim)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4341,6 +4522,9 @@ private struct CompletedView: View {
     @State private var showReminderOffer = false
     @State private var showWorkoutVideo = false
     @ObservedObject private var workoutFootage = CoachingWorkoutFootage.shared
+    /// 评分门: 满意 → 系统评分; 不满意 → 反馈表 (生命周期一次, 由 shouldOfferReview 消费).
+    @State private var showRateGate = false
+    @State private var showFeedbackFromGate = false
 
     #if DEBUG
     /// A tiny fixture image so the photo opt-in can be rendered locally. Production passes no photo here.
@@ -4366,7 +4550,7 @@ private struct CompletedView: View {
             showReminderOffer = true
             return
         }
-        if data.shouldOfferReview() { requestReview() }
+        if data.shouldOfferReview() { showRateGate = true }
         onClose()
     }
 
@@ -4494,6 +4678,20 @@ private struct CompletedView: View {
                 }
             } message: {
                 Text(NSLocalizedString("Masso can remind you to train once your muscles have recovered — all on your device. You can change this anytime in Settings.", comment: ""))
+            }
+            // 评分门 —— 与提醒软提示错开里程碑 (2/3 次), 不会同一场训练撞车.
+            .sheet(isPresented: $showRateGate) {
+                RateUsGateSheet(
+                    onRate: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { requestReview() }
+                    },
+                    onFeedback: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFeedbackFromGate = true }
+                    }
+                )
+            }
+            .sheet(isPresented: $showFeedbackFromGate) {
+                FeedbackSheet()
             }
     }
 
@@ -4674,18 +4872,23 @@ struct EditCurrentStepSheet: View {
         self.initialReps = repsSeed
         self.initialWeight = weightSeed
         self.initialDuration = durationSeed
-        self._reps = State(initialValue: r0)
-        self._weight = State(initialValue: w0)
-        self._duration = State(initialValue: durationSeed ?? 30)
-        // 逐组: 有任一覆盖数组 → 默认开. 一致性偏好开时始终用共享编辑器.
-        let hasPerSet = !uniformParameters && ((initialSetReps?.isEmpty == false) || (initialSetWeights?.isEmpty == false))
-        self._perSetEnabled = State(initialValue: hasPerSet)
-        self._perSetReps = State(initialValue: (0..<nSets).map { i in
+        let perSetRepsResolved = (0..<nSets).map { i in
             (initialSetReps?.indices.contains(i) == true ? initialSetReps![i] : nil) ?? r0
-        })
-        self._perSetWeights = State(initialValue: (0..<nSets).map { i in
+        }
+        let perSetWeightsResolved = (0..<nSets).map { i in
             (initialSetWeights?.indices.contains(i) == true ? initialSetWeights![i] : nil) ?? w0
-        })
+        }
+        // "Different per set" 只在每组真的不一样时才默认打开；一致性偏好开时始终用共享编辑器.
+        let hasPerSetArrays = (initialSetReps?.isEmpty == false) || (initialSetWeights?.isEmpty == false)
+        let perSetDiffers = Set(perSetRepsResolved).count > 1 || Set(perSetWeightsResolved).count > 1
+        let hasPerSet = !uniformParameters && hasPerSetArrays && perSetDiffers
+        let flattensToShared = !uniformParameters && hasPerSetArrays && !perSetDiffers
+        self._reps = State(initialValue: flattensToShared ? (perSetRepsResolved.first ?? r0) : r0)
+        self._weight = State(initialValue: flattensToShared ? (perSetWeightsResolved.first ?? w0) : w0)
+        self._duration = State(initialValue: durationSeed ?? 30)
+        self._perSetEnabled = State(initialValue: hasPerSet)
+        self._perSetReps = State(initialValue: uniformParameters ? (0..<nSets).map { _ in r0 } : perSetRepsResolved)
+        self._perSetWeights = State(initialValue: uniformParameters ? (0..<nSets).map { _ in w0 } : perSetWeightsResolved)
     }
 
     private func input<T>(_ field: String, _ binding: Binding<T>) -> Binding<T> {
@@ -4820,7 +5023,8 @@ struct EditCurrentStepSheet: View {
             }
             .sheet(isPresented: $progressionPresented) {
                 ExerciseLoadProgressionSheet(exercise: exercise, currentWeight: editedParameters.contains("weight") ? weight : initialWeight,
-                    targetReps: reps, requiredSets: sets, allowsSuggestions: !perSetEnabled) { value in
+                    targetReps: reps, targetRepRange: editedParameters.contains("reps") ? nil : initialParameterStep?.repRange,
+                    requiredSets: sets, allowsSuggestions: !perSetEnabled) { value in
                         weight = value; editedParameters.insert("weight")
                     }
             }
@@ -5462,12 +5666,17 @@ private struct HeartPressInteraction: UIViewRepresentable {
 
 /// 心率卡片上的单圈波纹，只改画法。
 /// 节拍时钟仍是 `时间 * bpm / 60 - 0.25`，与心形缩放对齐。
-/// 不改 BPM、提醒阈值、`WorkoutHeartLiquid` 的颜色和最大半径。
+/// 不改 BPM、提醒阈值、`WorkoutHeartLiquid` 的颜色映射；半径改成 64pt 封顶。
 /// 半径缓出；透明度是两端为 0 的单峰，所以循环相接时不跳，也不会叠出多圈。
 /// 曲线系数是这一版的手感选择，不是约定指标。
 private enum HeartRippleMotion {
     /// 波纹层刚出现时淡入的时长。只掩盖出现那一帧的跳变，不改变心跳周期。
     static let unveilDuration: TimeInterval = 0.20
+
+    /// 展开卡片上波纹的半径上限 (pt)。心跳是卡片的辅助信息，不是背景动效——
+    /// 半径超过这个数就只是在整张卡上扫一道边。64 相当于在 176×102 的卡片里
+    /// 从心形图标向外扩一圈就淡干净，不再顶到右侧的数字和 bpm 行。
+    static let maxSpreadRadius: CGFloat = 64
 
     struct Sample {
         var spread: CGFloat
@@ -5563,7 +5772,7 @@ struct WorkoutHeartRateButton: View {
                             Image(systemName: "heart.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.red).scaleEffect(beat)
                                 .anchorPreference(key: HeartIconBoundsKey.self, value: .bounds) { $0 }
                         }.fixedSize()
-                        Text("Heart rate").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                        Text("Heart rate").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.68)).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(bpm.map { $0.formatted(.number.locale(LanguageManager.currentLocale)) } ?? "—")
@@ -5587,16 +5796,23 @@ struct WorkoutHeartRateButton: View {
         }
     }
 
-    @ViewBuilder private func heartBackground() -> some View {
+    /// 超过提醒上限时, 展开卡片和小胶囊都压一层半透明红.
+    /// 0.30 是"一眼看出在报警, 又不把 38pt 数字和 bpm 行盖脏"的浓度; 玻璃层之上、内容之下.
+    private static let warningTint = Color.red.opacity(0.30)
+
+    @ViewBuilder private func heartBackground(showsWarning: Bool) -> some View {
         if expanded {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             ZStack {
                 if #available(iOS 26.0, *) { shape.fill(.clear).glassEffect(.regular, in: shape) }
                 else { shape.fill(.ultraThinMaterial).overlay(shape.fill(.black.opacity(0.25))) }
-
+                if showsWarning { shape.fill(Self.warningTint) }
             }.clipShape(shape).allowsHitTesting(false)
         } else {
-            Capsule().fill(.clear).glassCapsuleButtonBackground(fallback: MasoColor.background.opacity(0.6))
+            ZStack {
+                Capsule().fill(.clear).glassCapsuleButtonBackground(fallback: MasoColor.background.opacity(0.6))
+                if showsWarning { Capsule().fill(Self.warningTint) }
+            }
         }
     }
 
@@ -5609,15 +5825,17 @@ struct WorkoutHeartRateButton: View {
             .frame(width: expanded ? 176 : nil, height: expanded ? 102 : 48)
             // Decorative ripple bounds must not enlarge/move the VoiceOver button.
             .accessibilityElement(children: .ignore)
-            .background { heartBackground() }
+            .background { heartBackground(showsWarning: store.heartRate.warningPending) }
             .overlayPreferenceValue(HeartIconBoundsKey.self) { anchor in
                 GeometryReader { geometry in
                     if expanded, scenePhase == .active, !settingsPresented, !reduceMotion,
                        let anchor, let bpm, let progress {
                         let origin = geometry[anchor]
                         let extent = max(origin.midX, geometry.size.width - origin.midX)
-                        // 最大半径仍是 extent * (0.25 + 0.75 * progress)。显式转换只消掉 CGFloat/Double，不改映射。
-                        let maxRadius = extent * CGFloat(0.25 + 0.75 * Double(progress))
+                        // 进度仍然决定颜色; 半径保留 extent * (0.25 + 0.75 * progress) 的映射,
+                        // 但封顶 64pt —— 越接近提醒上限波纹越大, 只是不再铺满整张卡。
+                        let maxRadius = min(HeartRippleMotion.maxSpreadRadius,
+                                            extent * CGFloat(0.25 + 0.75 * Double(progress)))
                         HeartRippleRing(
                             origin: origin,
                             maxRadius: maxRadius,

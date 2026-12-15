@@ -664,6 +664,8 @@ struct ExerciseLibraryUITestHost: View {
             AppNavigationStack { BodyProfileScreen() }
         } else if scene == "diet-targets" {
             AppNavigationStack { DietScreen() }
+        } else if scene == "sleep-screen" {
+            AppNavigationStack { SleepScreen() }
         } else if scene == "meal-live" {
             DietScreen()
                 .overlay(alignment: .top) {

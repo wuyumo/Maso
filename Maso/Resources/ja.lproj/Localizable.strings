@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "AIコーチのメモ";
 "AI coach memory description" = "あなたのAIコーチは、トレーニングプランを作成するたびに、これらのメモを読みます。";
 "Coach memory examples" = "例えば、過去の怪我、避け、機器、スケジュール、または目標に移動...";
+"Copy notes" = "メモをコピー";
+"Enjoying Masso?" = "Masso はいかがですか？";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "トレーニングの助けになっているなら、App Store での評価がより多くの人に見つけてもらう後押しになります。不具合があれば、代わりにぜひ教えてください。すべて目を通しています。";
+"Rate on the App Store" = "App Store で評価する";
+"Send feedback instead" = "代わりにフィードバックを送る";
+"Maybe later" = "あとで";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "あなたのAIのコーチは、トレーニングプランを構築するたびにそれを読んで、ここに保存しました。 過去の怪我、医学的条件、避けるために動き、機器の質問、スケジュール、目標を書いてください。";
 "Replace all" = "すべての置換";
 "Save to My Routines" = "マイプランに保存";
@@ -1278,6 +1284,8 @@
 "Diet" = "食事";
 "What to eat today" = "今日食べるもの";
 "Diet preferences" = "ダイエットの好み";
+"Show Diet" = "食事を表示";
+"When off, Diet is hidden from Home. Saved records are kept." = "オフにすると、ホームに食事が表示されなくなります。保存済みの記録は保持されます。";
 "Add your weight for portion guidance" = "部分の指導のためのあなたの重量を加えて下さい";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "おおよその部分。 ドライオート麦、パッケージヨーグルト/豆腐、フルーツを除く煮込み重量。 味に料理油を追加します。";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "同様のタンパク質、類似の炭水化物の澱粉のためのタンパク質食品をスワップします。他の栄養素は異なる場合があります。";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "私のトレーニングプランに保存";
 "Sleep target" = "睡眠ターゲット";
 "Sleep preferences" = "睡眠の好み";
+"Show Sleep" = "睡眠を表示";
+"When off, Sleep is hidden from Home. Saved records are kept." = "オフにすると、ホームに睡眠が表示されなくなります。保存済みの記録は保持されます。";
 "Total sleep · each night" = "総眠り・各夜";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "睡眠は回復を支えます。大人は一般に少なくとも7時間を必要とします。";
 "Total sleep" = "総睡眠";

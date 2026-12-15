@@ -1,4 +1,4 @@
-# Maso — "History" Tab Redesign: IA, Rename & Pro Tiering
+# Masso — "History" Tab Redesign: IA, Rename & Pro Tiering
 
 Build-ready spec against the live codebase. All file paths and symbol names are real.
 
@@ -80,7 +80,7 @@ Free tier stays genuinely useful (calendar, full log, session detail, current-we
 
 MARKET's de-facto line: **free = log + review your own training; gate depth & intelligence** (long-range windows, trend charts, cross-cutting per-muscle analytics, strength scores, MEV/MAV, recovery modeling). The only "universally safe thing to charge for is intelligence layered on top of data the user could otherwise see for free."
 
-Maso today gates **only** the 1RM trend — too thin. Strategy: keep a complete free logger, push **all longitudinal & per-muscle intelligence** into Pro.
+Masso today gates **only** the 1RM trend — too thin. Strategy: keep a complete free logger, push **all longitudinal & per-muscle intelligence** into Pro.
 
 | Capability | Free | Pro |
 |---|---|---|
@@ -101,7 +101,7 @@ Maso today gates **only** the 1RM trend — too thin. Strategy: keep a complete 
 | **Consistency/monotony score, all-time tonnage** | 🔒 | ✅ new |
 | AI routine optimization (`RoutineOptimizeCard` action) | teaser | ✅ (already gated) |
 
-This mirrors **Strong's "graphs are paid"** for the deep charts while keeping a **Hevy-grade free logger** — the safest spot in the bifurcated market for an indie at Maso's price.
+This mirrors **Strong's "graphs are paid"** for the deep charts while keeping a **Hevy-grade free logger** — the safest spot in the bifurcated market for an indie at Masso's price.
 
 ---
 
@@ -120,7 +120,7 @@ All computable from `data.sets: [SetRecord]` + `data.exById` per `CURRENT.availa
 | **Consistency / monotony score** | Single adherence/variability number (days/wk vs `weeklyTrainingDays`) | week-streak + per-week set counts ✅ | Pro |
 | **All-time tonnage** | Lifetime cumulative weight moved (vanity + load proxy) | sum `weight*reps` over all sets ✅ | Pro |
 
-Lead with **per-lift e1RM picker** + **MEV/MAV landmarks** — the first generalizes Maso's already-gated hero chart (cheap, high perceived value), the second is genuine market whitespace the evidence-based crowd will pay for.
+Lead with **per-lift e1RM picker** + **MEV/MAV landmarks** — the first generalizes Masso's already-gated hero chart (cheap, high perceived value), the second is genuine market whitespace the evidence-based crowd will pay for.
 
 ---
 
@@ -159,7 +159,7 @@ This keeps the *visual hook* (the glowing body) free to drive desire, gates the 
    - Add: `"Insights"`, `"Trends"` (new section header), unlock strings for each new Pro card + Muscle Status nudge (`"Unlock per-muscle recovery with Pro"`), MEV/MAV labels, PR-timeline title, frequency title.
    - ⚠️ *Risk:* both `lproj` must stay key-parallel (project is en + zh-Hans only). Add every new key to both.
 
-**Verify:** run `verify-app` (Maso skill) — confirms compile, exercises.json integrity, and that Today / Insights / History segments render distinctly — before device install. No `project.yml` change needed unless a new `InsightsChartsView.swift` file is added (then add to `project.yml` + `xcodegen generate`).
+**Verify:** run `verify-app` (Masso skill) — confirms compile, exercises.json integrity, and that Today / Insights / History segments render distinctly — before device install. No `project.yml` change needed unless a new `InsightsChartsView.swift` file is added (then add to `project.yml` + `xcodegen generate`).
 
 **Lowest-risk first ship:** steps 1–2 + 6 (rename + IA reorder) are pure restructuring with no new data math — land and verify those, then layer the new Pro metrics (3) and Muscle Status gating (4–5) in a second pass.",
     "market": {
@@ -460,7 +460,7 @@ Cover these apps (and any other notable ones): Stron…",
 
 ---
 
-# Maso — "History" Tab Redesign: IA, Rename & Pro Tiering
+# Masso — "History" Tab Redesign: IA, Rename & Pro Tiering
 
 Build-ready spec against the live codebase. All …"
     }

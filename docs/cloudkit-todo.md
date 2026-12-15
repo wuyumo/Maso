@@ -13,7 +13,7 @@
 | 场景 | 现在 | 加 CloudKit 后 |
 |---|---|---|
 | 同时用 iPhone + iPad | ❌ 各自独立 | ✅ 一边改, 另一边几秒同步 |
-| 换新手机 | ⚠️ 需要走 iCloud Backup 恢复 (装机一次性) | ✅ 任何时候装 Maso, 数据秒级到位 |
+| 换新手机 | ⚠️ 需要走 iCloud Backup 恢复 (装机一次性) | ✅ 任何时候装 Masso, 数据秒级到位 |
 | 误删 app 重装 | ❌ 数据丢, 除非有 Export 文件 | ✅ 重装秒级恢复 |
 | Apple Watch / Mac 版本 (未来) | ❌ 数据独立 | ✅ 自动跨平台共享数据 |
 | 用户心理 | ⚠️ "我的训练历史只在这一台手机上" | ✅ "我的数据在 iCloud 里, 死机也不丢" |
@@ -185,7 +185,7 @@ iCloud Drive 文件级同步遇冲突会创建 `.icloud` 或 `.conflict` 文件�
 
 钱:
 - Apple Developer Program: $99/yr (硬成本,反正你早晚要付)
-- CloudKit 用户配额: 免费 1GB / 用户 — Maso 一辈子用不完
+- CloudKit 用户配额: 免费 1GB / 用户 — Masso 一辈子用不完
 - 你作为开发者的全局配额: 10 PB 公共 + 10 TB / 月 流量,远超个人 app 需求
 
 ✅ CloudKit 本身完全免费。

@@ -66,7 +66,6 @@ final class AIRoutineSelectionTests: XCTestCase {
         var p = payload()
         p.focusNote = "给我一个30分钟的腹肌训练"
         p.trainingSessionMinutes = 30
-        p.sessionSetRestSeconds = 60
         p.sessionTransitionRestSeconds = 90
         let request = try XCTUnwrap(CoachSessionRequest.local(in: p.focusNote!))
         let candidates = service.routineCandidates(payload: p, library: ExerciseLibrary.all.filter(request.matches), query: p.focusNote!)
@@ -75,7 +74,8 @@ final class AIRoutineSelectionTests: XCTestCase {
         XCTAssertTrue(candidates.allSatisfy { ExerciseSelectionPolicy.shared.tier(for: $0) != .specialist })
         let prompt = service.buildPrompt(payload: p, library: candidates, maxExercises: 5, sessionRequest: request)
         XCTAssertTrue(prompt.contains("SINGLE WORKOUT"))
-        XCTAssertTrue(prompt.contains("Set rest is 60s; exercise transition rest is 90s"))
+        XCTAssertTrue(prompt.contains("Exercise transition rest is 90s"))
+        XCTAssertTrue(prompt.contains("150s between compound sets and 90s between isolation sets"))
         XCTAssertTrue(prompt.contains("30 minutes"))
         XCTAssertFalse(prompt.contains("At 1-3 days/wk make this a full-body session"))
         XCTAssertFalse(prompt.contains("MUSCLE BALANCE: no more than 2"))

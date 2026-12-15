@@ -1194,6 +1194,9 @@ final class TrainingSessionStore {
         setReps newSetReps: [Int?]? = nil,
         setWeights newSetWeights: [Double?]? = nil,
         setDurations newSetDurations: [Int?]? = nil,
+        /// setDurations 的 nil 默认表示"这次调用不管逐组时长". 需要把逐组时长收成统一值时
+        /// (整组调参) 传 true, 否则旧数组会留下来, 每组仍按老时长走。
+        clearsSetDurations: Bool = false,
         exById: [String: Exercise],
         defaultRest: Int,
         defaultBetweenExerciseRest: Int,
@@ -1229,7 +1232,7 @@ final class TrainingSessionStore {
         } else {
             step.setReps = newSetReps
             step.setWeights = newSetWeights
-            step.setDurations = newSetDurations ?? step.setDurations
+            step.setDurations = clearsSetDurations ? newSetDurations : (newSetDurations ?? step.setDurations)
         }
         CrossExerciseLoadReference.clearIfUnsupported(&step)
         p.steps[stepIdx] = step
@@ -1294,6 +1297,16 @@ final class TrainingSessionStore {
         if uniformParameters {
             target = original.forcingUniformParameters(anchorSet: editedN)
         }
+
+
+        let setNumbers = 1...max(1, original.sets)
+        let repsTargets = setNumbers.map { original.repsForSet($0) }
+        let weightTargets = setNumbers.map { original.weightForSet($0) }
+        let durationTargets = setNumbers.map { original.durationForSet($0) }
+        let beforeFirstCompletedSet = done.isEmpty
+        let wholeGroupReps = !uniformParameters && beforeFirstCompletedSet && repsTargets.allSatisfy { $0 == (repsTargets.first ?? nil) }
+        let wholeGroupWeights = !uniformParameters && beforeFirstCompletedSet && weightTargets.allSatisfy { $0 == (weightTargets.first ?? nil) }
+        let wholeGroupDurations = !uniformParameters && beforeFirstCompletedSet && durationTargets.allSatisfy { $0 == (durationTargets.first ?? nil) }
         switch parameter {
         case .sets:
             let pendingDuringRest = currentSegment?.stepId == stepId && currentSegment?.isRest == true && firstPending > (done.max() ?? 0) ? firstPending : 1
@@ -1304,10 +1317,15 @@ final class TrainingSessionStore {
                 target.reps = min(999, max(1, (target.reps ?? 1) + delta))
                 target.setReps = nil
             } else {
-                target.reps = min(999, max(1, (original.reps ?? original.repsForSet(editedN) ?? 1) + delta))
-                target.setReps = (1...max(1, original.sets)).map { n in
-                    let old = original.repsForSet(n)
-                    return done.contains(n) ? old : min(999, max(1, (old ?? 1) + delta))
+                let base = wholeGroupReps ? (repsTargets.first ?? nil) : (original.reps ?? original.repsForSet(editedN))
+                target.reps = min(999, max(1, (base ?? 1) + delta))
+                if wholeGroupReps {
+                    target.setReps = nil
+                } else {
+                    target.setReps = setNumbers.map { n in
+                        let old = original.repsForSet(n)
+                        return done.contains(n) ? old : min(999, max(1, (old ?? 1) + delta))
+                    }
                 }
             }
         case .weight:
@@ -1317,10 +1335,15 @@ final class TrainingSessionStore {
                 target.weight = min(cap, max(0, (target.weight ?? 0) + amount))
                 target.setWeights = nil
             } else {
-                target.weight = min(cap, max(0, (original.weight ?? original.weightForSet(editedN) ?? 0) + amount))
-                target.setWeights = (1...max(1, original.sets)).map { n in
-                    let old = original.weightForSet(n)
-                    return done.contains(n) ? old : min(cap, max(0, (old ?? 0) + amount))
+                let base = wholeGroupWeights ? (weightTargets.first ?? nil) : (original.weight ?? original.weightForSet(editedN))
+                target.weight = min(cap, max(0, (base ?? 0) + amount))
+                if wholeGroupWeights {
+                    target.setWeights = nil
+                } else {
+                    target.setWeights = setNumbers.map { n in
+                        let old = original.weightForSet(n)
+                        return done.contains(n) ? old : min(cap, max(0, (old ?? 0) + amount))
+                    }
                 }
             }
         case .duration:
@@ -1328,10 +1351,15 @@ final class TrainingSessionStore {
                 target.duration = max(5, (target.duration ?? segmentDuration) + delta * 15)
                 target.setDurations = nil
             } else {
-                target.duration = max(5, (original.duration ?? original.durationForSet(editedN) ?? segmentDuration) + delta * 15)
-                target.setDurations = (1...max(1, original.sets)).map { n in
-                    let old = original.durationForSet(n)
-                    return done.contains(n) ? old : max(5, (old ?? segmentDuration) + delta * 15)
+                let base = wholeGroupDurations ? (durationTargets.first ?? nil) : (original.duration ?? original.durationForSet(editedN))
+                target.duration = max(5, (base ?? segmentDuration) + delta * 15)
+                if wholeGroupDurations {
+                    target.setDurations = nil
+                } else {
+                    target.setDurations = setNumbers.map { n in
+                        let old = original.durationForSet(n)
+                        return done.contains(n) ? old : max(5, (old ?? segmentDuration) + delta * 15)
+                    }
                 }
             }
         }
@@ -1339,6 +1367,7 @@ final class TrainingSessionStore {
         confirmParameters(stepId: stepId, fields: [parameter.rawValue])
         updateStep(stepId, sets: target.sets, reps: target.reps, weight: target.weight, duration: target.duration,
                    setReps: target.setReps, setWeights: target.setWeights, setDurations: target.setDurations,
+                   clearsSetDurations: wholeGroupDurations,
                    exById: exById, defaultRest: defaultRest, defaultBetweenExerciseRest: defaultBetweenExerciseRest,
                    preserveTiming: true, uniformParameters: uniformParameters)
         if parameter == .duration, currentN != nil, var updated = session {

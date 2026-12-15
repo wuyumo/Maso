@@ -1,6 +1,6 @@
 import { pagesForDevice,canExportPage,type PreviewTarget,type PreviewDevice } from "../components/editor/candidate-preview-controls";
-export function reviewBatchTargets(device:PreviewDevice):PreviewTarget[] {
-  return ["zh","en"].flatMap(locale=>pagesForDevice(device).map(page=>({device,locale,slide:page.id})).filter(canExportPage));
+export function reviewBatchTargets(device:PreviewDevice,locales:readonly string[]=["zh","en"]):PreviewTarget[] {
+  return locales.flatMap(locale=>pagesForDevice(device).map(page=>({device,locale,slide:page.id})).filter(canExportPage));
 }
 export type BatchDriver={show:(target:PreviewTarget)=>Promise<void>;ready:(target:PreviewTarget)=>Promise<void>;capture:(target:PreviewTarget)=>Promise<string>;cancelled:()=>boolean;progress:(saved:readonly string[],total:number,target:PreviewTarget)=>void};
 export async function runReviewBatch(targets:readonly PreviewTarget[],driver:BatchDriver) {

@@ -494,6 +494,12 @@ struct RootView: View {
                 dismissCoachIntroTip()
             }
         }
+        .onChange(of: data.settings.dietEnabled) { _, enabled in
+            if enabled == false { navigationPath.removeAll { $0 == .diet } }
+        }
+        .onChange(of: data.settings.sleepEnabled) { _, enabled in
+            if enabled == false { navigationPath.removeAll { $0 == .sleep } }
+        }
         .onChange(of: router.pendingHomeQuickAction, initial: true) { _, _ in openHomeQuickActionIfReady() }
         .onChange(of: router.homeQuickActionsReady) { _, _ in openHomeQuickActionIfReady() }
         .onChange(of: homeQuickActionBlocked) { _, blocked in

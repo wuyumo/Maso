@@ -950,7 +950,7 @@ final class AIWorkoutService {
         let allowedSpecialists = requested.union(preserved)
         let ordinary = policy.generationCandidates(from: library, settings: settings,
             maxPerProgrammingGroup: 2, preferredIDs: payload.selectionFavoriteIDs.union(payload.selectionRecentIDs),
-            familiarIDs: Set(payload.selectionPerformedIDs))
+            familiarIDs: Set(payload.selectionPerformedIDs), preferLengthenedLoading: true)
         // Explicit/preserved variants pass equipment constraints before joining the capped
         // ordinary pool. A third equipment version must not disappear behind two defaults.
         let required = policy.generationCandidates(from: library, settings: settings,
@@ -1257,7 +1257,7 @@ final class AIWorkoutService {
             - REQUEST FOR THIS WORKOUT: \(sessionRequest.sourceQuote)
             - Current requested time budget: \(sessionRequest.durationMinutes.map { "\($0) minutes" } ?? "not specified; use the profile's optional target"). This current value and LATEST EDIT override earlier chat wording.
             - Focus: \(sessionRequest.focusMuscles.map(\.rawValue).joined(separator: ", ")). The supplied exercise catalog has already been restricted to the requested primary muscles. Select distinct movement groups for useful variety; the full-body cap of two exercises per muscle and mandatory compound-first/push-pull ratio do not apply to a focused session. Keep volume manageable and respect recovery/history.
-            - Fit the requested approximate time budget using actual sets, repetitions/timed holds and the app's prescribed rests. Set rest is \(p.sessionSetRestSeconds ?? p.goalRest)s; exercise transition rest is \(p.sessionTransitionRestSeconds)s. Do not pad duration with invented exercises, excessive sets, extreme holds or shortened recovery. Give timed exercises duration_seconds, repetition exercises reps; do not claim elapsed time is guaranteed.
+            - Fit the requested approximate time budget using actual sets, repetitions/timed holds and the prescribed set rests below. Exercise transition rest is \(p.sessionTransitionRestSeconds)s. Do not pad duration with invented exercises, excessive sets, extreme holds or shortened recovery. Give timed exercises duration_seconds, repetition exercises reps; do not claim elapsed time is guaranteed.
             - Reply with a short session name and rationale in \(LanguageManager.currentLanguageCode). Do not propose or save ongoing preferences or a weekly plan.
             """
         } else {
@@ -1300,9 +1300,9 @@ final class AIWorkoutService {
         GUIDELINES
         \(sessionRules)
         - This user's goal is \(p.goalLabel). Write COMPOUND lifts at \(p.goalRepCompound)-\(p.goalRepCompoundHi) reps and ISOLATION lifts at \(p.goalRepIso)-\(p.goalRepIsoHi) reps. Use \(p.goalSetsLo)-\(p.goalSetsHi) sets per exercise. Stop ~1-3 reps short of failure (do not write 'to failure').\(p.acsmGuideline)
-        - Set "duration_seconds" only for timed holds/cardio; otherwise null. Rest between sets is \(p.sessionSetRestSeconds ?? p.goalRest)s (handled by the app).
+        - Set "duration_seconds" only for timed holds/cardio; otherwise null. The app uses \(p.goalKind.routineRestSeconds(compound: true))s between compound sets and \(p.goalKind.routineRestSeconds(compound: false))s between isolation sets.
         - Explicit sub-muscle requests applicable to THIS workout require an equipment-compatible exercise with that exact primary-muscle label. Generic major-muscle work is not a substitute. Saved COACH NOTES cannot add unrelated muscles to an explicitly focused single workout. If no match exists, explain the limitation.\(coverageLine)
-        - Pick ONLY exercises the user can perform with: \(p.equipmentLine). Pick weights conservatively if no history; scale to recent volume if any.\(p.bestSetsGuideline)\(p.focusNote.map { "\n        - PRIORITY TODAY: \($0). Bias this session to address it directly without breaking the rules above." } ?? "")
+        - Pick ONLY exercises the user can perform with: \(p.equipmentLine). Return "weight_kg": null for any exercise with no recorded set in RECENT BEST SETS (never guess weights or copy another muscle's load).\(p.bestSetsGuideline)\(p.focusNote.map { "\n        - PRIORITY TODAY: \($0). Bias this session to address it directly without breaking the rules above." } ?? "")
         - EXACTLY \(maxExercises) exercises in this session — no more, no fewer.
 
         AVAILABLE EXERCISES — one JSON object per line. Return ONLY an exact "exercise_id" from this list. Prefer core exercises and use supporting exercises when needed for equipment, focus or variety. Choose at most one exercise per "group" in each routine; changing equipment alone is not a reason to repeat a group. Specialist rows are present only for an explicit request or an existing routine being revised. Match specific muscle requests to "primary_muscles". Never invent an ID or substitute a similarly named exercise:
@@ -1393,11 +1393,11 @@ final class AIWorkoutService {
         - Do NOT place an isolation exercise for a small muscle before a compound that uses it as a helper (no curls before rows/pulldowns; no triceps extensions before presses; no lateral raises before overhead press).
         - MUSCLE BALANCE: no more than 2 exercises whose PRIMARY muscle is the same in one routine (never 3 chest moves in one day). If two exercises share a primary muscle, they must differ in angle, equipment, or movement plane — no two near-identical presses. Isolation exercises must be at most 40% of each routine.
         - PUSH/PULL BALANCE across the week: total pulling exercises MUST be >= pushing exercises (never let pushes exceed pulls by more than ~20%). Each week must include both a knee-dominant (squat/leg press) and a hip-dominant (hinge/RDL/deadlift) movement.
-        - This user's goal is \(p.goalLabel). Write COMPOUND lifts at \(p.goalRepCompound)-\(p.goalRepCompoundHi) reps and ISOLATION lifts at \(p.goalRepIso)-\(p.goalRepIsoHi) reps. Use \(p.goalSetsLo)-\(p.goalSetsHi) sets per exercise. Stop ~1-3 reps short of failure (do not write 'to failure').\(p.acsmGuideline)\(p.acsmWeeklyGuideline)
-        - Set "duration_seconds" only for timed holds/cardio; otherwise null. Rest between sets is \(p.goalRest)s (handled by the app).
-        - Pick ONLY exercises the user can perform with: \(p.equipmentLine). Pick weights conservatively if no history; scale to recent volume if any.\(p.bestSetsGuideline)
+        - This user's goal is \(p.goalLabel). Write COMPOUND lifts at \(p.goalRepCompound)-\(p.goalRepCompoundHi) reps and ISOLATION lifts at \(p.goalRepIso)-\(p.goalRepIsoHi) reps. Start with \(p.goalSetsLo)-\(p.goalSetsHi) sets per exercise. Stop ~1-3 reps short of failure (do not write 'to failure').\(p.acsmGuideline)\(p.acsmWeeklyGuideline)
+        - Set "duration_seconds" only for timed holds/cardio; otherwise null. The app uses \(p.goalKind.routineRestSeconds(compound: true))s between compound sets and \(p.goalKind.routineRestSeconds(compound: false))s between isolation sets. When equally compatible with the user's request, prefer exercises that can be loaded in the lengthened position and progressed with weight.
+        - Pick ONLY exercises the user can perform with: \(p.equipmentLine). Return "weight_kg": null for any exercise with no recorded set in RECENT BEST SETS (never guess weights or copy another muscle's load).\(p.bestSetsGuideline)
         - Respect the "wants to strengthen" focus by giving those muscles an extra exercise / earlier slot where it fits, without breaking the rules above.\(p.focusNote.map { "\n        - PRIORITY THIS TIME (OVERRIDES the profile): \($0). This is what the user just asked for in their own words — when it conflicts with the profile's equipment / focus-muscle defaults above, THIS wins (e.g. 'dumbbells only' beats the profile equipment list; 'upper body' beats a profile legs focus). Skew the split, equipment picks and volume to address it directly. Only the safety/balance rules and the exercise catalog stay non-negotiable." } ?? "")\(LocalRoutineRules.promptLine(for: LocalRoutineRules.parse(retrievalQuery), application: LocalRoutineRules.application(for: LocalRoutineRules.parse(retrievalQuery), generatedPlanCount: count)))
-        - EXACTLY \(perRoutine) exercises in EVERY routine — no more, no fewer.
+        - Return \(perRoutine) exercises in each routine. The app may remove lower-priority accessories to fit work for the main muscles within the time budget.
 
         AVAILABLE EXERCISES — one JSON object per line. Return ONLY an exact "exercise_id" from this list. Prefer core exercises and use supporting exercises when needed for equipment, focus or variety. Choose at most one exercise per "group" in each routine; changing equipment alone is not a reason to repeat a group. Specialist rows are present only for an explicit request or an existing routine being revised. Match specific muscle requests to "primary_muscles". Never invent an ID or substitute a similarly named exercise:
         \(catalog)
@@ -1705,8 +1705,6 @@ struct AIPayload {
     /// 每动作组数 band (defaultSetsPerExercise 上下浮动).
     let goalSetsLo: Int
     let goalSetsHi: Int
-    /// 该目标推荐组间歇 (秒).
-    let goalRest: Int
     /// 训练目标档 — 驱动下面 ACSM 2026 的目标特异性规则.
     /// ⚠️ 存枚举而非 rawValue: 下面的 switch 刻意不写 default, 将来加档 (比如 ACSM 摘要里有但
     ///    Masso 还没有的"爆发力") 会是编译错误, 逼人去决定那一档该给什么处方 —— 而不是静默漏掉.
@@ -1735,7 +1733,6 @@ struct AIPayload {
     /// Client-side only. Prompt builders must not interpolate this map.
     var savedVariantByProgrammingGroup: [String: String] = [:]
     var sessionTransitionRestSeconds = 0
-    var sessionSetRestSeconds: Int? = nil
 
     var trainingSessionLengthLine: String {
         guard let minutes = trainingSessionMinutes, minutes > 0 else { return "" }
@@ -1812,7 +1809,7 @@ struct AIPayload {
             out += "\n        - ECCENTRIC EMPHASIS: on the main hypertrophy work, lower the weight under control (~2-3s down). Eccentric overload is one of the few variables that measurably increased hypertrophy."
         case .loseFat:
             out += "\n        - ECCENTRIC EMPHASIS: on the main hypertrophy work, lower the weight under control (~2-3s down). Eccentric overload is one of the few variables that measurably increased hypertrophy."
-            out += "\n        - FAT LOSS: keep the compound strength lifts so muscle is preserved. Do not promise spot reduction, and do not replace the session with cardio or an ab circuit. At most one isolation accessory. Use the rep and rest targets above. Obey only the equipment, session length, weekly frequency and focus already supplied. Do not invent height, weight, injuries or experience."
+            out += "\n        - FAT LOSS: keep the compound strength lifts so muscle is preserved. Do not promise spot reduction, and do not replace the session with cardio or an ab circuit. Use accessories when they serve the target muscles and fit the time budget. Obey the equipment, session length, weekly frequency and focus already supplied. Do not invent height, weight, injuries or experience."
         case .generalFitness:
             out += "\n        - ECCENTRIC EMPHASIS: on the main hypertrophy work, lower the weight under control (~2-3s down). Eccentric overload is one of the few variables that measurably increased hypertrophy."
             out += "\n        - SUSTAINABLE SESSION: use fewer sets than a muscle-building plan. Do not add exercises to fill time. Obey the supplied equipment, session length and weekly frequency."
@@ -1824,10 +1821,10 @@ struct AIPayload {
 
     /// 只给周计划 prompt 用 —— 周容量/频率是"一周"尺度的, 单日 plan 的 prompt 管不了.
     var acsmWeeklyGuideline: String {
-        var out = "\n        - FREQUENCY: every major muscle group must be trained at least TWICE across the week, not once."
+        var out = "\n        - FREQUENCY: distribute work for each major muscle group across the available days when the split allows."
         switch goalKind {
         case .buildMuscle, .loseFat:
-            out += "\n        - WEEKLY VOLUME: each muscle group the user wants to grow should accumulate AT LEAST 10 hard sets summed across ALL the routines you output (count a set toward the muscle it lists as PRIMARY). This weekly total is what drives hypertrophy — it matters more than how any single session looks."
+            out += "\n        - WEEKLY VOLUME: aim for 10–12 direct hard sets per muscle group across the week, with a ceiling of 20. Attribute each set to the primary muscle group. Add up to five sets total on a main lift when the muscle needs more work and it fits the session. When days or time are tight, prioritize compound work for the main muscles and the user's focus over optional accessories or cosmetic balance."
         case .getStronger, .generalFitness, .endurance:
             break   // 周容量硬指标是增肌专属 (摘要: ">=10 sets/wk" 只挂在 hypertrophy 下)
         }
@@ -1836,7 +1833,7 @@ struct AIPayload {
 
     var bestSetsGuideline: String {
         guard !recentBestSets.isEmpty else { return "" }
-        return "\n        - WEIGHT PROGRESSION: for every exercise listed in RECENT BEST SETS, \"weight_kg\" MUST be based on that recorded set — keep the same weight or add a small progression of 0 to +2.5 kg, and NEVER deviate more than 10% from the recorded weight. Guess weights ONLY for exercises with no recorded set."
+        return "\n        - WEIGHT PROGRESSION: for every exercise listed in RECENT BEST SETS, \"weight_kg\" MUST be based on that recorded set — keep the same weight or add a small progression of 0 to +2.5 kg, and NEVER deviate more than 10% from the recorded weight. For any exercise NOT listed in RECENT BEST SETS, ALWAYS return \"weight_kg\": null so the app computes starting loads safely."
     }
 
     /// 注进 prompt 的教练记忆块 — 非空时返回完整段落 (含换行前缀), 空时返回 "".

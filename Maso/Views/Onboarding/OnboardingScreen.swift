@@ -325,7 +325,6 @@ struct OnboardingScreen: View {
             let maxRoutines = currentDraft.days > 5 ? 3 : currentDraft.days
             previewPlans = Array(generated.filter { !$0.steps.isEmpty }.prefix(maxRoutines)).map { plan in
                 var plan = plan
-                plan.steps = DataStore.applyTrainingGoal(plan.steps, settings: effectiveSettings, exById: data.exById)
                 plan.steps = plan.steps.map { step in
                     var step = step
                     step.weight = nil

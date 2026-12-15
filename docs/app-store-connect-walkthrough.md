@@ -1,4 +1,4 @@
-# App Store Connect 上架手册 — Maso
+# App Store Connect 上架手册 — Masso
 
 按顺序跟着做. 跳步骤会被卡在某个 "field is required" 上死循环.
 
@@ -98,13 +98,13 @@
 
 ### 3.3 App Privacy
 点 "Get Started" 走问卷, 答:
-- Do you or your third-party partners collect data? → **No** (Maso 完全 local-first)
+- Do you or your third-party partners collect data? → **No** (Masso 完全 local-first)
 - 如果系统因 HealthKit 权限或 IAP 强制要求声明, 选最小化:
   - Health & Fitness data → **Not Linked to User**, **Not Used for Tracking**
   - Purchase History → **Not Linked to User**, **Not Used for Tracking**
 
 ### 3.4 App Review Information
-- Sign-in required: **No** (Maso 无登录)
+- Sign-in required: **No** (Masso 无登录)
 - Contact: 自己的姓名 + 邮箱 + 电话
 - Notes: 给审核员的提示, 比如:
   ```
@@ -177,7 +177,7 @@ Build 上传后状态 "Processing", 等 10-30 分钟变 "Ready to Test".
 
 ### 6.1 Internal Testing (自己用)
 - Build 状态 Ready → 加自己作为 Internal Tester (邮箱自动用 Apple ID)
-- iPhone 装 TestFlight app → 收邀请 → 装 Maso → 跑一遍主流程
+- iPhone 装 TestFlight app → 收邀请 → 装 Masso → 跑一遍主流程
 - **必测**:
   - [ ] IAP 全 flow (sandbox 不扣钱)
   - [ ] Restore Purchases

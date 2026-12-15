@@ -6,7 +6,10 @@ ES256 签名用 `openssl dgst -sha256 -sign`, 再把 DER 签名转成 JOSE 的 r
 """
 import base64, json, subprocess, time, sys, urllib.request, os
 
-KEY_ID = "SB3695GPYD"
+# 2026-11-17: 新增 Admin 权限的 workbuddy 钥匙 (9ZTG8DY5R2)。
+# 默认仍用老钥匙 (SB3695GPYD, App 管理) 以免影响既有发版脚本;
+# 需要 Admin 接口 (Analytics Reports 等) 时用环境变量切换: ASC_KEY_ID=9ZTG8DY5R2
+KEY_ID = os.environ.get("ASC_KEY_ID", "SB3695GPYD")
 ISSUER = "29f7fc6b-0be6-4a52-b8e2-0a5ddffa2823"
 KEY_PATH = os.path.join(os.path.dirname(__file__), "..", ".keys", f"AuthKey_{KEY_ID}.p8")
 

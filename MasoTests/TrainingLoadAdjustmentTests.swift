@@ -719,11 +719,22 @@ final class QuietProgressionTests: XCTestCase {
     }
     private func suggestion(_ records: [SetRecord]? = nil, goal: TrainingGoalKind = .buildMuscle,
                             load: Double = 50, reps: Int = 8, prefs: LoadProgressionPreferences = .init(),
-                            active: String? = nil, exerciseID: String = "bench_press_barbell") -> ProgressionEngine.Suggestion? {
+                            active: String? = nil, exerciseID: String = "bench_press_barbell",
+                            range: ClosedRange<Int>? = nil) -> ProgressionEngine.Suggestion? {
         let library = DataStore.makeMock().exById
         return ProgressionEngine.suggestion(exerciseId: exerciseID, targetReps: reps, sets: records ?? self.records(),
             exercise: library[exerciseID], goal: goal, currentWeight: load, requiredSets: 3,
-            preferences: prefs, activeSessionID: active, now: now)
+            targetRepRange: range, preferences: prefs, activeSessionID: active, now: now)
+    }
+    func testDoubleProgressionUsesThePrescribedTopOnEveryWorkingSet() {
+        let curl = "bicep_curl_barbell"
+        let atTwelve = records(reps: 12, exerciseID: curl)
+        let atFifteen = records(reps: 15, exerciseID: curl)
+        XCTAssertNil(suggestion(atTwelve, reps: 12, exerciseID: curl, range: 12...15))
+        XCTAssertEqual(suggestion(atFifteen, reps: 12, exerciseID: curl, range: 12...15)?.weightKg, 52.5)
+        var missed = atFifteen
+        missed[0].reps = 14
+        XCTAssertNil(suggestion(missed, reps: 12, exerciseID: curl, range: 12...15))
     }
     func testGoalSpecificRepeatedWorkoutsAndRepRangeInsteadOfOneSuccess() {
         XCTAssertNil(suggestion(records(count: 1)))

@@ -28,6 +28,7 @@ enum ProgressionEngine {
 
     static func suggestion(exerciseId: String, targetReps: Int?, sets: [SetRecord], exercise: Exercise?,
                            goal: TrainingGoalKind, currentWeight: Double?, requiredSets: Int = 2,
+                           targetRepRange: ClosedRange<Int>? = nil,
                            preferences: LoadProgressionPreferences, activeSessionID: String? = nil,
                            now: Date = Date()) -> Suggestion? {
         let policy = preferences.exercises[exerciseId] ?? .init()
@@ -35,10 +36,12 @@ enum ProgressionEngine {
               goal != .generalFitness, goal != .endurance,
               let exercise, ExerciseWeightReference.expectsLoad(exercise), exercise.unilateral != true,
               let load = currentWeight, load.isFinite, load > 0, load <= 500,
-              let reps = targetReps, (1...12).contains(reps) else { return nil }
+              let reps = targetRepRange?.lowerBound ?? targetReps,
+              (1...12).contains(reps) else { return nil }
         if let limit = policy.limitKg, !limit.isFinite || limit <= 0 || limit > 500 || load >= limit { return nil }
         let needed = goal == .getStronger ? 2 : 3
-        let upper = goal == .getStronger ? max(5, reps) + 1 : max(12, reps)
+        let upper = targetRepRange?.upperBound ?? (goal == .getStronger ? max(5, reps) + 1 : max(12, reps))
+        guard (reps...50).contains(upper) else { return nil }
         let records = sets.filter {
             $0.exerciseId == exerciseId && $0.category == .strength
                 && $0.workoutSessionID?.isEmpty == false && $0.workoutSessionID != activeSessionID
@@ -77,7 +80,9 @@ enum ProgressionEngine {
         let proposed = load + increment
         guard proposed <= 500 else { return nil }
         if let limit = policy.limitKg, proposed > limit { return nil }
-        let evidence = ([goal.rawValue, String(reps), String(requiredSets), String(load)] + recent.flatMap { $0.map(\.id) }.sorted()).joined(separator: "|")
+        var evidenceFields = [goal.rawValue, String(reps), String(requiredSets), String(load)]
+        if targetRepRange != nil { evidenceFields.append(String(upper)) }
+        let evidence = (evidenceFields + recent.flatMap { $0.map(\.id) }.sorted()).joined(separator: "|")
         let baseDays = goal == .getStronger ? 7 : goal == .loseFat ? 28 : 21
         let nearLimit = policy.limitKg.map { load >= 0.9 * $0 } ?? false
         if let notice = preferences.notices[exerciseId] {

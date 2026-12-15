@@ -28,6 +28,7 @@ enum LocalRoutineRules {
         var bodyweightOnly: Bool = false
         /// 时长换算出的动作数上限
         var maxExercises: Int? = nil
+        var sessionMinutes: Int? = nil
         /// 用户写出“N 个主要肌群”时的数量。没有这句话就是 nil，不会对所有用户硬套 5。
         var majorCoverageMinimum: Int? = nil
         /// 用户点名要覆盖的大区。次要肌群不算。
@@ -141,7 +142,10 @@ enum LocalRoutineRules {
             }
         }
 
-        intent.maxExercises = parseDurationToExerciseCount(s)
+        intent.sessionMinutes = parseDurationMinutes(s)
+        if let minutes = intent.sessionMinutes {
+            intent.maxExercises = min(8, max(2, (minutes - 5) / 10))
+        }
         intent.majorCoverageMinimum = coverageMinimum(in: s, clauses: clauses)
         intent.namedCoverageSections = namedCoverage(in: clauses)
         intent.namedCoverageSections.subtract(intent.avoidSections)
@@ -220,10 +224,7 @@ enum LocalRoutineRules {
         }
     }
 
-    /// "45 分钟" / "under 45 min" / "1 小时" → 动作数上限.
-    /// 换算: 每个动作按 ~10 分钟算 (3 组 × (做 ~40s + 歇 ~90s) ≈ 6.5min, 加换器械/热身余量),
-    /// 再减 5 分钟热身. 夹到 2...8 —— 低于 2 不成计划, 高于 8 超出 UI 上限.
-    private static func parseDurationToExerciseCount(_ s: String) -> Int? {
+    private static func parseDurationMinutes(_ s: String) -> Int? {
         let patterns = [
             #"(\d{1,3})\s*(?:min|minute|minutes|分钟|分)"#,
             #"(\d{1,2})\s*(?:h|hr|hour|hours|小时)"#,
@@ -235,7 +236,7 @@ enum LocalRoutineRules {
                   let n = Int(s[r]) else { continue }
             let minutes = i == 0 ? n : n * 60
             guard minutes >= 10, minutes <= 300 else { continue }   // 明显不是时长, 忽略
-            return min(8, max(2, (minutes - 5) / 10))
+            return minutes
         }
         return nil
     }
@@ -258,7 +259,7 @@ enum LocalRoutineRules {
         }
         if let cap = intent.maxExercises {
             // 反算回分钟 (parseDurationToExerciseCount 的逆) —— 给用户看分钟, 不是"动作数"这种内部量.
-            let minutes = cap * 10 + 5
+            let minutes = intent.sessionMinutes ?? (cap * 10 + 5)
             out.append(.init(kind: .duration, value: "\(minutes)",
                              label: String(format: NSLocalizedString("Under %d min", comment: "plan constraint — duration"), minutes)))
         }
@@ -302,16 +303,7 @@ enum LocalRoutineRules {
         let stripped = strengthMainPlans(plans, exById: exById, intent: intent)
         guard !intent.isEmpty else { return stripped }
 
-        // 器械约束: 用 intent 覆盖出一份临时 settings, 复用 applyEquipmentPreference.
-        var effective = settings
-        if intent.bodyweightOnly {
-            // A nonempty bodyweight-only selection excludes every actual resistance source.
-            effective.availableEquipment = ["bodyweight"]
-            effective.trainingEnvironment = .bodyweight
-        } else if !intent.equipment.isEmpty {
-            effective.availableEquipment = Array(intent.equipment)
-            effective.trainingEnvironment = TrainingEnvironment.forEquipmentOverride(effective.availableEquipment, current: effective.trainingEnvironment)
-        }
+        let effective = settingsApplyingEquipmentIntent(settings, intent: intent)
 
         func section(of step: PlanStep) -> MuscleGroup? {
             guard let ex = exById[step.exerciseId] else { return nil }
@@ -410,6 +402,18 @@ enum LocalRoutineRules {
         return annotateAvoidedEmpty(covered, before: stripped, intent: intent, exById: exById)
     }
 
+    static func settingsApplyingEquipmentIntent(_ settings: UserSettings, intent: Intent) -> UserSettings {
+        var effective = settings
+        if intent.bodyweightOnly {
+            effective.availableEquipment = ["bodyweight"]
+            effective.trainingEnvironment = .bodyweight
+        } else if !intent.equipment.isEmpty {
+            effective.availableEquipment = Array(intent.equipment)
+            effective.trainingEnvironment = TrainingEnvironment.forEquipmentOverride(effective.availableEquipment, current: effective.trainingEnvironment)
+        }
+        return effective
+    }
+
     /// Removes steps whose primary section was explicitly avoided. An empty list stays empty.
     static func droppingAvoided(_ steps: [PlanStep], intent: Intent, section: (PlanStep) -> MuscleGroup?) -> [PlanStep] {
         guard !intent.avoidSections.isEmpty else { return steps }
@@ -433,7 +437,8 @@ enum LocalRoutineRules {
 
     /// Primary muscle of a resistance exercise. Secondary muscles and preparatory work do not count.
     static func strengthSection(of exercise: Exercise) -> MuscleGroup? {
-        guard exercise.category.countsAsStrengthWork, let first = exercise.primaryMuscles.first else { return nil }
+        guard exercise.category.countsAsStrengthWork, isStrengthMain(exercise),
+              let first = exercise.primaryMuscles.first else { return nil }
         let section = first.section ?? first
         return majorSections.contains(section) ? section : nil
     }

@@ -59,7 +59,7 @@ func prescribedStepLine(_ step: PlanStep, languageCode: String = LanguageManager
             }
             if let reps = step.repsForSet(n) {
                 anyReps = true
-                repNumbers.append(String(reps))
+                repNumbers.append(step.repRange != nil ? (step.repsLabel ?? String(reps)) : String(reps))
             } else {
                 repNumbers.append("?")
             }

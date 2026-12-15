@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "給 AI 教練的備註";
 "AI coach memory description" = "AI 教練每次生成訓練計畫時都會參考這裡的備註。";
 "Coach memory examples" = "例如：舊傷、想避開的動作、器械限制、訓練時間或目標……";
+"Copy notes" = "複製備註";
+"Enjoying Masso?" = "喜歡 Masso 嗎？";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "如果 Masso 在幫你堅持訓練，到 App Store 給個好評，能讓更多人發現它。哪裡不對就告訴我們——每一條都會看。";
+"Rate on the App Store" = "到 App Store 評分";
+"Send feedback instead" = "改傳送意見";
+"Maybe later" = "以後再說";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "這段會一直儲存在這裡 —— AI 教練每次生成訓練計畫時都會讀一遍。用大白話寫任何需要它考慮的情況：舊傷、基礎病、不能做的動作、器械限制、時間安排、目標。";
 "Replace all" = "全部替換";
 "Save to My Routines" = "儲存到我的訓練計畫";
@@ -1278,6 +1284,8 @@
 "Diet" = "飲食";
 "What to eat today" = "今天怎麼吃";
 "Diet preferences" = "飲食偏好";
+"Show Diet" = "顯示飲食";
+"When off, Diet is hidden from Home. Saved records are kept." = "關閉後，首頁不再顯示飲食。已儲存的記錄會保留。";
 "Add your weight for portion guidance" = "補充體重，檢視建議份量";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "份量僅供參考。肉類、主食與蔬菜為熟重；燕麥為乾重，優格和豆腐按包裝重量，水果按可食用部分計算。烹調油可適量新增。";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "蛋白質食材按相近蛋白質份量換算，主食按相近碳水份量換算。其他營養可能不同。";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "已儲存到我的訓練";
 "Sleep target" = "睡眠目標";
 "Sleep preferences" = "睡眠偏好";
+"Show Sleep" = "顯示睡眠";
+"When off, Sleep is hidden from Home. Saved records are kept." = "關閉後，首頁不再顯示睡眠。已儲存的記錄會保留。";
 "Total sleep · each night" = "每晚總睡眠時長";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "睡眠支援恢復。成人一般每晚至少需要 7 小時睡眠。";
 "Total sleep" = "總睡眠";
@@ -2597,3 +2607,7 @@
 "Assess my physique" = "身材評估";
 
 "Clear template" = "清除範本";
+
+"Weekly volume target not met" = "每週訓練量未達標";
+"%@ · %d of %d weekly hard sets" = "%@ · 每週有效組數 %d / %d";
+"%d–%d reps in reserve" = "保留 %d–%d 次餘力";

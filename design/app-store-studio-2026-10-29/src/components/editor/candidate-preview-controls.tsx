@@ -62,7 +62,7 @@ export function CandidatePreviewControls({target,mode,scale,ready,busy,error,onT
       </div>
       <span style={{fontSize:12,color:"#596578"}}>{Math.round(scale*100)}% · 导出尺寸不变</span>
       <button type="button" data-export="candidate" disabled={!allowed||!ready||busy||!!error} onClick={onExport} style={{...button,background:!allowed||!ready||busy||error?"#e8ebee":"#164e35",color:!allowed||!ready||busy||error?"#596578":"#fff"}}>{busy?"保存中…":"保存本页 PNG"}</button>
-      <button type="button" data-export="batch" disabled={!onBatch||busy||!ready||!!error} onClick={onBatch} style={button}>一键导出中英就绪页</button>
+      <button type="button" data-export="batch" disabled={!onBatch||busy||!ready||!!error} onClick={onBatch} style={button}>一键导出12语言就绪页</button>
       {batchRunning&&<button type="button" data-export="batch-cancel" onClick={onBatchCancel} style={button}>完成当前页后停止</button>}
     </div>
     <div role="status" aria-live="polite" style={{fontSize:12,color:error?"#a21d20":target.slide==="training"?"#895300":"#596578",marginTop:8}}>{status}{target.slide==="training"?" · 03副文案为待确认候选":""} · 控制栏不入图；模拟器独立演示，手机/Watch时钟不同，不代表真机同步。</div>

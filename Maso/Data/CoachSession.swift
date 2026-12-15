@@ -1046,7 +1046,6 @@ extension DataStore {
             }
             payload.trainingSessionMinutes = request.durationMinutes ?? settings.trainingSessionMinutes
             payload.sessionTransitionRestSeconds = settings.defaultBetweenExerciseRestSeconds
-            payload.sessionSetRestSeconds = settings.defaultRestSeconds
             let previous = revisingSingle ? session.currentSessionPlan : nil
             let continuing = revisingSingle && session.quotaRootID != nil
             let kind = continuing ? (session.quotaKind ?? .singleWorkout) : (resolvedTaskKind ?? .singleWorkout)
@@ -1137,7 +1136,9 @@ extension DataStore {
                         guard let raw = await AIWorkoutService.shared.reviseRoutines(payload: buildAIPayload(), library: userLibrary,
                             current: previous, feedback: note ?? "", onlyModify: onlyModify,
                             maxExercises: settings.exercisesPerSession, surface: surface), !raw.isEmpty else { return nil }
-                        var reconciled = DataStore.reconcileRevisedRoutines(raw, previous: previous).map { applyScienceToCoachPlan($0) }
+                        var reconciled = DataStore.reconcileRevisedRoutines(raw, previous: previous).enumerated().map { index, plan in
+                            applyScienceToCoachPlan(plan, previous: previous.indices.contains(index) ? previous[index] : nil)
+                        }
                         let focus = LocalRoutineRules.parse([settings.coachMemory, note ?? ""].joined(separator: "\n"))
                         if !focus.focusMuscles.isEmpty {
                             let indices = reconciled.indices.filter { reconciled[$0] != previous[$0] }
@@ -1145,7 +1146,13 @@ extension DataStore {
                             let targeted = LocalRoutineRules.apply(to: indices.map { reconciled[$0] }, intent: focus, settings: settings, exById: exById, familiarExerciseIDs: familiar)
                             for (index, plan) in zip(indices, targeted) { reconciled[index] = plan }
                         }
-                        return reconciled
+                        for index in reconciled.indices where reconciled[index] != previous[index] {
+                            reconciled[index].steps = TrainingPlanRules.prescribe(
+                                reconciled[index].steps, settings: settings, exById: exById, preserveTargets: true)
+                        }
+                        guard reconciled != previous else { return reconciled }
+                        return TrainingPlanRules.recordingWeeklyVolume(reconciled, goal: settings.trainingGoalKind,
+                            avoid: focus.avoidSections, exById: exById)
                     }
                 guard !Task.isCancelled else { return }
                 if let revised, revised != previous {
@@ -1182,7 +1189,11 @@ extension DataStore {
         // A focused session intentionally permits more than two movements for one muscle.
         // Do not run the weekly full-body balancing pass here.
         if session.quotaKind != .sourceImport && session.quotaKind != .routineImage {
-            plan.steps = plan.steps.map { suggestingMissingParameters(for:$0) }
+            if previous == nil {
+                plan.steps = TrainingPlanRules.prescribe(plan.steps, settings: settings, exById: exById)
+            }
+            let previousByExercise = Dictionary((previous?.steps ?? []).map { ($0.exerciseId, $0) }, uniquingKeysWith: { first, _ in first })
+            plan.steps = plan.steps.map { sanitizingAIGeneratedWeights(for: $0, preserving: previousByExercise[$0.exerciseId]) }
         }
         var constraints = plan.constraints ?? []
         if let minutes = request.durationMinutes {
@@ -1394,14 +1405,11 @@ extension DataStore {
 
     /// applyScience 的 coach 修订轮出口 — 私有 applyScience 在 DataStore.swift 里, 这里包一层
     /// (extension 跨文件访问不到 private). 语义完全一致: enforceScience + lastSet 负重兜底.
-    private func applyScienceToCoachPlan(_ plan: Plan) -> Plan {
+    private func applyScienceToCoachPlan(_ plan: Plan, previous: Plan? = nil) -> Plan {
         var p = plan
         p.steps = DataStore.enforceScience(p.steps, exById: exById)
-        p.steps = p.steps.map { step in
-            var s = step
-            s = suggestingMissingParameters(for: s)
-            return s
-        }
+        let previousByExercise = Dictionary((previous?.steps ?? []).map { ($0.exerciseId, $0) }, uniquingKeysWith: { first, _ in first })
+        p.steps = p.steps.map { sanitizingAIGeneratedWeights(for: $0, preserving: previousByExercise[$0.exerciseId]) }
         return p
     }
 }

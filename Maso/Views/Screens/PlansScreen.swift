@@ -862,6 +862,9 @@ struct PlanDetailSheet: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
+            if !draft.unmetWeeklyVolume.isEmpty {
+                Section { weeklyVolumeWarning }
+            }
             stepListSection
         }
         .formStyle(.grouped)
@@ -910,7 +913,12 @@ struct PlanDetailSheet: View {
                     workoutNameField
                 }
                 .frame(width: sidebar, alignment: .top)
-                Form { stepListSection }
+                Form {
+                    if !draft.unmetWeeklyVolume.isEmpty {
+                        Section { weeklyVolumeWarning }
+                    }
+                    stepListSection
+                }
                     .formStyle(.grouped)
                     .scrollContentBackground(.hidden)
                     .contentMargins(.bottom, 96, for: .scrollContent)
@@ -941,6 +949,16 @@ struct PlanDetailSheet: View {
             .padding(.horizontal, MasoMetrics.pagePaddingHorizontal)
             .padding(.top, 8)
             .padding(.bottom, 12)
+    }
+
+    private var weeklyVolumeWarning: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label("Weekly volume target not met", systemImage: "exclamationmark.triangle")
+                .font(.subheadline)
+            ForEach(draft.unmetWeeklyVolume) { constraint in
+                Text(constraint.label).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func muscleHeader(side: CGFloat) -> some View {

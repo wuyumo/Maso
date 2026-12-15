@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "Notizen für Ihren AI Coach";
 "AI coach memory description" = "Ihr KI-Coach liest diese Notizen immer dann, wenn er einen Trainingsplan erstellt.";
 "Coach memory examples" = "Zum Beispiel: vergangene Verletzungen, zu vermeidende Bewegungen, Ausrüstung, Zeitplan oder Ziele ...";
+"Copy notes" = "Notizen kopieren";
+"Enjoying Masso?" = "Gefällt dir Masso?";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "Wenn Masso dir beim Training hilft, hilft eine kurze Bewertung im App Store, dass mehr Menschen sie finden. Wenn etwas nicht stimmt, sag es uns stattdessen — wir lesen alles.";
+"Rate on the App Store" = "Im App Store bewerten";
+"Send feedback instead" = "Feedback senden";
+"Maybe later" = "Später";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "Hier für immer gespeichert — Ihr KI-Trainer liest es jedes Mal, wenn er einen Trainingsplan erstellt. Schreiben Sie alles in einfachen Worten: vergangene Verletzungen, medizinische Bedingungen, zu vermeidende Bewegungen, Ausrüstungsmacken, Zeitplan, Ziele.";
 "Replace all" = "Alle ersetzen";
 "Save to My Routines" = "In meinen Trainingsplänen speichern";
@@ -1278,6 +1284,8 @@
 "Diet" = "Ernährung";
 "What to eat today" = "Was heute zu essen ist";
 "Diet preferences" = "Diätpräferenzen";
+"Show Diet" = "Ernährung anzeigen";
+"When off, Diet is hidden from Home. Saved records are kept." = "Wenn deaktiviert, wird Ernährung unter Start ausgeblendet. Gespeicherte Einträge bleiben erhalten.";
 "Add your weight for portion guidance" = "Fügen Sie Ihr Gewicht für Portionsführung hinzu";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "Ungefähre Portionen; gekochte Gewichte außer Trockenhafer, verpackter Joghurt/Tofu und Obst; Speiseöl nach Geschmack hinzufügen.";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "Protein-Lebensmittel gegen ähnliches Protein austauschen, Stärken gegen ähnliche Kohlenhydrate; andere Nährstoffe können sich unterscheiden.";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "Für meine Trainingspläne gespeichert";
 "Sleep target" = "Schlafziel";
 "Sleep preferences" = "Schlafpräferenzen";
+"Show Sleep" = "Schlaf anzeigen";
+"When off, Sleep is hidden from Home. Saved records are kept." = "Wenn deaktiviert, wird Schlaf unter Start ausgeblendet. Gespeicherte Einträge bleiben erhalten.";
 "Total sleep · each night" = "Gesamtschlaf · jede Nacht";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "Schlaf unterstützt die Erholung. Erwachsene brauchen im Allgemeinen mindestens 7 Stunden.";
 "Total sleep" = "Gesamtschlaf";

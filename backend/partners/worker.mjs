@@ -139,11 +139,40 @@ async function routes(req,env){
  }
  if(p==='/api/admin/settle'&&req.method==='POST'){
   if(!env.ADMIN_SECRET||await hash(req.headers.get('authorization')||'')!==await hash('Bearer '+env.ADMIN_SECRET))fail('unauthorized',401);
-  const b=await body(req);if(b.currency!=='USD'||!b.reference)fail('invalid_settlement');
-  const a=await env.DB.prepare('SELECT * FROM partner_attributions WHERE original=?').bind(b.original).first();if(!a)fail('not_attributed');
-  const t=await env.DB.prepare("SELECT * FROM partner_transactions WHERE original=? AND environment='Production' AND trial=0 AND amount>0 ORDER BY purchased LIMIT 1").bind(b.original).first();if(!t||t.revoked||now()-t.purchased<30*86400000)fail('not_settleable');
-  const commission=calculateCommission(b.netMinor,a.commission_bps);
-  await env.DB.prepare("INSERT INTO partner_settlements VALUES(?,?,?,?,?,'eligible',?,?) ON CONFLICT(original) DO NOTHING").bind(random(),b.original,b.netMinor,b.currency,commission,String(b.reference).slice(0,120),now()).run();return json({ok:true});
+  const b=await body(req);
+  if (!b || b.currency !== 'USD' || !Number.isSafeInteger(b.netMinor) || b.netMinor <= 0 ||
+      ![b.original, b.transaction, b.reference].every(v => typeof v === 'string' && v.length > 0 && v.length <= 120) ||
+      (b.preview !== undefined && typeof b.preview !== 'boolean')) fail('invalid_settlement');
+  const attribution=await env.DB.prepare('SELECT commission_bps FROM partner_attributions WHERE original=?').bind(b.original).first();
+  if (!attribution) fail('not_attributed');
+  const firstCharge="SELECT * FROM partner_transactions WHERE original=? AND environment='Production' AND trial=0 AND amount>0 ORDER BY purchased,id LIMIT 1";
+  const cutOff=now()-30*86400000;
+  const charge=await env.DB.prepare(firstCharge).bind(b.original).first();
+  if (!charge || charge.id!==b.transaction || charge.currency!=='USD' || charge.revoked ||
+      charge.product!==b.product || charge.amount!==b.grossMinor*10 ||
+      charge.purchased>cutOff || b.netMinor>Math.floor(charge.amount/10)) fail('not_settleable');
+  const commission=calculateCommission(b.netMinor,attribution.commission_bps);
+  const lookup=()=>env.DB.prepare('SELECT * FROM partner_settlements WHERE original=? OR reference=?').bind(b.original,b.reference).all();
+  if (!b.preview) {
+   // Repeat eligibility inside the write so a refund racing an import wins.
+   await env.DB.prepare(`INSERT INTO partner_settlements
+     (id,original,net_minor,currency,commission_minor,status,reference,created)
+     SELECT ?,?,?,?,?,'eligible',?,? FROM (${firstCharge}) AS t
+     WHERE t.id=? AND t.revoked IS NULL AND t.purchased<=?
+     AND NOT EXISTS (SELECT 1 FROM partner_settlements WHERE reference=?)
+     ON CONFLICT(original) DO NOTHING`).bind(random(),b.original,b.netMinor,b.currency,commission,b.reference,now(),
+      b.original,b.transaction,cutOff,b.reference).run();
+  }
+  const {results}=await lookup();
+  if (results.length) {
+   const saved=results[0];
+   if (results.length!==1 || saved.original!==b.original || saved.reference!==b.reference ||
+       saved.net_minor!==b.netMinor || saved.commission_minor!==commission || saved.currency!==b.currency)
+    fail('settlement_conflict',409);
+   return json({ok:true,status:saved.status,commissionMinor:saved.commission_minor});
+  }
+  if (!b.preview) fail('not_settleable',409);
+  return json({ok:true,status:'preview',commissionMinor:commission});
  }
  if(p.startsWith('/qr/')&&p.endsWith('.svg')){
   const code=normalizeCode(p.slice(4,-4));const c=await env.DB.prepare("SELECT code FROM partner_codes WHERE code=? AND status='active'").bind(code).first();if(!c)fail('code_unavailable',404);

@@ -127,7 +127,7 @@ struct DietScreen: View {
             DietPreferencesSheet(initial: preferences, settings: data.settings) { updated in
                 data.settings.dietPreferences = updated
                 data.save()
-                data.captureWellnessGoal(updateDiet: true)
+                if data.settings.dietEnabled != false { data.captureWellnessGoal(updateDiet: true) }
             }
         }
     }
@@ -437,6 +437,8 @@ struct DietPreferencesSheet: View {
     @State private var original: DietPreferences
     @State private var originalMacros: [Double]
     @State private var draft: DietPreferences
+    @State private var originalEnabled: Bool
+    @State private var moduleEnabled: Bool
     @State private var proteinValue: Double
     @State private var carbohydrateValue: Double
     @State private var fatValue: Double
@@ -447,6 +449,9 @@ struct DietPreferencesSheet: View {
     init(initial: DietPreferences, settings: UserSettings, save: @escaping (DietPreferences) -> Void) {
         _original = State(initialValue: initial)
         _draft = State(initialValue: initial)
+        let enabled = settings.dietEnabled ?? true
+        _originalEnabled = State(initialValue: enabled)
+        _moduleEnabled = State(initialValue: enabled)
         let derived = DietNutritionTargets.build(settings: settings)
         _proteinValue = State(initialValue: Double(initial.proteinTarget ?? derived?.protein ?? 120))
         _carbohydrateValue = State(initialValue: Double(initial.carbohydrateTarget ?? derived?.carbohydrate ?? 240))
@@ -457,7 +462,7 @@ struct DietPreferencesSheet: View {
     }
 
     private var hasChanges: Bool {
-        draft != original || [proteinValue, carbohydrateValue, fatValue] != originalMacros
+        draft != original || [proteinValue, carbohydrateValue, fatValue] != originalMacros || moduleEnabled != originalEnabled
     }
     private var weightKg: Double? { data.settings.weight }
     private var targetSettings: UserSettings { data.settings }
@@ -482,6 +487,14 @@ struct DietPreferencesSheet: View {
     var body: some View {
         AppNavigationStack {
             Form {
+                Section {
+                    Toggle("Show Diet", isOn: $moduleEnabled)
+                        .toggleStyle(.switch)
+                        .tint(MasoColor.dietAccent)
+                        .accessibilityIdentifier("diet.module.toggle")
+                } footer: {
+                    Text("When off, Diet is hidden from Home. Saved records are kept.")
+                }
                 if data.settings.weight == nil {
                     Section {
                         NavigationLink("Body measurements") { BodyProfileScreen() }
@@ -541,11 +554,16 @@ struct DietPreferencesSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(MasoColor.text) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        draft.proteinTarget = roundedTarget(proteinValue)
-                        draft.carbohydrateTarget = roundedTarget(carbohydrateValue)
-                        draft.fatTarget = roundedTarget(fatValue)
-                        save(draft); dismiss()
-                    }.tint(MasoColor.text).disabled(weightKg == nil)
+                        data.settings.dietEnabled = moduleEnabled
+                        if weightKg != nil {
+                            draft.proteinTarget = roundedTarget(proteinValue)
+                            draft.carbohydrateTarget = roundedTarget(carbohydrateValue)
+                            draft.fatTarget = roundedTarget(fatValue)
+                            save(draft)
+                        }
+                        data.save()
+                        dismiss()
+                    }.tint(MasoColor.text).disabled(weightKg == nil && moduleEnabled == originalEnabled)
                     .accessibilityIdentifier("diet.preferences.save")
                 }
             }
@@ -1219,15 +1237,32 @@ private struct SleepHealthRecordsSheet: View {
 struct SleepScheduleSheet: View {
     @Environment(DataStore.self) private var data
     @State private var original: SleepPreferences
+    @State private var originalEnabled: Bool
+    @State private var moduleEnabled: Bool
     @State private var permissionDenied = false
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
     @State var draft: SleepPreferences
     let save: (SleepPreferences) -> Void
-    init(initial: SleepPreferences, save: @escaping (SleepPreferences) -> Void) { _original = State(initialValue: initial); _draft = State(initialValue: initial); self.save = save }
+    init(initial: SleepPreferences, isEnabled: Bool = true, save: @escaping (SleepPreferences) -> Void) {
+        _original = State(initialValue: initial)
+        _originalEnabled = State(initialValue: isEnabled)
+        _moduleEnabled = State(initialValue: isEnabled)
+        _draft = State(initialValue: initial)
+        self.save = save
+    }
+    private var hasChanges: Bool { draft != original || moduleEnabled != originalEnabled }
     var body: some View {
         AppNavigationStack {
             Form {
+                Section {
+                    Toggle("Show Sleep", isOn: $moduleEnabled)
+                        .toggleStyle(.switch)
+                        .tint(MasoColor.sleepAccent)
+                        .accessibilityIdentifier("sleep.module.toggle")
+                } footer: {
+                    Text("When off, Sleep is hidden from Home. Saved records are kept.")
+                }
                 Section {
                     Stepper(value: Binding(get: { draft.targetMinutes }, set: { draft.durationTargetMinutes = $0 }), in: 240...720, step: 30) {
                         LabeledContent("Sleep target") {
@@ -1251,7 +1286,7 @@ struct SleepScheduleSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { saveDraft() }.tint(MasoColor.text).disabled(draft.targetMinutes == 0 || saving) }
             }
         }.tint(MasoColor.sleepAccent).presentationDetents([.large]).presentationDragIndicator(.visible)
-        .confirmPreferenceDismissal(hasChanges: draft != original)
+        .confirmPreferenceDismissal(hasChanges: hasChanges)
         .alert("Notifications are off", isPresented: $permissionDenied) {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             Button("Cancel", role: .cancel) { }
@@ -1269,6 +1304,7 @@ struct SleepScheduleSheet: View {
             updated.durationTargetMinutes = draft.durationTargetMinutes
             updated.bedtimeMinutes = draft.bedtimeMinutes
             updated.bedtimeReminderEnabled = draft.bedtimeReminderEnabled
+            data.settings.sleepEnabled = moduleEnabled
             save(updated)
             saving = false
             dismiss()
@@ -1719,10 +1755,12 @@ struct SleepScreen: View {
                 Button { editingSleep = true } label: { Image(systemName: "slider.horizontal.3") }
                     .tint(MasoColor.text)
                     .accessibilityLabel("Sleep preferences")
+                    .accessibilityIdentifier("sleep.preferences")
             }
         }
         .sheet(isPresented: $editingSleep) {
-            SleepScheduleSheet(initial: data.settings.sleepPreferences ?? SleepPreferences()) { updated in
+            SleepScheduleSheet(initial: data.settings.sleepPreferences ?? SleepPreferences(),
+                               isEnabled: data.settings.sleepEnabled ?? true) { updated in
                 data.settings.applySleepPreferences(updated)
                 data.save()
             }

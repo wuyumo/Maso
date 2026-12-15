@@ -125,6 +125,10 @@ struct PaywallScreen: View {
                             restorePurchaseLabel.opacity(processing ? 0 : 1)
                         }
                         .buttonStyle(.plain)
+                        // The toolbar lays its item out at the label's own height, so the
+                        // 44pt minimum declared on the label is dropped. Re-apply it here.
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                         .disabled(processing)
                         .accessibilityLabel(Text("Restore Purchase"))
                         .accessibilityValue(processing ? "busy" : "idle")

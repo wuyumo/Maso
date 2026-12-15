@@ -4,9 +4,20 @@ import os
 import SwiftUI
 import UIKit
 import Vision
+import QuartzCore
 
 // Live preview, pose ghost, and a clean video file. Frames are processed on
 // device and are not uploaded. The movie contains the camera only — no controls.
+
+/// One processed pose frame. `sequence` advances even when the pose repeats, so V2 sees every frame.
+struct CoachingPoseSample: Equatable, Sendable {
+    var sequence: Int = 0
+    var pts: TimeInterval = 0
+    var monotonicTime: TimeInterval = 0
+    var generation: Int = 0
+    var facing: CoachingCameraFacing = .front
+    var frame: CoachingPoseFrame = CoachingPoseFrame(personCount: 0, joints: [:], imageSize: nil)
+}
 
 final class CoachingCameraController: NSObject, ObservableObject,
     AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureFileOutputRecordingDelegate {
@@ -15,6 +26,8 @@ final class CoachingCameraController: NSObject, ObservableObject,
     @Published private(set) var facing: CoachingCameraFacing = .front
     @Published private(set) var joints: [CoachingJoint: CoachingJointPoint] = [:]
     @Published private(set) var personCount = 0
+    @Published private(set) var poseSample = CoachingPoseSample()
+    @Published private(set) var cameraGeneration = 0
     @Published private(set) var bufferSize = CGSize(width: 1080, height: 1920)
     @Published private(set) var isSessionRunning = false
     @Published private(set) var isRecording = false
@@ -36,10 +49,12 @@ final class CoachingCameraController: NSObject, ObservableObject,
     private let movieOutput = AVCaptureMovieFileOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
     private var configured = false
-    nonisolated(unsafe) private var lastVisionAt = Date.distantPast
+    nonisolated(unsafe) private var lastVisionAt: CFTimeInterval = 0
     nonisolated(unsafe) private var personLock = CoachingPersonLock()
     nonisolated(unsafe) private var captureFacing: CoachingCameraFacing = .front
     nonisolated(unsafe) private var cachedOrientation: CGImagePropertyOrientation = .leftMirrored
+    nonisolated(unsafe) private var seenGeneration = 0
+    private let captureGeneration = OSAllocatedUnfairLock(initialState: 0)
 
     func prepare() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -69,6 +84,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
                 if !self.session.isRunning { self.session.startRunning() }
             } else if self.session.isRunning {
                 self.session.stopRunning()
+                self.captureGeneration.withLock { $0 += 1 }
             }
             let runningNow = self.session.isRunning
             Task { @MainActor in
@@ -87,6 +103,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
         guard !isRecording else { return }
         let next: CoachingCameraFacing = facing == .front ? .rear : .front
         facing = next
+        captureGeneration.withLock { $0 += 1 }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.captureFacing = next
@@ -223,9 +240,16 @@ final class CoachingCameraController: NSObject, ObservableObject,
     }
 
     nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        let now = Date()
-        if now.timeIntervalSince(lastVisionAt) < 0.12 { return }
-        lastVisionAt = now
+        let monotonic = CACurrentMediaTime()
+        let generation = captureGeneration.withLock { $0 }
+        if generation != seenGeneration {
+            seenGeneration = generation
+            personLock = CoachingPersonLock()
+            lastVisionAt = 0
+        }
+        let minInterval = PullUpCountingV2Switch.isEnabled() ? 1.0 / 15.0 : 0.12
+        if monotonic - lastVisionAt < minInterval { return }
+        lastVisionAt = monotonic
         guard let pixel = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let orientation = cachedOrientation
         let raw = CGSize(width: CVPixelBufferGetWidth(pixel), height: CVPixelBufferGetHeight(pixel))
@@ -240,11 +264,21 @@ final class CoachingCameraController: NSObject, ObservableObject,
             return
         }
         let bodies = observations.map { Self.joints(from: $0) }
-        let pose = personLock.update(bodies: bodies, now: now)
+        let pose = personLock.update(bodies: bodies, now: Date())
+        let ptsTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let pts = ptsTime.isNumeric && ptsTime.seconds.isFinite ? ptsTime.seconds : monotonic
+        let imageSize = CoachingImageSize(width: Double(oriented.width), height: Double(oriented.height))
+        let frame = CoachingPoseFrame(personCount: pose.personCount, joints: pose.joints, imageSize: imageSize)
+        let facing = captureFacing
         Task { @MainActor in
             self.personCount = pose.personCount
             self.joints = pose.joints
             if oriented.width > 1, oriented.height > 1 { self.bufferSize = oriented }
+            self.cameraGeneration = generation
+            let next = self.poseSample.sequence + 1
+            self.poseSample = CoachingPoseSample(
+                sequence: next, pts: pts, monotonicTime: monotonic, generation: generation,
+                facing: facing, frame: frame)
         }
     }
 

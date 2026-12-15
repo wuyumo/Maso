@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "Notas para o seu treinador de IA";
 "AI coach memory description" = "O seu treinador de IA lê estas notas sempre que cria um plano de treino.";
 "Coach memory examples" = "Por exemplo: ferimentos passados, movimentos para evitar, equipamentos, horários, ou objetivos...";
+"Copy notes" = "Copiar notas";
+"Enjoying Masso?" = "Gostando do Masso?";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "Se o Masso está ajudando seu treino, uma avaliação rápida na App Store ajuda mais pessoas a encontrá-lo. Se algo estiver errado, conte para a gente — lemos tudo.";
+"Rate on the App Store" = "Avaliar na App Store";
+"Send feedback instead" = "Enviar feedback";
+"Maybe later" = "Mais tarde";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "Salvo aqui para sempre — seu técnico de IA lê-lo toda vez que constrói um plano de treino. Escreva qualquer coisa em palavras simples: lesões passadas, condições médicas, movimentos para evitar, peculiares equipamentos, programação, objetivos.";
 "Replace all" = "Substituir todos";
 "Save to My Routines" = "Salvar nos meus planos de treino";
@@ -1278,6 +1284,8 @@
 "Diet" = "Alimentação";
 "What to eat today" = "O que comer hoje";
 "Diet preferences" = "Preferências alimentares";
+"Show Diet" = "Mostrar Alimentação";
+"When off, Diet is hidden from Home. Saved records are kept." = "Quando desativado, Alimentação fica oculto na Tela Inicial. Os registros salvos são mantidos.";
 "Add your weight for portion guidance" = "Adicione seu peso para orientação de porções";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "Porções aproximadas. Pesos cozidos, exceto aveia seca, iogurte embalado / tofu e frutas. Adicionar óleo de cozinha ao gosto.";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "Trocar alimentos proteicos por proteínas semelhantes, amidos para carboidratos semelhantes. Outros nutrientes podem diferir.";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "Salvo nas Meus planos de treino";
 "Sleep target" = "Alvo do sono";
 "Sleep preferences" = "Preferências de sono";
+"Show Sleep" = "Mostrar Sono";
+"When off, Sleep is hidden from Home. Saved records are kept." = "Quando desativado, Sono fica oculto na Tela Inicial. Os registros salvos são mantidos.";
 "Total sleep · each night" = "Sono total · todas as noites";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "Os adultos geralmente precisam de pelo menos 7 horas.";
 "Total sleep" = "Dormência total";

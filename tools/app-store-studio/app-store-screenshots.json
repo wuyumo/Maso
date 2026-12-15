@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 2,
+  "appName": "Masso",
+  "themeId": "dark-bold",
+  "connectedCanvas": false,
+  "locales": [
+    "en-US",
+    "zh-Hans"
+  ],
+  "locale": "en-US",
+  "device": "iphone",
+  "orientation": "portrait",
+  "appIcon": "/app-icon.png",
+  "slidesByDevice": {
+    "iphone": [
+      {
+        "id": "02-coach",
+        "layout": "hero",
+        "label": {
+          "en-US": "AI COACH",
+          "zh-Hans": "AI 教练"
+        },
+        "headline": {
+          "en-US": "Built around\nyou",
+          "zh-Hans": "按你的目标\n量身安排"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/02-coach.png",
+        "transforms": {
+          "device": {
+            "x": 153.18224783861672,
+            "y": 1112.7839999999999,
+            "width": 1013.6355043227666,
+            "height": 2064.96,
+            "rotation": 0,
+            "zIndex": 3
+          }
+        }
+      },
+      {
+        "id": "03-muscles",
+        "layout": "device-bottom",
+        "label": {
+          "en-US": "RECOVERY",
+          "zh-Hans": "肌群恢复"
+        },
+        "headline": {
+          "en-US": "Train the\nright muscles",
+          "zh-Hans": "该练哪里\n一眼看懂"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/03-muscles.png"
+      },
+      {
+        "id": "05-insights",
+        "layout": "device-top",
+        "label": {
+          "en-US": "PROGRESS",
+          "zh-Hans": "训练进步"
+        },
+        "headline": {
+          "en-US": "Make progress\nvisible",
+          "zh-Hans": "让进步\n看得见"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/05-insights.png"
+      },
+      {
+        "id": "04-training",
+        "layout": "device-bottom",
+        "label": {
+          "en-US": "WORKOUT",
+          "zh-Hans": "训练记录"
+        },
+        "headline": {
+          "en-US": "Every set\ncounts",
+          "zh-Hans": "专注每一组"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/04-training.png"
+      },
+      {
+        "id": "01-home",
+        "layout": "hero",
+        "label": {
+          "en-US": "YOUR DAY",
+          "zh-Hans": "每日概览"
+        },
+        "headline": {
+          "en-US": "Your day,\nin sync",
+          "zh-Hans": "训练 饮食 睡眠\n一目了然"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/01-home.png"
+      },
+      {
+        "id": "06-diet",
+        "layout": "two-devices",
+        "label": {
+          "en-US": "DIET & SLEEP",
+          "zh-Hans": "饮食与睡眠"
+        },
+        "headline": {
+          "en-US": "Fuel. Rest.\nRepeat.",
+          "zh-Hans": "吃好 睡好\n练得更好"
+        },
+        "screenshot": "/screenshots/apple/iphone/{locale}/06-diet.png",
+        "screenshotSecondary": "/screenshots/apple/iphone/{locale}/07-sleep.png"
+      }
+    ],
+    "android": [],
+    "ipad": [],
+    "android-7": [],
+    "android-10": [],
+    "feature-graphic": []
+  },
+  "crossScreenMockupsByDevice": {
+    "iphone": [],
+    "ipad": [],
+    "android": [],
+    "android-7": [],
+    "android-10": [],
+    "feature-graphic": []
+  }
+}

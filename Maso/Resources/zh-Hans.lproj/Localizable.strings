@@ -1426,6 +1426,12 @@
 "Notes for your AI coach" = "给 AI 教练的备注";
 "AI coach memory description" = "AI 教练每次生成训练计划时都会参考这里的备注。";
 "Coach memory examples" = "例如：旧伤、想避开的动作、器械限制、训练时间或目标……";
+"Copy notes" = "复制备注";
+"Enjoying Masso?" = "喜欢 Masso 吗？";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "如果 Masso 在帮你坚持训练，去 App Store 给个好评，能让更多人发现它。如果哪里不对，请直接告诉我们——每一条我们都会看。";
+"Rate on the App Store" = "去 App Store 评分";
+"Send feedback instead" = "改发反馈";
+"Maybe later" = "以后再说";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "这段会一直保存在这里 —— AI 教练每次生成训练计划时都会读一遍。用大白话写任何需要它考虑的情况：旧伤、基础病、不能做的动作、器械限制、时间安排、目标。";
 
 "Replace all" = "全部替换";
@@ -1640,6 +1646,8 @@
 "Diet" = "饮食";
 "What to eat today" = "今天怎么吃";
 "Diet preferences" = "饮食偏好";
+"Show Diet" = "显示饮食";
+"When off, Diet is hidden from Home. Saved records are kept." = "关闭后，首页不再显示饮食。已保存的记录会保留。";
 "Add your weight for portion guidance" = "补充体重，查看建议份量";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "份量仅供参考。肉类、主食与蔬菜为熟重；燕麦为干重，酸奶和豆腐按包装重量，水果按可食用部分计算。烹调油可适量添加。";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "蛋白质食材按相近蛋白质份量换算，主食按相近碳水份量换算。其他营养可能不同。";
@@ -1787,6 +1795,8 @@
 "Sleep target" = "睡眠目标";
 
 "Sleep preferences" = "睡眠偏好";
+"Show Sleep" = "显示睡眠";
+"When off, Sleep is hidden from Home. Saved records are kept." = "关闭后，首页不再显示睡眠。已保存的记录会保留。";
 
 "Total sleep · each night" = "每晚总睡眠时长";
 
@@ -3176,3 +3186,7 @@
 "4× time-lapse" = "4× 延时";
 "8× time-lapse" = "8× 延时";
 "Preparing time-lapse…" = "正在生成延时录像…";
+
+"Weekly volume target not met" = "每周训练量未达标";
+"%@ · %d of %d weekly hard sets" = "%@ · 每周有效组数 %d / %d";
+"%d–%d reps in reserve" = "保留 %d–%d 次余力";

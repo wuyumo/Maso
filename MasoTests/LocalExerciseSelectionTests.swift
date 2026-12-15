@@ -170,6 +170,53 @@ final class LocalExerciseSelectionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(store.plan?.steps.first?.weightForSet(3)), 72.5 + WeightUnit.lb.toKg(5), accuracy: 0.001)
     }
 
+    /// 第一组还没完成时调参数 = 改整组统一值。如果这里顺手物化 setReps/setWeights,
+    /// hasPerSetOverrides 会翻真, 参数面板就会自己打开 "Different per set" —— 用户只调了一个
+    /// 次数却进了逐组模式, 而且这个数组再也退不回 nil。
+    func testQuickAdjustBeforeFirstSetEditsWholeGroupWithoutTurningOnPerSetValues() throws {
+        let step = PlanStep(id: "whole", exerciseId: "bench_press_barbell", sets: 4, reps: 8, weight: 60)
+        let plan = Plan(id: "whole-test", name: "Whole", steps: [step], createdAt: Date(), updatedAt: Date())
+        let store = TrainingSessionStore(completionSound: {})
+        store.start(planId: plan.id, plan: plan, segments: expandPlan(plan, exById: ExerciseLibrary.byId))
+        defer { store.end() }
+        XCTAssertEqual(store.session?.completedSets.count, 0)
+
+        store.adjustParameter(.reps, by: 1, stepId: step.id, unit: .kg, exById: ExerciseLibrary.byId,
+                              defaultRest: 90, defaultBetweenExerciseRest: 120)
+        var updated = try XCTUnwrap(store.plan?.steps.first)
+        XCTAssertEqual(updated.reps, 9)
+        XCTAssertNil(updated.setReps, "Whole-group edit must not materialize per-set reps")
+        XCTAssertFalse(updated.hasPerSetOverrides)
+        XCTAssertEqual((1...4).map { updated.repsForSet($0) }, [9, 9, 9, 9])
+        for segment in store.segments where segment.stepId == step.id {
+            guard case .exercise(_, _, _, let targetReps, _, _, _) = segment.kind else { continue }
+            XCTAssertEqual(targetReps, 9, "Every set in the group follows the shared target")
+        }
+
+        store.adjustParameter(.weight, by: 1, stepId: step.id, unit: .kg, exById: ExerciseLibrary.byId,
+                              defaultRest: 90, defaultBetweenExerciseRest: 120)
+        updated = try XCTUnwrap(store.plan?.steps.first)
+        XCTAssertEqual(try XCTUnwrap(updated.weight), 62.5, accuracy: 0.001)
+        XCTAssertNil(updated.setWeights, "Whole-group edit must not materialize per-set weights")
+        XCTAssertFalse(updated.hasPerSetOverrides)
+        XCTAssertEqual((1...4).map { updated.weightForSet($0) ?? 0 }, [62.5, 62.5, 62.5, 62.5])
+    }
+
+    func testQuickDurationAdjustBeforeFirstSetKeepsSharedDuration() throws {
+        let exercise = try XCTUnwrap(ExerciseLibrary.all.first { $0.category.normalized == .cardio })
+        let step = PlanStep(id: "timed-whole", exerciseId: exercise.id, sets: 3, duration: 60)
+        let plan = Plan(id: "timed-whole-test", name: "Timed", steps: [step], createdAt: Date(), updatedAt: Date())
+        let store = TrainingSessionStore(completionSound: {})
+        store.start(planId: plan.id, plan: plan, segments: expandPlan(plan, exById: ExerciseLibrary.byId))
+        defer { store.end() }
+        store.adjustParameter(.duration, by: 1, stepId: step.id, unit: .kg, exById: ExerciseLibrary.byId,
+                              defaultRest: 90, defaultBetweenExerciseRest: 120)
+        let updated = try XCTUnwrap(store.plan?.steps.first)
+        XCTAssertEqual(updated.duration, 75)
+        XCTAssertNil(updated.setDurations, "Whole-group edit must not materialize per-set durations")
+        XCTAssertFalse(updated.hasPerSetOverrides)
+    }
+
     func testQuickDurationAdjustmentExtendsPausedCountdownWithoutRestarting() throws {
         let exercise = try XCTUnwrap(ExerciseLibrary.all.first { $0.category.normalized == .cardio })
         let step = PlanStep(id: "timed", exerciseId: exercise.id, sets: 1, duration: 60)

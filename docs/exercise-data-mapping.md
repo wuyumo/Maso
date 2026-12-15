@@ -1,5 +1,5 @@
 ---
-title: Exercise Data Mapping — yuhonas → Maso
+title: Exercise Data Mapping — yuhonas → Masso
 ---
 
 # Exercise data mapping

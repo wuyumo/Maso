@@ -1,4 +1,4 @@
-# Maso "SHARE OUT" Architecture — Design Doc (for approval)
+# Masso "SHARE OUT" Architecture — Design Doc (for approval)
 
 **Scope:** app-wide shareable share-out cards, anchored to the existing 3-layer pipeline in `Maso/Views/Components/Share/`. Grounded in real symbols: `ShareImageRenderer`, `ShareImageButton`, `ShareCustomizeSheet`, `ShareCardFooter`/`ShareQR`, `UnifiedShareCard`, `AISummaryCard`, `HistoryScreen`, `InsightsChartsView`.
 
@@ -8,11 +8,11 @@
 
 **Recommendation: ONE reusable per-object share affordance — `ShareImageButton` — applied consistently on each accomplishment surface. No share hub. Add exactly ONE milestone trigger (PR) later, and DEFER any "recap/Wrapped" hub until aggregate data earns it.**
 
-This is precisely what `MARKET.levelRecommendation` converges on (Strava/Hevy/Strong/Nike/Gentler/Apple Fitness all attach the entry to the object), and it's what Maso already half-does: `ShareImageButton` is the object-level affordance, already routed through the native iOS Share sheet via `ActivityViewController`. We are not inventing a level; we are **finishing the one we chose** and fixing the two places where it drifted.
+This is precisely what `MARKET.levelRecommendation` converges on (Strava/Hevy/Strong/Nike/Gentler/Apple Fitness all attach the entry to the object), and it's what Masso already half-does: `ShareImageButton` is the object-level affordance, already routed through the native iOS Share sheet via `ActivityViewController`. We are not inventing a level; we are **finishing the one we chose** and fixing the two places where it drifted.
 
 Rationale specific to this codebase:
 - **The reusable affordance already exists and is battle-tested.** `ShareImageButton` + `ShareCustomizeSheet` handle the whole "tap → customize → render PNG at scale 3.0 → native sheet → analytics" loop, including the two subtle bugs the code comments document (sheet-from-sheet race, PNG colorspace normalization). Every new surface should ride this, never re-implement it.
-- **A hub would sit empty and is anti-pattern for a solo dev.** `MARKET.pitfalls`: "A dedicated share HUB with nothing to celebrate." Maso has no annual aggregate ritual yet. Building a Wrapped surface now = maintenance cost with no payoff.
+- **A hub would sit empty and is anti-pattern for a solo dev.** `MARKET.pitfalls`: "A dedicated share HUB with nothing to celebrate." Masso has no annual aggregate ritual yet. Building a Wrapped surface now = maintenance cost with no payoff.
 - **Avoid the other extreme too.** Do NOT put a share icon on every `SessionCard` row, every `InsightCard`, or every history week. `MARKET.pitfalls`: "Share buttons EVERYWHERE = noise." One prominent entry per genuine accomplishment screen.
 
 **The model in one sentence:** *`ShareImageButton` is the universal "share this thing" component; each shareable surface owns exactly one entry that hands it the right card view; the segment-level entry on Progress is the one exception, because Progress hosts two different shareable objects (Insights vs History) behind a segmented control.*
@@ -367,7 +367,7 @@ Cover: Strava (activity/segment/achievement share cards + the share flow), WHOOP
       "attempt": 1,
       "lastToolName": "StructuredOutput",
       "lastToolSummary": "The share pipeline is a 3-layer stack under /Users/yumowu/P…",
-      "promptPreview": "Inventory the Maso iOS app's CURRENT share infrastructure + every surface that could be shared, at /Users/yumowu/Projects/Maso-iOS. Read the real files (share family lives in Maso/Views/Components/Share/ — ShareImageRenderer / ShareImageButton / ShareCustomizeSheet, plus UnifiedShareCard / WorkoutDetailShareCard / RoutineShareCard). Report:
+      "promptPreview": "Inventory the Masso iOS app's CURRENT share infrastructure + every surface that could be shared, at /Users/yumowu/Projects/Maso-iOS. Read the real files (share family lives in Maso/Views/Components/Share/ — ShareImageRenderer / ShareImageButton / ShareCustomizeSheet, plus UnifiedShareCard / WorkoutDetailShareCard / RoutineShareCard). Report:
 - shareInfra: how the share pipeline works — ShareImageRe…",
       "lastProgressAt": 1783060395690,
       "tokens": 147183,
@@ -391,7 +391,7 @@ Cover: Strava (activity/segment/achievement share cards + the share flow), WHOOP
       "attempt": 1,
       "lastToolName": "Bash",
       "lastToolSummary": "cd /Users/yumowu/Projects/Maso-iOS/Maso && grep -rn "func s…",
-      "promptPreview": "Design an app-wide "SHARE OUT" architecture for the Maso iOS app (SwiftUI, solo indie fitness app with a live paywall; already has a share-card pipeline). The owner wants MANY things in the app to be shareable as beautiful share-out cards (Strava/Wrapped style), and specifically: (1) the new AI training-data interpretation (AI Insight Summary) should be shareable; (2) the Progress tab's share butt…",
+      "promptPreview": "Design an app-wide "SHARE OUT" architecture for the Masso iOS app (SwiftUI, solo indie fitness app with a live paywall; already has a share-card pipeline). The owner wants MANY things in the app to be shareable as beautiful share-out cards (Strava/Wrapped style), and specifically: (1) the new AI training-data interpretation (AI Insight Summary) should be shareable; (2) the Progress tab's share butt…",
       "lastProgressAt": 1783060615902,
       "tokens": 127778,
       "toolCalls": 10,
@@ -400,7 +400,7 @@ Cover: Strava (activity/segment/achievement share cards + the share flow), WHOOP
 
 ---
 
-# Maso "SHARE OUT" Architecture — Design Doc (for approval)
+# Masso "SHARE OUT" Architecture — Design Doc (for approval)
 
 **Scope:** app-wide shareable share-out cards, anchored to the existing 3-layer pipeline in `Maso/Views/Components/Share/`. Grounded in real symbols: `ShareImageRenderer`, `ShareImageButton`, `ShareCustomizeSheet`, `ShareCardFooter`/`ShareQR`, `UnifiedShareCard`, `AISummaryCard`, `H…"
     }

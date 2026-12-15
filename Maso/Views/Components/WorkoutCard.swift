@@ -221,6 +221,12 @@ struct WorkoutCard: View {
                 .lineLimit(1)
                 .padding(.horizontal, cardContentPadding)
                 .padding(.top, 4)
+            if !plan.unmetWeeklyVolume.isEmpty {
+                Label("Weekly volume target not met", systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(MasoColor.textDim)
+                    .padding(.horizontal, cardContentPadding)
+            }
 
             MuscleVisualBlock(muscles: inferredMuscles, sideLength: muscleMapSideLength)
                 .frame(width: muscleMapSideLength, height: muscleMapSideLength)

@@ -180,7 +180,8 @@ struct ExerciseSelectionPolicy: Sendable {
     func generationCandidates(
         from exercises: [Exercise], settings: UserSettings? = nil, maximumLevel: ExerciseLevel? = nil,
         allowSpecialistIDs: Set<String> = [], maxPerProgrammingGroup: Int = 2,
-        limit: Int? = nil, preferredIDs: Set<String> = [], familiarIDs: Set<String> = []
+        limit: Int? = nil, preferredIDs: Set<String> = [], familiarIDs: Set<String> = [],
+        preferLengthenedLoading: Bool = false
     ) -> [Exercise] {
         let equipment = Set(settings?.availableEquipment ?? [])
         let filtered = unique(exercises).filter { exercise in
@@ -201,9 +202,23 @@ struct ExerciseSelectionPolicy: Sendable {
             if lt != rt { return lt < rt }
             let lp = preferredIDs.contains(lhs.id), rp = preferredIDs.contains(rhs.id)
             if lp != rp { return lp }
+            if preferLengthenedLoading {
+                let left = lengthenedLoadingRank(lhs), right = lengthenedLoadingRank(rhs)
+                if left != right { return left > right }
+            }
             return editoriallyPrecedes(lhs, rhs)
         }
         return limited(filtered, key: programmingGroupID, maximumPerGroup: maxPerProgrammingGroup, limit: limit)
+    }
+
+    private static let lengthenedExerciseIDs: Set<String> = [
+        "incline_curl", "behind_the_back_cable_curl", "leg_curl_seated",
+        "overhead_extension_cable_rope", "overhead_extension_dumbbell_two_hand", "rdl_barbell", "rdl_dumbbell",
+    ]
+
+    func lengthenedLoadingRank(_ exercise: Exercise) -> Int {
+        guard ExerciseWeightReference.expectsLoad(exercise) else { return 0 }
+        return Self.lengthenedExerciseIDs.contains(exercise.id) ? 2 : 1
     }
 
     /// Pick groups before versions. Adding variants cannot increase a movement group's draw weight.

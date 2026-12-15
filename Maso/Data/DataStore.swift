@@ -634,8 +634,11 @@ final class DataStore {
         settings: UserSettings,
         exById: [String: Exercise],
         sets: [SetRecord],
-        now: Date
+        now: Date,
+        intent: LocalRoutineRules.Intent? = nil
     ) -> [Plan] {
+        let intent = intent ?? LocalRoutineRules.parse(settings.coachMemory)
+        let settings = LocalRoutineRules.settingsApplyingEquipmentIntent(settings, intent: intent)
         let raw = RecommendedPrograms.plans(forDays: days, now: now, byId: exById)
         let cap = TrainingPlanRules.exerciseCap(settings)
         let floorSets = max(1, settings.defaultSetsPerExercise)
@@ -713,12 +716,12 @@ final class DataStore {
             p.lastUsedAt = sets.filter { $0.planId == p.id }.map(\.performedAt).max()
             return p
         }
+        let adjusted = LocalRoutineRules.apply(
+            to: prepared, intent: intent, settings: settings, exById: exById, familiarExerciseIDs: familiar)
         let ruled = TrainingPlanRules.apply(
-            prepared, days: days, settings: settings, exById: exById, familiarExerciseIDs: familiar)
+            adjusted, days: days, settings: settings, exById: exById, intent: intent, familiarExerciseIDs: familiar)
         return ruled.map { plan in
-            var p = ExerciseSelectionPolicy.shared.routineDefaults(
-                plan, library: Array(exById.values), settings: settings, preferPinned: true, useSavedVariantPreference: true)
-            p.steps = DataStore.applyTrainingGoal(p.steps, settings: settings, exById: exById)
+            var p = plan
             p.steps = p.steps.map { step in
                 var step = step
                 if step.weight == nil, step.setWeights?.contains(where: { $0 != nil }) != true,
@@ -732,62 +735,6 @@ final class DataStore {
             }
             return p
         }
-    }
-
-    /// One prescription for every local plan. Reps come from the existing loading
-    /// table. Fat loss keeps those compound lifts and drops extra isolation work;
-    /// it does not add cardio or a spot-reduction list. Missing weight, height,
-    /// injuries and experience stay missing.
-    static func applyTrainingGoal(
-        _ steps: [PlanStep], settings: UserSettings, exById: [String: Exercise]
-    ) -> [PlanStep] {
-        let kind = settings.trainingGoalKind
-        let loading = kind.loading
-        let rest = kind.recommendedRestSeconds()
-        let floor = max(1, kind.recommendedSetsFloor())
-        func prescribed(_ step: PlanStep) -> PlanStep {
-            var step = step
-            if step.reps != nil {
-                let isolation = exById[step.exerciseId]?.mechanic == .isolation
-                step.reps = isolation ? loading.defaultRepsForIsolation() : loading.defaultRepsForCompound()
-                if kind == .generalFitness { step.sets = min(step.sets, floor) }
-                else { step.sets = max(step.sets, floor) }
-            } else if kind == .generalFitness {
-                step.sets = min(step.sets, floor)
-            }
-            step.restBetweenSets = rest
-            step.markSuggested("sets", value: Double(step.sets), source: .preference)
-            if let reps = step.reps { step.markSuggested("reps", value: Double(reps), source: .preference) }
-            return step
-        }
-        var result = steps.map(prescribed)
-        guard kind == .loseFat else { return result }
-        let originalCount = result.count
-        let kept = result.filter { exById[$0.exerciseId]?.mechanic != .isolation }
-        guard kept.contains(where: { exById[$0.exerciseId]?.mechanic == .compound }) else { return result }
-        result = fillCompounds(kept, target: originalCount, settings: settings, exById: exById, sets: floor, reps: loading.defaultRepsForCompound(), rest: rest)
-        return result
-    }
-
-    private static func fillCompounds(
-        _ steps: [PlanStep], target: Int, settings: UserSettings, exById: [String: Exercise],
-        sets: Int, reps: Int, rest: Int
-    ) -> [PlanStep] {
-        guard steps.count < target else { return steps }
-        let policy = ExerciseSelectionPolicy.shared
-        let pool = policy.generationCandidates(
-            from: Array(exById.values), settings: settings, maxPerProgrammingGroup: 1,
-            preferredIDs: Set(settings.favoriteExerciseIds))
-        var result = steps
-        var used = Set(steps.compactMap { exById[$0.exerciseId] }.map { policy.programmingGroupID(for: $0) })
-        for exercise in pool where exercise.mechanic == .compound && !used.contains(policy.programmingGroupID(for: exercise)) {
-            if result.count >= target { break }
-            used.insert(policy.programmingGroupID(for: exercise))
-            result.append(PlanStep(
-                id: "goal-compound-\(exercise.id)-\(result.count)", exerciseId: exercise.id,
-                sets: sets, reps: reps, weight: nil, duration: nil, restBetweenSets: rest, rest: 0))
-        }
-        return result
     }
 
     /// "偏好社区计划" 开关打开时的推荐计划来源 — 不再从模板自动生成, 而是从 Community 里挑一套
@@ -1267,7 +1214,9 @@ final class DataStore {
                 && (record.weight.map { $0.isFinite && $0 >= 0 && $0 <= 500 } ?? true)
         }.max { $0.performedAt < $1.performedAt }
         if exercise.category == .strength {
-            if step.reps == nil || (step.isSuggested("reps") && step.parameterSuggestions?["reps"]?.source != .shared), step.setReps?.contains(where: { $0 != nil }) != true {
+            if step.repRange == nil,
+               step.reps == nil || (step.isSuggested("reps") && step.parameterSuggestions?["reps"]?.source != .shared),
+               step.setReps?.contains(where: { $0 != nil }) != true {
                 let value = history?.reps ?? (exercise.mechanic == .isolation
                     ? settings.trainingGoal.defaultRepsForIsolation() : settings.trainingGoal.defaultRepsForCompound())
                 step.reps = value
@@ -1287,7 +1236,9 @@ final class DataStore {
                     step.weight = nil; step.confirmParameter("weight")
                 }
             }
-        } else if step.duration == nil || (step.isSuggested("duration") && step.parameterSuggestions?["duration"]?.source != .shared), step.setDurations?.contains(where: { $0 != nil }) != true {
+        } else if step.repRange == nil,
+                  step.duration == nil || (step.isSuggested("duration") && step.parameterSuggestions?["duration"]?.source != .shared),
+                  step.setDurations?.contains(where: { $0 != nil }) != true {
             let last = sets.filter { $0.exerciseId == exercise.id && $0.performedAt <= Date()
                 && ($0.duration ?? 0) > 0 }.max { $0.performedAt < $1.performedAt }
             step.duration = last?.duration ?? 30
@@ -1751,7 +1702,8 @@ final class DataStore {
             source: plan.resolvedSource,   // 保留来源 (AI/Classics) → 重 id 后标签不丢
             rationale: plan.rationale,
             constraints: plan.constraints, // Keep one-off equipment intent when the saved copy starts later.
-            preservesExerciseVariants: plan.preservesExerciseVariants
+            preservesExerciseVariants: plan.preservesExerciseVariants,
+            weeklyHardSets: plan.weeklyHardSets
         )
         plans.append(copy)
         Analytics.shared.track("routine_save", [
@@ -1983,21 +1935,58 @@ final class DataStore {
         }
     }
 
-    /// Reuse shared history suggestions for unknown targets; preserve supplied plan values.
+    /// Drop LLM-guessed weights on exercises with no personal history/input so
+    /// `suggestingMissingParameters` resolves conservative `FullBodyLoadEstimate`
+    /// ratios (or leaves `nil` for first-use calibration) instead of trusting an arbitrary guess.
+    func sanitizingAIGeneratedWeights(for original: PlanStep, preserving existingStep: PlanStep? = nil) -> PlanStep {
+        guard let exercise = exById[original.exerciseId], exercise.category == .strength else {
+            return suggestingMissingParameters(for: original)
+        }
+        var step = original
+        if let existingStep, existingStep.exerciseId == step.exerciseId,
+           !existingStep.isSuggested("weight"),
+           existingStep.weight != nil || existingStep.setWeights?.contains(where: { $0 != nil }) == true {
+            step.weight = existingStep.weight
+            step.setWeights = existingStep.setWeights.map { Array($0.prefix(step.sets)) }
+            step.confirmParameter("weight")
+            return suggestingMissingParameters(for: step)
+        }
+        if step.setWeights?.contains(where: { $0 != nil }) == true {
+            return suggestingMissingParameters(for: step)
+        }
+        let ownHistory = ExerciseWeightReference.latest(for: exercise, records: sets, library: exById)?.kilograms
+        let remembered = settings.confirmedExerciseWeightInputIDs?.contains(exercise.id) == true
+            ? settings.exerciseWeightInputs?[exercise.id] : nil
+        let personalAnchor = ownHistory ?? remembered
+        if let anchorKg = personalAnchor {
+            if let proposed = step.weight {
+                let tolerance = max(2.5, anchorKg * 0.10) + 1e-6
+                if abs(proposed - anchorKg) > tolerance {
+                    step.weight = nil
+                    step.confirmParameter("weight")
+                }
+            }
+        } else if ExerciseWeightReference.expectsLoad(exercise) {
+            step.weight = nil
+            step.confirmParameter("weight")
+        }
+        return suggestingMissingParameters(for: step)
+    }
+
+    /// Reuse shared history suggestions for unknown targets; sanitize LLM-guessed loads.
     private func applyScience(to plan: Plan) -> Plan {
         var p = plan
         p.steps = DataStore.enforceScience(p.steps, exById: exById)
-        p.steps = p.steps.map { step in
-            var s = step
-            s = suggestingMissingParameters(for: s)
-            return s
-        }
         let intent = LocalRoutineRules.parse(settings.coachMemory)
         let familiar = settings.prefersPerformedExercises ? Set(performedExerciseIDs) : []
         p = LocalRoutineRules.apply(to: [p], intent: intent, settings: settings, exById: exById, familiarExerciseIDs: familiar).first ?? p
         if settings.weeklyTrainingDays <= 3 {
-            p = TrainingPlanRules.apply([p], days: 1, settings: settings, exById: exById, intent: intent, familiarExerciseIDs: familiar).first ?? p
+            p = TrainingPlanRules.apply([p], days: 1, settings: settings, exById: exById, intent: intent,
+                                        familiarExerciseIDs: familiar, assessWeeklyVolume: settings.weeklyTrainingDays == 1).first ?? p
+        } else {
+            p.steps = TrainingPlanRules.prescribe(p.steps, settings: settings, exById: exById)
         }
+        p.steps = p.steps.map { sanitizingAIGeneratedWeights(for: $0) }
         return p
     }
 
@@ -2083,42 +2072,29 @@ final class DataStore {
     }
 
     private func generateAIRoutinesUnmetered(focusNote: String? = nil, surface: String = "ai_segment") async -> (plans: [Plan], usedFallback: Bool) {
-        // 本地兜底 —— 模板池 → 裁剪 → 器械替换 → 重量折算 → enforceScience.
-        // ⚠️ 再叠一层 LocalRoutineRules: 把用户这次打的字 (focusNote) 解析成意图 (多练哪块 /
-        //    避开哪块 / 只用什么器械 / 多长时间) 应用上去. 大陆有相当一部分用户长期够不到 AI
-        //    (workers.dev 和 vercel.app 都可能被 DNS 污染), 兜底不能对用户的要求装聋.
-        //    解析不到任何关键词 → Intent 为空 → apply 原样返回, 行为跟以前完全一致.
         let localIntent = LocalRoutineRules.parse([settings.coachMemory, focusNote ?? ""].joined(separator: "\n"))
-        let familiar = settings.prefersPerformedExercises ? Set(performedExerciseIDs) : []
-        let local = DataStore.markBuiltIn(LocalRoutineRules.apply(
-            to: DataStore.tunedRecommendedPlans(
-                forDays: settings.weeklyTrainingDays, settings: settings,
-                exById: exById, sets: sets, now: Date()),
-            intent: localIntent, settings: settings, exById: exById, familiarExerciseIDs: familiar))
-        guard AIWorkoutService.isConfigured else { return (local, true) }
-        // 一次 LLM 调用产出多套真 AI routine (各带 rationale, 组成周分化) — 标签页每张都是真 AI,
-        // 不再 [aiPlan] + local 混本地凑数计划. 套数严格等于每周训练天数（1...7），由响应校验约束。
         let count = max(1, min(7, settings.weeklyTrainingDays))
         let exerciseCap = TrainingPlanRules.exerciseCap(settings)
         var payload = buildAIPayload()
         payload.focusNote = focusNote
-        if let aiPlans = await AIWorkoutService.shared.generateRoutines(
+        if AIWorkoutService.isConfigured,
+           let aiPlans = await AIWorkoutService.shared.generateRoutines(
             payload: payload, library: userLibrary, count: count,
             maxExercises: exerciseCap, surface: surface), !aiPlans.isEmpty {
-            // 科学化兜底: 每套真 AI routine 也过 enforceScience (复合优先 + 同 section ≤2 + slot-1 + push≥pull).
-            var out = aiPlans.map { applyScience(to: $0) }
-            // ⚠️ **约束硬过滤 —— 这一步以前只作用于本地兜底, 是"我说了它不听"的根源.**
-            //    prompt 里写了"只用哑铃"不等于模型会照做 (竞品调研: 6 个不同 app 的用户在骂同一件事).
-            //    所以拿到 LLM 结果后再过一遍同一套规则: 器械不符的替换掉、明说不练的剔掉、
-            //    超时长的裁掉. 模型听话 → 这一步什么都不改; 模型不听话 → 用户依然拿到他要的东西.
-            out = LocalRoutineRules.apply(to: out, intent: localIntent, settings: settings, exById: exById, familiarExerciseIDs: familiar)
-            out = TrainingPlanRules.apply(out, days: count, settings: settings, exById: exById, intent: localIntent, familiarExerciseIDs: familiar)
-            out = attachConstraints(out, intent: localIntent)
-            return (out, false)
+            return (finalizeGeneratedWeek(aiPlans, intent: localIntent), false)
         }
-        let ruledLocal = TrainingPlanRules.apply(
-            local, days: count, settings: settings, exById: exById, intent: localIntent, familiarExerciseIDs: familiar)
-        return (attachConstraints(ruledLocal, intent: localIntent), true)   // 真 AI 失败 → 回落本地模板
+        let local = DataStore.tunedRecommendedPlans(
+            forDays: count, settings: settings, exById: exById, sets: sets, now: Date(), intent: localIntent)
+        return (attachConstraints(DataStore.markBuiltIn(local), intent: localIntent), true)
+    }
+
+    func finalizeGeneratedWeek(_ plans: [Plan], intent: LocalRoutineRules.Intent) -> [Plan] {
+        let familiar = settings.prefersPerformedExercises ? Set(performedExerciseIDs) : []
+        let adjusted = LocalRoutineRules.apply(to: plans, intent: intent, settings: settings,
+                                               exById: exById, familiarExerciseIDs: familiar)
+        let ruled = TrainingPlanRules.apply(adjusted, days: settings.weeklyTrainingDays, settings: settings,
+                                            exById: exById, intent: intent, familiarExerciseIDs: familiar)
+        return attachConstraints(ruled, intent: intent)
     }
 
     /// 把这一轮的约束钉在每份计划上 —— 用户在计划页上能核对 app 有没有说到做到.
@@ -2128,7 +2104,7 @@ final class DataStore {
         return plans.map { original in
             var p = original
             var merged = cs
-            for existing in original.constraints ?? [] where existing.kind == .unmet && !merged.contains(where: { $0.id == existing.id }) {
+            for existing in original.constraints ?? [] where !merged.contains(where: { $0.id == existing.id }) {
                 merged.append(existing)
             }
             if !merged.isEmpty { p.constraints = merged }
@@ -2723,12 +2699,10 @@ final class DataStore {
                 return "\(name): \(String(format: "%g", rec.weight ?? 0))kg×\(rec.reps ?? 0)"
             }
 
-        // 目标驱动的 rep/sets/rest band — rep 中心值仍走既有 TrainingGoal 表 (复合 5/8/15, 孤立 8/12/18),
-        // 在中心值上下做一个小区间给 LLM 留发挥空间 (compound -2..+2, isolation -2..+3, 下限夹到 1).
         let kind = settings.trainingGoalKind
         let loading = kind.loading
-        let repC = loading.defaultRepsForCompound()
-        let repI = loading.defaultRepsForIsolation()
+        let compound = loading.routineRepRange(isolation: false)
+        let isolation = loading.routineRepRange(isolation: true)
         let setsBase = max(1, settings.defaultSetsPerExercise)
 
         var payload = AIPayload(
@@ -2741,13 +2715,12 @@ final class DataStore {
             recentBestSets: bestSets,
             todayDateLabel: df.string(from: Date()),
             goalLabel: kind.displayName,
-            goalRepCompound: max(1, repC - 2),
-            goalRepCompoundHi: repC + 2,
-            goalRepIso: max(1, repI - 2),
-            goalRepIsoHi: repI + 3,
+            goalRepCompound: compound.lowerBound,
+            goalRepCompoundHi: compound.upperBound,
+            goalRepIso: isolation.lowerBound,
+            goalRepIsoHi: isolation.upperBound,
             goalSetsLo: max(1, setsBase - 1),
             goalSetsHi: setsBase + 1,
-            goalRest: kind.recommendedRestSeconds(),
             goalKind: kind,
             equipment: EquipmentCategory.allCases
                 .filter { settings.availableEquipment.contains($0.rawValue) }

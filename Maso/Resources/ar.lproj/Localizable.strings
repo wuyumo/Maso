@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "مذكرات لمدربك";
 "AI coach memory description" = "مدربك الخاص يقرأ هذه الملاحظات عندما يخلق خطة التمرين.";
 "Coach memory examples" = "على سبيل المثال: الإصابات السابقة، التحركات لتجنب، المعدات، الجدول الزمني، أو الأهداف...";
+"Copy notes" = "نسخ الملاحظات";
+"Enjoying Masso?" = "هل يعجبك Masso؟";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "إذا كان Masso يساعدك في تدريبك، فتقييم سريع في App Store يساعد المزيد من الأشخاص على اكتشافه. إذا كان هناك خطأ ما، أخبرنا بدلاً من ذلك — نقرأ كل شيء.";
+"Rate on the App Store" = "قيّم على App Store";
+"Send feedback instead" = "إرسال ملاحظات بدلاً من ذلك";
+"Maybe later" = "لاحقًا";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "مُنقذة هنا من أجل الخير مُدربك في كلّ مرّة يُبني فيها خطة تمرين، يكتب أيّ شيء بالكلمات السهلة: الإصابات السابقة، الظروف الطبية، التحرّكات لتجنب المعدات، الجدول الزمني، الأهداف.";
 "Replace all" = "يستعاض عن عبارة:";
 "Save to My Routines" = "حفظ في خطط التمرين الخاصة بي";
@@ -1278,6 +1284,8 @@
 "Diet" = "التغذية";
 "What to eat today" = "ماذا تأكل اليوم؟";
 "Diet preferences" = "الأفضليات الغذائية";
+"Show Diet" = "إظهار التغذية";
+"When off, Diet is hidden from Home. Saved records are kept." = "عند الإيقاف، تُخفى التغذية من الرئيسية. تبقى السجلات المحفوظة.";
 "Add your weight for portion guidance" = "أضف وزنك للإرشادات";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "الأجزاء التقريبية، الأوزان الطبخية باستثناء الشوفان الجاف، والزبادي/توفو والفاكهة، إضافة زيت الطهي";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "أطعمة البروتين المسبحة للبروتين المماثل، والمناجم للعربات المماثلة، وقد تختلف المغذيات الأخرى.";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "أنقذ خطة تمريني";
 "Sleep target" = "هدف النوم";
 "Sleep preferences" = "الأفضليات النائمة";
+"Show Sleep" = "إظهار النوم";
+"When off, Sleep is hidden from Home. Saved records are kept." = "عند الإيقاف، يُخفى النوم من الرئيسية. تبقى السجلات المحفوظة.";
 "Total sleep · each night" = "مجموع النوم في كل ليلة";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "النوم يدعم التعافي، فالبالغون يحتاجون عموماً إلى 7 ساعات على الأقل.";
 "Total sleep" = "مجموع النوم";

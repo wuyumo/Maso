@@ -77,6 +77,8 @@ struct TrainingSettingsSection: View {
     @State private var showMusclePicker = false
     @State private var moreTrainingSettingsExpanded = false
     @State private var confirmClearNotes = false
+    /// 复制备注后短暂显示对勾, 1.6s 后回到默认图标。
+    @State private var notesCopied = false
 
     var body: some View {
         Section {
@@ -150,13 +152,35 @@ struct TrainingSettingsSection: View {
                 .lineLimit(4...8)
                 .accessibilityIdentifier("training-preferences.notes")
             if !settings.coachMemory.isEmpty {
-                Button("Clear", role: .destructive) { confirmClearNotes = true }
-                    .accessibilityIdentifier("training-preferences.notes.clear")
-                    .confirmationDialog("Clear notes?", isPresented: $confirmClearNotes, titleVisibility: .visible) {
-                        Button("Clear", role: .destructive) { settings.coachMemory = "" }
-                            .accessibilityIdentifier("training-preferences.notes.confirm-clear")
-                        Button("Cancel", role: .cancel) { }
+                HStack(spacing: 24) {
+                    // 备注是用户自己写的东西, 经常要拿去别处用 (发给教练、贴进聊天),
+                    // 所以除了清空还给一个复制入口。复制成功只换图标 + 触感, 不弹 toast。
+                    Button {
+                        guard !settings.coachMemory.isEmpty else { return }
+                        UIPasteboard.general.string = settings.coachMemory
+                        notesCopied = true
+                        Haptics.tap()
+                    } label: {
+                        Label("Copy notes", systemImage: notesCopied ? "checkmark" : "doc.on.doc")
                     }
+                    .accessibilityIdentifier("training-preferences.notes.copy")
+                    .task(id: notesCopied) {
+                        guard notesCopied else { return }
+                        try? await Task.sleep(for: .seconds(1.6))
+                        notesCopied = false
+                    }
+                    Spacer(minLength: 0)
+                    Button("Clear", role: .destructive) { confirmClearNotes = true }
+                        .accessibilityIdentifier("training-preferences.notes.clear")
+                        .confirmationDialog("Clear notes?", isPresented: $confirmClearNotes, titleVisibility: .visible) {
+                            Button("Clear", role: .destructive) {
+                                settings.coachMemory = ""
+                                notesCopied = false
+                            }
+                                .accessibilityIdentifier("training-preferences.notes.confirm-clear")
+                            Button("Cancel", role: .cancel) { }
+                        }
+                }
             }
         }
         Section {

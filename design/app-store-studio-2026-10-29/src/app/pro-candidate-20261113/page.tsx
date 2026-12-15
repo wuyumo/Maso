@@ -14,7 +14,7 @@ import { DeckCanvas, getCanvas, getElementTransform } from "@/components/editor/
 import { DeviceShowcase, STORE_DEVICES, type StoreDevice } from "@/components/editor/device-showcase";
 import type { ProjectState } from "@/lib/types";
 import { reviewBatchTargets, runReviewBatch } from "@/lib/candidate-batch";
-import { candidateWatchSource } from "@/lib/candidate51-assets";
+import { READY_51_LOCALES, candidateWatchSource } from "@/lib/candidate51-assets";
 import { CANDIDATE_PLAN_CSS, candidatePlanUnit, candidatePlanNativeSource } from "@/lib/candidate-plan-presentation";
 
 import { CandidatePlanMockup } from "@/components/editor/candidate-plan-mockup";
@@ -143,6 +143,7 @@ export default function RenderPage() {
         setTimeout(finish, 50);
       });
       if (cancelled) return;
+      if(document.getElementById("candidate-poster")?.querySelector("[data-capture-missing]")) { root.dataset.ready="error";root.dataset.status="capture-placeholder";setError("缺少真实截图，禁止导出占位图。");return; }
       if(imgs.some(image=>!image.complete||image.naturalWidth===0)) { root.dataset.ready="error";root.dataset.status="missing-image";setError("图片未完整加载；请切换页面或刷新重试。");return; }
       setReady(true);
       root.dataset.status = "ready";
@@ -180,7 +181,9 @@ export default function RenderPage() {
     try {
       await document.fonts.ready;
       const canvas=canvasFor(exportTarget.device);
+      if(main.querySelector("[data-capture-missing]")) throw new Error("Missing native capture; placeholder export refused");
       const dataUrl=await toPng(main, exportCaptureOptions(canvas));
+      if(main.querySelector("[data-capture-missing]")) throw new Error("Capture changed to a placeholder during export");
       if(root.dataset.ready!=="1"||root.dataset.device!==exportTarget.device||root.dataset.slide!==exportTarget.slide||root.dataset.locale!==exportTarget.locale||root.dataset.variant!==planVariant) throw new Error("Target changed during capture; PNG discarded");
       const name=exportTarget.slide==="plan" ? exportName(exportTarget).replace(".png",`-${planVariant}.png`) : exportName(exportTarget);
       const artifactPath=`ios/${exportTarget.device}/${canvas.w}x${canvas.h}/${exportTarget.locale}/${name}`;
@@ -196,8 +199,8 @@ export default function RenderPage() {
   }
   async function startReviewBatch() {
     if(!target||busy||batchRef.current) return;
-    batchRef.current=true;cancelBatchRef.current=false;setBatchRunning(true);setBatchStatus("中英候选批量导出准备中；不上传");
-    const targets=reviewBatchTargets(target.device);
+    batchRef.current=true;cancelBatchRef.current=false;setBatchRunning(true);setBatchStatus("12语言候选批量导出准备中；不上传");
+    const targets=reviewBatchTargets(target.device,READY_51_LOCALES);
     const batchVariant = "A" as const; // User-selected design; historical B must not leak into batch captures.
     try {
       const result=await runReviewBatch(targets,{
@@ -218,7 +221,7 @@ export default function RenderPage() {
         capture:next=>captureCandidatePoster(next,false,batchVariant),
         progress:(saved,total,next)=>setBatchStatus(`已保存 ${saved.length}/${total} · ${next.locale} ${exportName(next)} · 仅候选，待逐页目检`),
       });
-      setBatchStatus(`${result.status==="complete"?"中英候选已导出":"已停止"} ${result.saved.length}/${targets.length} 张 · exports/candidates/pro-20261113 · 未上传，待目检/用户确认`);
+      setBatchStatus(`${result.status==="complete"?"12语言候选已导出":"已停止"} ${result.saved.length}/${targets.length} 张 · exports/candidates/pro-20261113 · 未上传，待目检/用户确认`);
     }catch(e){setError(String(e));setBatchStatus("批量导出已停止："+String(e));}finally{batchRef.current=false;setBatchRunning(false);}
   }
   async function saveComparison() {

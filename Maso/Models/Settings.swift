@@ -616,6 +616,11 @@ enum TrainingGoalKind: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    func routineRestSeconds(compound: Bool) -> Int {
+        if compound && (self == .buildMuscle || self == .loseFat) { return 150 }
+        return recommendedRestSeconds()
+    }
+
     /// 该目标的每动作组数地板 (Casual lifter): 增力 3 (低 reps 多组) / 健康 2 (短 session) / 其余 3.
     func recommendedSetsFloor() -> Int {
         switch self {
@@ -647,6 +652,14 @@ enum TrainingGoal: String, Codable, Sendable, CaseIterable {
         case .strength:    return 8
         case .hypertrophy: return 12
         case .endurance:   return 18
+        }
+    }
+
+    func routineRepRange(isolation: Bool) -> ClosedRange<Int> {
+        switch self {
+        case .strength: return isolation ? 8...12 : 3...6
+        case .hypertrophy: return isolation ? 12...15 : 8...12
+        case .endurance: return isolation ? 18...22 : 15...20
         }
     }
     /// 该目标推荐的组间歇 (秒). 用户在 settings.defaultRestSeconds 显式 override 时优先.

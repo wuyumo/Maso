@@ -39,6 +39,27 @@ struct PlanStep: Identifiable, Hashable, Codable, Sendable {
 
     /// Optional provenance: legacy values stay explicit/unknown; never infer their origin.
     var parameterSuggestions: [String: ExerciseParameterSuggestion]? = nil
+    var prescribedRepRange: ClosedRange<Int>? = nil
+    var targetRIR: ClosedRange<Int>? = nil
+
+    /// An explicit change to the rep target takes precedence over the generated range.
+    var repRange: ClosedRange<Int>? {
+        guard let range = prescribedRepRange, reps == range.lowerBound,
+              setReps?.contains(where: { $0 != nil }) != true else { return nil }
+        return range
+    }
+
+    var repsLabel: String? {
+        if let range = repRange { return "\(range.lowerBound)–\(range.upperBound)" }
+        return reps.map(String.init)
+    }
+
+    var effortLabel: String? {
+        targetRIR.map {
+            String(format: NSLocalizedString("%d–%d reps in reserve", comment: "Working set effort target"),
+                   $0.lowerBound, $0.upperBound)
+        }
+    }
 
     func isSuggested(_ parameter: String) -> Bool {
         guard let suggestion = parameterSuggestions?[parameter] else { return false }
@@ -180,6 +201,12 @@ struct Plan: Identifiable, Hashable, Codable, Sendable {
     var constraints: [PlanConstraint]? = nil
     /// Exact screenshot exercise identities survive saving and default-version projection.
     var preservesExerciseVariants: Bool? = nil
+    /// Direct working sets across the generated week, captured when the routine was generated.
+    var weeklyHardSets: [MuscleGroup: Int]? = nil
+
+    var unmetWeeklyVolume: [PlanConstraint] {
+        (constraints ?? []).filter { $0.kind == .unmet && $0.value.hasPrefix("weekly-volume-") }
+    }
 
     /// 解析后的来源: 有显式 source 用它; 否则按 id 前缀兜底 (旧数据 / savePlan 重 id 前的); 都不命中 → custom.
     var resolvedSource: PlanSource {

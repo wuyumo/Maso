@@ -1,6 +1,19 @@
+## 当前本地构建规则（2026-10-21，优先于下文历史命令）
+
+这台 16 GB Mac 必须使用 `python3 scripts/low_memory_build.py` 执行本地构建／测试；不要直接运行下文历史 `xcodebuild` 示例。入口默认 2 路编译（可 `--jobs 1`）、跨聊天／worktree 共用锁，等待已有构建和测试结束，不中断它们。
+
+- 默认只编译：`python3 scripts/low_memory_build.py build`，不启动模拟器。
+- 数据／工程／编译检查：`bash .claude/skills/verify-app/driver.sh`。
+- 按需截图烟测：`bash .claude/skills/verify-app/driver.sh --ui`。
+- 指定 UI 测试：`python3 scripts/low_memory_build.py ui-test --simulator <UDID> --scheme <scheme> --only-testing <target[/class/test]>`，先编译再串行测试。
+- 现有构建参数通过 `python3 scripts/low_memory_build.py xcodebuild -- <参数>`；原始测试命令需要显式 `xcodebuild --ui -- <参数>`。
+- 夜间流水线默认不跑 UI；`MASO_NIGHTLY_UI=1` 显式开启。手机安装仍保留，顺序执行。
+- 模拟器仅按需启动；自动关闭本流程启动的设备，保留原本运行的设备。禁止 `shutdown all`，不要同时启动 Xcode GUI 构建。
+- 详细规则见 `AGENTS.md` 和 `scripts/LOW_MEMORY_BUILD.md`。
+
 @/Users/yumowu/.claude/projects/-Users-yumowu-Projects/memory/MEMORY.md
 
-# Maso — iOS 健身 App (SwiftUI)
+# Masso — iOS 健身 App (SwiftUI)
 
 ## 🚀 1.6(12) 免费版已上传 ASC (2026-07-08) ← 最新
 把本轮攒的一批 UI/功能改进(AI Insight Summary、分享族 P0、Progress tab 重构、Strength-by-lift Trend/Distribution 切换、动作库 34 变体+139 图片走查、Muscle Status 去卡片化、播放器 handle/渐变等)打成 **1.6 (build 12)**,**继续走免费版**(Paid Apps 协议仍未就绪)→ `MasoFlags.iapEnabled=false`(全 Pro 解锁、无付费墙/升级 banner/Settings 付费区)。三 Info.plist → 1.6/12(1.5/11 是那次开墙的付费包)。

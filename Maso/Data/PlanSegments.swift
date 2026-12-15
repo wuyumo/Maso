@@ -6,11 +6,8 @@ import Foundation
 // 一个 step × N sets 展开为:
 //   exerciseSeg (set 1) → restSeg → exerciseSeg (set 2) → restSeg → … → exerciseSeg (set N)
 //
-// 休息时长 (组间 + 跨动作) 一律用 UserSettings 里的 Training Preference, 不再读 plan/step 里存的值.
-//   - 组间 = defaultRest (settings.defaultRestSeconds)
-//   - 跨动作 = defaultBetweenExerciseRest (settings.defaultBetweenExerciseRestSeconds)
-//   - 用户要求: 休息严格跟随训练偏好, 不写进任何 plan; plan 里的 restBetweenSets/rest 字段被忽略.
-//   - 想取消跨动作休息把 Settings 里 Exercise rest 调到 0 即可.
+// Generated working sets carry their own rest prescription. Legacy sets and
+// exercise transitions still use the user's training preferences.
 
 struct Segment: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable {
@@ -61,8 +58,8 @@ func expandPlan(
             ))
             let isLast = setN == totalSets
             if !isLast {
-                // 组间休息 — 一律用设置里的 Set rest, 忽略 plan 里存的 restBetweenSets.
-                out.append(Segment(id: uid(), stepId: step.id, kind: .rest(duration: defaultRest)))
+                let rest = step.targetRIR == nil ? defaultRest : step.restBetweenSets
+                out.append(Segment(id: uid(), stepId: step.id, kind: .rest(duration: rest)))
             }
         }
         // 步与步之间 — 跨动作过渡 rest. 一律用设置里的 Exercise rest, 忽略 plan 里存的 step.rest.

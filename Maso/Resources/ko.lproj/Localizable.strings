@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "AI 코치를위한 노트";
 "AI coach memory description" = "AI 코치는 일상을 만들 때마다 이러한 노트를 읽습니다.";
 "Coach memory examples" = "예를 들어: 과거 부상, 피하기 위해 이동, 장비, 일정, 또는 목표...";
+"Copy notes" = "메모 복사";
+"Enjoying Masso?" = "Masso 어떠세요?";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "운동에 도움이 되고 있다면 App Store 평가 한 줄이 더 많은 사람이 발견하는 데 힘이 됩니다. 문제가 있다면 대신 알려 주세요. 모두 읽고 있습니다.";
+"Rate on the App Store" = "App Store에서 평가하기";
+"Send feedback instead" = "대신 피드백 보내기";
+"Maybe later" = "나중에";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "여기에 저장 좋은 — 당신의 AI 코치는 운동 계획을 구축 할 때마다 그것을 읽습니다. 일반 단어에서 아무것도 쓰기 : 과거 부상, 의료 조건, 피하기 위해 이동, 장비 quirks, 일정, 목표.";
 "Replace all" = "모든 것";
 "Save to My Routines" = "내 운동 계획에 저장";
@@ -1278,6 +1284,8 @@
 "Diet" = "식단";
 "What to eat today" = "오늘 먹는 것";
 "Diet preferences" = "규정 준수";
+"Show Diet" = "식단 표시";
+"When off, Diet is hidden from Home. Saved records are kept." = "끄면 홈에서 식단이 숨겨집니다. 저장된 기록은 유지됩니다.";
 "Add your weight for portion guidance" = "부분 지침에 대한 당신의 무게를 추가";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "대략적인 부분. 건조한 귀, 포장된 요구르트/tofu 및 과일을 제외하고 쿡된 무게. 맛에 요리 기름을 추가하십시오.";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "유사한 단백질, 유사한 탄수화물을 위한 전분을 교환하십시오. 다른 양분은 다를지도 모릅니다.";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "내 운동 계획에 저장";
 "Sleep target" = "잠 표적";
 "Sleep preferences" = "수면 환경";
+"Show Sleep" = "수면 표시";
+"When off, Sleep is hidden from Home. Saved records are kept." = "끄면 홈에서 수면이 숨겨집니다. 저장된 기록은 유지됩니다.";
 "Total sleep · each night" = "총 잠 · 각 밤";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "잠은 회복을 지원합니다. 성인은 일반적으로 적어도 7 시간을 필요로 합니다.";
 "Total sleep" = "전체 잠";

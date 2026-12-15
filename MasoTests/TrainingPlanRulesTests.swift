@@ -40,7 +40,7 @@ final class TrainingPlanRulesTests: XCTestCase {
                 let generated = plans(days: days, minutes: minutes)
                 XCTAssertEqual(generated.count, days, "\(days)x\(minutes)")
                 for plan in generated {
-                    XCTAssertEqual(plan.steps.count, TrainingSessionLength.exerciseLimit(for: minutes), "\(days)x\(minutes) \(plan.name)")
+                    XCTAssertLessThanOrEqual(plan.steps.count, TrainingSessionLength.exerciseLimit(for: minutes), "\(days)x\(minutes) \(plan.name)")
                     let covered = Set(plan.steps.prefix(3).compactMap { exercise($0).flatMap(TrainingPlanRules.section(of:)) })
                     XCTAssertTrue(covered.isSuperset(of: [.chest, .back, .legs]), "\(days)x\(minutes) \(plan.steps.prefix(3).map(\.exerciseId))")
                 }
@@ -119,6 +119,103 @@ final class TrainingPlanRulesTests: XCTestCase {
             let first = try! XCTUnwrap(exercise(plan.steps[0]))
             XCTAssertEqual(TrainingPlanRules.section(of: first), .arms)
         }
+    }
+
+    func testWeeklyVolumeGrowsCompoundWorkAndMarksAnyShortfall() throws {
+        let roomy = plans(days: 2, minutes: 90)
+        let totals = TrainingPlanRules.hardSetTotals(roomy, exById: library)
+        for major in [MuscleGroup.chest, .back, .legs] {
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(totals[major]), 10)
+        }
+        XCTAssertTrue(roomy.allSatisfy { $0.weeklyHardSets == totals })
+        XCTAssertTrue(roomy.flatMap(\.steps).contains { $0.sets > 3 && exercise($0)?.mechanic == .compound })
+        XCTAssertTrue(TrainingPlanRules.hardSetTotals(plans(days: 7, minutes: 90), exById: library).values.allSatisfy { $0 <= 20 })
+
+        let tight = plans(days: 2, minutes: 30)
+        let tightTotals = TrainingPlanRules.hardSetTotals(tight, exById: library)
+        XCTAssertLessThan(try XCTUnwrap(tightTotals[.chest]), 10)
+        for plan in tight {
+            XCTAssertEqual(plan.weeklyHardSets, tightTotals)
+            XCTAssertTrue(plan.unmetWeeklyVolume.contains { $0.value == "weekly-volume-chest" })
+            XCTAssertEqual(compoundMajors(plan), [.chest, .back, .legs])
+        }
+    }
+
+    func testShortWeekTradesAnAccessoryForMoreCompoundSets() {
+        let short = plans(days: 2, minutes: 45)
+        XCTAssertTrue(short.contains { $0.steps.count < 4 })
+        XCTAssertTrue(short.flatMap(\.steps).contains { $0.sets > 3 && exercise($0)?.mechanic == .compound })
+        XCTAssertTrue(short.allSatisfy { compoundMajors($0) == [.chest, .back, .legs] })
+    }
+
+    func testAIWeekHonorsEquipmentAndAvoidThenRecordsActualSets() throws {
+        var settings = UserSettings()
+        settings.weeklyTrainingDays = 2
+        settings.trainingGoalKind = .loseFat
+        let old = Plan(id: "saved", name: "Saved", steps: [
+            .init(id: "saved-press", exerciseId: "bench_press_barbell", sets: 2, reps: 5, weight: 60, restBetweenSets: 80),
+        ], createdAt: Date(), updatedAt: Date())
+        let data = DataStore(exercises: ExerciseLibrary.all, plans: [old], sets: [], settings: settings)
+        var intent = LocalRoutineRules.Intent()
+        intent.equipment = ["dumbbell"]
+        intent.avoidSections = [.legs]
+        intent.focusSections = [.chest]
+        let drafts = (0..<2).map { index in
+            Plan(id: "ai-draft-\(index)", name: "Draft", steps: [
+                .init(id: "press", exerciseId: "bench_press_dumbbell", sets: 3, reps: 8, weight: 20),
+                .init(id: "stretch", exerciseId: "chest_stretch_doorway", sets: 10, duration: 30),
+            ], createdAt: Date(), updatedAt: Date(), source: .ai)
+        }
+        let result = data.finalizeGeneratedWeek(drafts, intent: intent)
+        let totals = TrainingPlanRules.hardSetTotals(result, exById: library)
+        XCTAssertEqual(data.plans, [old])
+        XCTAssertEqual(totals[.legs], 0)
+        XCTAssertFalse(result.flatMap(\.unmetWeeklyVolume).contains { $0.value == "weekly-volume-legs" })
+        XCTAssertTrue(result.allSatisfy { $0.weeklyHardSets == totals })
+        for plan in result {
+            XCTAssertEqual(plan.steps.first?.exerciseId, "bench_press_dumbbell")
+            XCTAssertEqual(plan.steps.first?.weight, 20)
+            XCTAssertEqual(plan.steps.first?.repRange, 8...12)
+            XCTAssertFalse(plan.steps.contains { $0.exerciseId == "chest_stretch_doorway" })
+            XCTAssertTrue(plan.steps.compactMap(exercise).allSatisfy {
+                ExerciseSelectionPolicy.shared.equipmentAllows($0, selected: ["dumbbell"])
+            })
+        }
+    }
+
+    func testWorkingSetPrescriptionsSurviveCodingAndDrivePlayerRest() throws {
+        let liftIDs = ["squat_barbell", "deadlift", "bicep_curl_dumbbell"]
+        let steps = liftIDs.map { PlanStep(id: $0, exerciseId: $0, sets: 3, reps: 8) }
+        for (goal, rest) in [(TrainingGoalKind.buildMuscle, [150, 150, 90]), (.loseFat, [150, 150, 60]), (.getStronger, [180, 180, 180])] {
+            var settings = UserSettings(); settings.trainingGoalKind = goal
+            let prescribed = TrainingPlanRules.prescribe(steps, settings: settings, exById: library)
+            XCTAssertEqual(prescribed.map(\.restBetweenSets), rest)
+            XCTAssertTrue(prescribed.allSatisfy { $0.targetRIR == 1...3 })
+            XCTAssertEqual(prescribed.first?.repRange, goal == .getStronger ? 3...6 : 8...12)
+            let plan = Plan(id: "working-set-rest", name: "Working sets", steps: prescribed, createdAt: Date(), updatedAt: Date())
+            let decoded = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+            XCTAssertEqual(decoded, plan)
+            let segments = expandPlan(decoded, exById: library, defaultRest: 45, defaultBetweenExerciseRest: 0)
+            XCTAssertEqual(segments.compactMap { if case .rest(let seconds) = $0.kind { return seconds }; return nil },
+                           rest.flatMap { [$0, $0] })
+        }
+        let legacy = try JSONDecoder().decode(PlanStep.self, from: Data(#"{"id":"legacy","exerciseId":"squat_barbell","sets":3,"reps":8,"restBetweenSets":90,"rest":0}"#.utf8))
+        XCTAssertNil(legacy.targetRIR)
+        XCTAssertNil(legacy.repRange)
+        let stretch = PlanStep(id: "stretch", exerciseId: "chest_stretch_doorway", sets: 20, duration: 30, targetRIR: 1...3)
+        let plan = Plan(id: "stretch", name: "Stretch", steps: [stretch], createdAt: Date(), updatedAt: Date())
+        XCTAssertEqual(TrainingPlanRules.hardSetTotals([plan], exById: library)[.chest], 0)
+    }
+
+    func testLengthenedLoadingPreferenceYieldsToEquipmentAndPins() throws {
+        let regular = try XCTUnwrap(library["bicep_curl_dumbbell"])
+        let incline = try XCTUnwrap(library["incline_curl"])
+        let policy = ExerciseSelectionPolicy.shared
+        XCTAssertEqual(policy.generationCandidates(from: [regular, incline], preferLengthenedLoading: true).first?.id, incline.id)
+        var settings = UserSettings(); settings.favoriteExerciseIds = [regular.id]
+        XCTAssertEqual(policy.generationCandidates(from: [regular, incline], settings: settings, preferLengthenedLoading: true).first?.id, regular.id)
+        settings.availableEquipment = ["bodyweight"]; settings.trainingEnvironment = .bodyweight
+        XCTAssertTrue(policy.generationCandidates(from: [regular, incline], settings: settings, preferLengthenedLoading: true).isEmpty)
     }
 
     func testMissingBackIsRetriedThenRepairedLocally() async throws {

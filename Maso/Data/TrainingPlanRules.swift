@@ -197,17 +197,22 @@ enum TrainingPlanRules {
 
     static func apply(
         _ plans: [Plan], days: Int, settings: UserSettings, exById: [String: Exercise],
-        intent: LocalRoutineRules.Intent = .init(), familiarExerciseIDs: Set<String> = []
+        intent: LocalRoutineRules.Intent = .init(), familiarExerciseIDs: Set<String> = [],
+        assessWeeklyVolume: Bool = true
     ) -> [Plan] {
         let week = kinds(forDays: days)
         let cap = intent.maxExercises ?? exerciseCap(settings)
         let focus = focusSections(settings: settings, intent: intent)
         let avoid = intent.avoidSections
         let policy = ExerciseSelectionPolicy.shared
+        let settings = LocalRoutineRules.settingsApplyingEquipmentIntent(settings, intent: intent)
+        let pinned = Set(settings.favoriteExerciseIds)
+        let preferred = pinned.union(familiarExerciseIDs).union(settings.preferredVariantByProgrammingGroup?.values.map { $0 } ?? [])
         let pool = policy.generationCandidates(
             from: Array(exById.values).filter { LocalRoutineRules.isStrengthMain($0) && $0.category.countsAsStrengthWork },
             settings: settings, maxPerProgrammingGroup: Int.max,
-            preferredIDs: Set(settings.favoriteExerciseIds), familiarIDs: familiarExerciseIDs)
+            preferredIDs: pinned, familiarIDs: familiarExerciseIDs, preferLengthenedLoading: true)
+        let equipment = Set(settings.availableEquipment)
         var built: [Plan] = []
         built.reserveCapacity(plans.count)
         for (index, plan) in plans.enumerated() {
@@ -215,21 +220,226 @@ enum TrainingPlanRules {
             let variant = week.prefix(index).filter { $0 == kind }.count
             let ban = bansHeavyDeadlift(index: index, days: days)
             var copy = plan
+            let existing = plan.steps.filter { step in
+                guard let exercise = exById[step.exerciseId], let muscle = section(of: exercise) else { return false }
+                return !avoid.contains(muscle) && !(ban && isHeavyDeadlift(exercise))
+                    && policy.equipmentAllows(exercise, selected: equipment, environment: settings.trainingEnvironment)
+            }
             var steps = assemble(
-                existing: plan.steps, kind: kind, variant: variant, days: days, cap: cap,
+                existing: existing, kind: kind, variant: variant, days: days, cap: cap,
                 focus: focus, avoid: avoid, banDeadlift: ban, pool: pool, exById: exById,
-                settings: settings, token: plan.id)
-            if index > 0, focus.isEmpty {
+                settings: settings, token: plan.id, preferred: preferred,
+                preserveExisting: plan.preservesExerciseVariants == true || intent.requestsCoverage,
+                keepCoverage: intent.requestsCoverage)
+            if steps.isEmpty { steps = Array(existing.prefix(cap)) }
+            if index > 0, focus.isEmpty, plan.preservesExerciseVariants != true {
                 steps = stagger(steps, previous: built[index - 1].steps, pool: pool, exById: exById,
                                 settings: settings, banDeadlift: ban, token: plan.id)
             }
-            copy.steps = steps
+            copy.steps = prescribe(steps, settings: settings, exById: exById)
+            // Exercise selection is complete. A later presentation projection must keep these variants.
+            copy.preservesExerciseVariants = true
             if focus.isEmpty && avoid.isEmpty {
                 copy = annotateUnmet(copy, kind: kind, cap: cap, avoid: avoid, pool: pool, exById: exById)
             }
             built.append(copy)
         }
-        return built
+        guard assessWeeklyVolume, settings.trainingGoalKind == .buildMuscle || settings.trainingGoalKind == .loseFat else {
+            return built
+        }
+        return balanceWeeklyVolume(built, settings: settings, intent: intent, focus: focus, exById: exById)
+    }
+
+    static func prescribe(
+        _ steps: [PlanStep], settings: UserSettings, exById: [String: Exercise], preserveTargets: Bool = false
+    ) -> [PlanStep] {
+        let goal = settings.trainingGoalKind
+        return steps.map { original in
+            guard let exercise = exById[original.exerciseId], exercise.category.countsAsStrengthWork,
+                  LocalRoutineRules.isStrengthMain(exercise) else { return original }
+            var step = original
+            step.targetRIR = 1...3
+            step.restBetweenSets = goal.routineRestSeconds(compound: exercise.mechanic == .compound)
+            if preserveTargets { return step }
+            if step.duration == nil, step.setReps?.contains(where: { $0 != nil }) != true {
+                let range = goal.loading.routineRepRange(isolation: exercise.mechanic == .isolation)
+                step.reps = range.lowerBound
+                step.prescribedRepRange = range
+                step.markSuggested("reps", value: Double(range.lowerBound), source: .preference)
+            }
+            let floor = goal.recommendedSetsFloor()
+            step.sets = goal == .generalFitness ? min(step.sets, floor) : max(step.sets, floor)
+            if goal == .buildMuscle || goal == .loseFat {
+                step.sets = min(step.sets, max(5, settings.defaultSetsPerExercise))
+            }
+            step.markSuggested("sets", value: Double(step.sets), source: .preference)
+            return step
+        }
+    }
+
+    static let weeklyVolumeFloor = 10
+    static let weeklyVolumeCeiling = 20
+
+    private static func volumeSection(_ step: PlanStep, exById: [String: Exercise]) -> MuscleGroup? {
+        guard step.targetRIR != nil, step.reps != nil || step.duration != nil || step.hasPerSetOverrides else { return nil }
+        return exById[step.exerciseId].flatMap(section(of:))
+    }
+
+    static func hardSetTotals(_ plans: [Plan], exById: [String: Exercise]) -> [MuscleGroup: Int] {
+        var totals = Dictionary(uniqueKeysWithValues: LocalRoutineRules.majorSections.map { ($0, 0) })
+        for step in plans.flatMap(\.steps) {
+            guard let muscle = volumeSection(step, exById: exById) else { continue }
+            totals[muscle, default: 0] += max(0, step.sets)
+        }
+        return totals
+    }
+
+    private static func balanceWeeklyVolume(
+        _ plans: [Plan], settings: UserSettings, intent: LocalRoutineRules.Intent,
+        focus: Set<MuscleGroup>, exById: [String: Exercise]
+    ) -> [Plan] {
+        var plans = plans
+        let minutes = intent.sessionMinutes ?? settings.trainingSessionMinutes
+        let budget = minutes.flatMap { $0 > 0 ? max(0, $0 - 5) * 60 : nil }
+        let compoundMajors: Set<MuscleGroup> = [.chest, .back, .legs]
+        let priority = compoundMajors.union(focus)
+        let targets = LocalRoutineRules.majorSections.filter { !intent.avoidSections.contains($0) }
+        let perExerciseLimit = max(5, settings.defaultSetsPerExercise)
+
+        func isCompound(_ step: PlanStep) -> Bool { exById[step.exerciseId]?.mechanic == .compound }
+        func canDropAccessory(_ step: PlanStep) -> Bool {
+            let muscle = exById[step.exerciseId].flatMap(section(of:))
+            return !intent.requestsCoverage && !isCompound(step)
+                && muscle.map { !focus.contains($0) } != false
+                && !settings.favoriteExerciseIds.contains(step.exerciseId)
+                && settings.preferredVariantByProgrammingGroup?.values.contains(step.exerciseId) != true
+        }
+        func seconds(_ steps: [PlanStep]) -> Int {
+            steps.enumerated().reduce(0) { total, item in
+                let (index, step) = item
+                let work = step.duration ?? max(40, (step.repRange?.upperBound ?? step.reps ?? 0) * 3)
+                let transition = index == 0 ? 0 : settings.defaultBetweenExerciseRestSeconds
+                return total + step.sets * work + max(0, step.sets - 1) * step.restBetweenSets + transition
+            }
+        }
+        func fits(_ steps: [PlanStep]) -> Bool { budget.map { seconds(steps) <= $0 } ?? true }
+
+        for day in plans.indices {
+            var steps = plans[day].steps
+            while !fits(steps) {
+                if steps.count > 1, let accessory = steps.lastIndex(where: canDropAccessory) {
+                    steps.remove(at: accessory)
+                } else if let largest = steps.indices.filter({ steps[$0].sets > 1 })
+                    .max(by: { steps[$0].sets < steps[$1].sets }) {
+                    steps[largest].sets -= 1
+                } else { break }
+            }
+            plans[day].steps = steps
+        }
+
+        var totals = hardSetTotals(plans, exById: exById)
+        for muscle in targets {
+            while totals[muscle, default: 0] > weeklyVolumeCeiling {
+                let candidates = plans.indices.flatMap { day in
+                    plans[day].steps.indices.compactMap { index -> (day: Int, index: Int, sets: Int)? in
+                        let step = plans[day].steps[index]
+                        guard volumeSection(step, exById: exById) == muscle,
+                              step.sets > 1 || plans[day].steps.count > 1 else { return nil }
+                        return (day, index, step.sets)
+                    }
+                }
+                guard let excess = candidates.max(by: { $0.sets < $1.sets }) else { break }
+                if excess.sets > 1 {
+                    plans[excess.day].steps[excess.index].sets -= 1
+                } else {
+                    plans[excess.day].steps.remove(at: excess.index)
+                }
+                totals[muscle, default: 0] -= 1
+            }
+        }
+
+        // Give the lowest-volume priority muscle the next available set. Only trade
+        // an optional accessory when more work for a priority muscle fits in its place.
+        var blocked: Set<MuscleGroup> = []
+        while let muscle = targets.filter({ totals[$0, default: 0] < weeklyVolumeFloor && !blocked.contains($0) })
+            .min(by: { lhs, rhs in
+                if focus.contains(lhs) != focus.contains(rhs) { return focus.contains(lhs) }
+                if priority.contains(lhs) != priority.contains(rhs) { return priority.contains(lhs) }
+                return totals[lhs, default: 0] < totals[rhs, default: 0]
+            }) {
+            var options: [(day: Int, index: Int, sets: Int, compound: Bool)] = []
+            for day in plans.indices {
+                for (index, step) in plans[day].steps.enumerated() where step.sets < perExerciseLimit {
+                    guard volumeSection(step, exById: exById) == muscle else { continue }
+                    options.append((day, index, step.sets, isCompound(step)))
+                }
+            }
+            options.sort { lhs, rhs in
+                if lhs.compound != rhs.compound { return lhs.compound }
+                if lhs.sets != rhs.sets { return lhs.sets < rhs.sets }
+                if lhs.day != rhs.day { return lhs.day < rhs.day }
+                return lhs.index < rhs.index
+            }
+            var added = false
+            for option in options {
+                var steps = plans[option.day].steps
+                steps[option.index].sets += 1
+                if fits(steps) {
+                    plans[option.day].steps = steps
+                    added = true
+                    break
+                }
+            }
+            if !added, priority.contains(muscle) {
+                for option in options where option.compound || focus.contains(muscle) {
+                    var steps = plans[option.day].steps
+                    steps[option.index].sets += 1
+                    guard let accessory = steps.indices.reversed().first(where: { index in
+                        guard let section = volumeSection(steps[index], exById: exById) else { return false }
+                        return !priority.contains(section) && canDropAccessory(steps[index])
+                    }) else { continue }
+                    steps.remove(at: accessory)
+                    guard fits(steps) else { continue }
+                    plans[option.day].steps = steps
+                    added = true
+                    break
+                }
+            }
+            if added {
+                totals = hardSetTotals(plans, exById: exById)
+                blocked.removeAll()
+            } else {
+                blocked.insert(muscle)
+            }
+        }
+        for day in plans.indices {
+            for index in plans[day].steps.indices {
+                let sets = plans[day].steps[index].sets
+                plans[day].steps[index].markSuggested("sets", value: Double(sets), source: .preference)
+            }
+        }
+        return recordingWeeklyVolume(plans, goal: settings.trainingGoalKind, avoid: intent.avoidSections, exById: exById)
+    }
+
+    static func recordingWeeklyVolume(
+        _ plans: [Plan], goal: TrainingGoalKind, avoid: Set<MuscleGroup>, exById: [String: Exercise]
+    ) -> [Plan] {
+        guard goal == .buildMuscle || goal == .loseFat else { return plans }
+        let totals = hardSetTotals(plans, exById: exById)
+        let unmet = LocalRoutineRules.majorSections.compactMap { muscle -> PlanConstraint? in
+            let sets = totals[muscle, default: 0]
+            guard !avoid.contains(muscle), sets < weeklyVolumeFloor else { return nil }
+            let label = String(format: NSLocalizedString("%@ · %d of %d weekly hard sets", comment: "Unmet weekly volume"),
+                               muscle.displayName, sets, weeklyVolumeFloor)
+            return .init(kind: .unmet, value: "weekly-volume-\(muscle.rawValue)", label: label)
+        }
+        return plans.map { plan in
+            var copy = plan
+            copy.weeklyHardSets = totals
+            let labels = (plan.constraints ?? []).filter { !plan.unmetWeeklyVolume.contains($0) } + unmet
+            copy.constraints = labels.isEmpty ? nil : labels
+            return copy
+        }
     }
 
     // MARK: - private
@@ -320,7 +530,8 @@ enum TrainingPlanRules {
     private static func assemble(
         existing: [PlanStep], kind: DayKind, variant: Int, days: Int, cap: Int,
         focus: Set<MuscleGroup>, avoid: Set<MuscleGroup>, banDeadlift: Bool,
-        pool: [Exercise], exById: [String: Exercise], settings: UserSettings, token: String
+        pool: [Exercise], exById: [String: Exercise], settings: UserSettings, token: String,
+        preferred: Set<String>, preserveExisting: Bool, keepCoverage: Bool
     ) -> [PlanStep] {
         let policy = ExerciseSelectionPolicy.shared
         var used = Set<String>()
@@ -337,7 +548,33 @@ enum TrainingPlanRules {
                     && !used.contains(policy.programmingGroupID(for: exercise))
             }
             if let existingHit, let exercise = exById[existingHit.exerciseId] {
-                return existingHit.exerciseId == exercise.id ? existingHit : nil
+                let metadata = policy.metadata(for: exercise)
+                if !preserveExisting, !focus.contains(slot.section), !settings.favoriteExerciseIds.contains(exercise.id),
+                   let variant = pool.first(where: {
+                       policy.programmingGroupID(for: $0) == metadata.programmingGroupID
+                           && (settings.favoriteExerciseIds.contains($0.id)
+                               || settings.preferredVariantByProgrammingGroup?[metadata.programmingGroupID] == $0.id)
+                           && matches($0, slot: slot, exactPattern: exact, banDeadlift: banDeadlift)
+                   }), variant.id != exercise.id {
+                    var replacement = existingHit
+                    replacement.exerciseId = variant.id
+                    replacement.weight = nil
+                    replacement.setWeights = nil
+                    replacement.confirmParameter("weight")
+                    return replacement
+                }
+                if !preserveExisting, !focus.contains(slot.section), !preferred.contains(exercise.id),
+                   let alternative = pool.first(where: {
+                       policy.lengthenedLoadingRank($0) == 2 && policy.lengthenedLoadingRank(exercise) < 2
+                           && policy.tier(for: $0) == metadata.tier
+                           && policy.metadata(for: $0).role == metadata.role
+                           && $0.mechanic == exercise.mechanic && $0.primaryMuscles.first == exercise.primaryMuscles.first
+                           && matches($0, slot: slot, exactPattern: true, banDeadlift: banDeadlift)
+                           && !used.contains(policy.programmingGroupID(for: $0))
+                   }) {
+                    return makeStep(alternative, settings: settings, index: chosen.count, token: token)
+                }
+                return existingHit
             }
             if let exercise = pool.first(where: { exercise in
                 matches(exercise, slot: slot, exactPattern: exact, banDeadlift: banDeadlift)
@@ -353,6 +590,12 @@ enum TrainingPlanRules {
             for section in focus.sorted(by: { $0.rawValue < $1.rawValue }) where chosen.count < cap {
                 let slot = Slot(section: section, compound: false, pattern: nil)
                 if let step = take(slot), let exercise = exById[step.exerciseId] { claim(exercise, step: step) }
+            }
+        }
+        if keepCoverage {
+            for step in existing where chosen.count < cap {
+                guard let exercise = exById[step.exerciseId], !used.contains(policy.programmingGroupID(for: exercise)) else { continue }
+                claim(exercise, step: step)
             }
         }
         for slot in slots(kind: kind, variant: variant, days: days, cap: cap) where chosen.count < cap {

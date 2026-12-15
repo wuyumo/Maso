@@ -35,6 +35,9 @@ struct WorkoutSessionReportScreen: View {
     @State private var showReminder = false
     @State private var activity: ShareImageBox?
     @State private var showWorkoutVideo = false
+    /// 评分门: 满意 → 系统评分; 不满意 → 反馈表 (生命周期一次, 由 shouldOfferReview 消费).
+    @State private var showRateGate = false
+    @State private var showFeedbackFromGate = false
 
     private var model: SessionMuscleReport {
         var samples: [String: [SessionMuscleReport.HeartPoint]] = [:]
@@ -340,6 +343,19 @@ struct WorkoutSessionReportScreen: View {
             .sheet(item: $activity) { payload in
                 ActivityViewController(activityItems: [payload.image]) { _ in activity = nil }
             }
+            .sheet(isPresented: $showRateGate) {
+                RateUsGateSheet(
+                    onRate: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { requestReview() }
+                    },
+                    onFeedback: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showFeedbackFromGate = true }
+                    }
+                )
+            }
+            .sheet(isPresented: $showFeedbackFromGate) {
+                FeedbackSheet()
+            }
         }
         .presentationBackground(MasoColor.background)
         .presentationDragIndicator(.visible)
@@ -358,7 +374,7 @@ struct WorkoutSessionReportScreen: View {
             showReminder = true
             return
         }
-        if data.shouldOfferReview() { requestReview() }
+        if data.shouldOfferReview() { showRateGate = true }
         onExit()
     }
 }

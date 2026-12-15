@@ -195,17 +195,11 @@ enum CoachingSpeechPolicy {
     }
 }
 
-/// First time an exercise shows up in this workout. Later sets of the same exercise stay quiet.
-struct CoachingExerciseGuidance: Equatable, Sendable {
-    var text: String
-    var showsText: Bool
-    var speaks: Bool
-
-    static func firstSet(exerciseID: String, cue: CoachingCue, alreadySpoken: Set<String>, muted: Bool) -> (tip: Self, spoken: Set<String>)? {
-        guard !exerciseID.isEmpty, !alreadySpoken.contains(exerciseID) else { return nil }
-        var spoken = alreadySpoken
-        spoken.insert(exerciseID)
-        return (Self(text: cue.title + ". " + cue.detail, showsText: true, speaks: !muted), spoken)
+/// Shows setup text once per exercise in this workout.
+enum CoachingExerciseGuidance {
+    static func firstSet(exerciseID: String, cue: CoachingCue, alreadyShown: Set<String>) -> String? {
+        guard !exerciseID.isEmpty, !alreadyShown.contains(exerciseID) else { return nil }
+        return cue.title + ". " + cue.detail
     }
 }
 
@@ -319,6 +313,11 @@ struct CoachingVoiceCoach: Equatable, Sendable {
     /// Long enough for the spoken number to finish before another line starts.
     static let countClearance: TimeInterval = 4
 
+    func canSpeakCorrection(at now: Date) -> Bool {
+        guard let lastSpokenAt else { return true }
+        return now.timeIntervalSince(lastSpokenAt) >= 1.2
+    }
+
     mutating func utterance(
         previousCount: Int,
         count: Int,
@@ -333,7 +332,7 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         now: Date
     ) -> String? {
         _ = hasExternalAudioRoute
-        if !cameraOn || resting || signal == .seated { return nil }
+        if !cameraOn || resting || (signal == .seated && count <= previousCount) { return nil }
         if signal == .lost || !repRecognized {
             guard hadPerson, !announcedLost else { return nil }
             announcedLost = true
@@ -348,7 +347,7 @@ struct CoachingVoiceCoach: Equatable, Sendable {
             lastCountAt = now
             return emit(number, now: now)
         }
-        if !spokePhaseCue, phase == .descending,
+        if !spokePhaseCue, phase == .descending || (movement == .press && phase == .ascending),
            let cue = Self.phaseCue(movement: movement, phase: phase, languageCode: languageCode) {
             spokePhaseCue = true
             return emit(cue, now: now)
@@ -477,9 +476,16 @@ struct CoachingJointPoint: Equatable, Sendable {
     var confidence: Double
 }
 
+struct CoachingImageSize: Equatable, Sendable {
+    var width: Double
+    var height: Double
+}
+
 struct CoachingPoseFrame: Equatable, Sendable {
     var personCount: Int
     var joints: [CoachingJoint: CoachingJointPoint]
+    /// Upright, uncropped image size in pixels. V2 pull-up geometry uses it to undo aspect-ratio distortion.
+    var imageSize: CoachingImageSize? = nil
 }
 
 struct FormCue: Equatable, Sendable {
@@ -493,9 +499,34 @@ struct FormCueEngine: Sendable {
     var edgeMargin: Double = 0.04
     var throttle: TimeInterval = 8
     private var lastFiredAt: [String: Date] = [:]
+    private var pending: (id: String, facing: CoachingCameraFacing, start: Date, last: Date, frames: Int)?
+
+    mutating func clearPending() { pending = nil }
+
+    mutating func evaluateLive(movement: CoachingMovement, facing: CoachingCameraFacing,
+                               frame: CoachingPoseFrame, signal: CoachingRestSignal,
+                               now: Date, languageCode: String) -> FormCue? {
+        guard signal == .working, frame.personCount == 1,
+              let cue = detect(movement: movement, facing: facing, frame: frame, languageCode: languageCode) else {
+            pending = nil
+            return nil
+        }
+        guard let prior = pending, prior.id == cue.id, prior.facing == facing,
+              now > prior.last, now.timeIntervalSince(prior.last) <= 0.45 else {
+            pending = (cue.id, facing, now, now, 1)
+            return nil
+        }
+        pending = (cue.id, facing, prior.start, now, prior.frames + 1)
+        guard prior.frames >= 2, now.timeIntervalSince(prior.start) >= 0.22 else { return nil }
+        return fire(cue, now: now)
+    }
 
     mutating func evaluate(movement: CoachingMovement, facing: CoachingCameraFacing, frame: CoachingPoseFrame, now: Date, languageCode: String) -> FormCue? {
         guard let cue = detect(movement: movement, facing: facing, frame: frame, languageCode: languageCode) else { return nil }
+        return fire(cue, now: now)
+    }
+
+    private mutating func fire(_ cue: FormCue, now: Date) -> FormCue? {
         if let previous = lastFiredAt[cue.id], now.timeIntervalSince(previous) < throttle { return nil }
         lastFiredAt[cue.id] = now
         return cue
@@ -1097,13 +1128,8 @@ struct CoachingAutoCompleteDecision: Equatable, Sendable {
 }
 
 extension CoachingMovement {
-    /// Row and unrecognized movements are not auto-counted in v1.
-    var countsCameraReps: Bool {
-        switch self {
-        case .squat, .lunge, .press, .curl, .hinge, .row: return true
-        case .other: return false
-        }
-    }
+    /// Rep-based sets can all count; timed and countdown sets stay excluded by the player.
+    var countsCameraReps: Bool { true }
 
     var repJoints: [CoachingJoint] {
         switch self {
@@ -1284,7 +1310,8 @@ struct CoachingPersonLock: Equatable, Sendable {
     }
 }
 
-/// Counts one completed descent-and-return. A twitch faster than `minimumCycle` is ignored.
+/// Counts completed repetitions using body-relative angles and adaptive peak-valley hysteresis.
+/// A twitch faster than `minimumCycle` is ignored, and body sway or walk-in drift self-heals.
 struct CoachingRepCounter: Sendable {
     private(set) var count = 0
     /// Drawable joints can still form an angle. Green stays at the higher person threshold.
@@ -1294,20 +1321,89 @@ struct CoachingRepCounter: Sendable {
     private var phase = CoachingRepPhase.lockout
     private var cycleStartedAt: Date?
     private var sawDepth = false
-    /// Where the visible parts were when the rep started.
-    private var home: [CoachingJoint: CoachingJointPoint] = [:]
-    private var leftHome = false
-    /// Clear travel in normalized frame space. Smaller than this is a flicker.
-    private let departDistance = 0.05
-    private let returnDistance = 0.02
+
+    private enum MetricChannel: Equatable, Hashable, Sendable {
+        case kneeAngle
+        case hipY
+        case elbowAngle
+        case wristToElbowY
+        case hipAngle
+        case shoulderY
+        case wristToShoulderY
+        case wristSpreadX
+    }
+
+    private struct MetricSample: Sendable {
+        var channel: MetricChannel
+        var value: Double
+        var departThreshold: Double
+        var minReversal: Double
+        var turnaroundTolerance: Double
+        var fixedDirection: Double?
+    }
+
+    private var lastMovement: CoachingMovement?
+    private var pullUpV2 = PullUpRepCounterV2()
+    private var v2BaseCount = 0
+    private var v2ExerciseID: String?
+    private var activeRouteLabel: String?
+    private(set) var lastPullUpStep: PullUpStepResult?
+    private(set) var lastExerciseRouteLabel: String?
+    private var baselines: [MetricChannel: Double] = [:]
+    private var activeChannel: MetricChannel?
+    private var activeDirection: Double = 0
+    private var lockedChannel: MetricChannel?
+    private var lockedDirection: Double?
+    private var startValue: Double = 0
+    private var extremeValue: Double = 0
+    private var peakReturn: Double = 0
+    private var peakReturnReachedAt: Date?
+    private var channelMissingSince: Date?
+
+    private var lastHipSample: (value: Double, time: Date)?
+    private var returnFraction: Double {
+        if lastMovement == .press { return activeDirection > 0 ? 0.96 : 0.90 }
+        if lastMovement == .other && activeChannel == .hipY { return 0.90 }
+        return 0.70
+    }
+    private let channelMissingGrace: TimeInterval = 0.5
+    private let plateauFinishDelay: TimeInterval = 0.45
 
     mutating func reset() {
         count = 0
+        resetTrackingState()
+        lastMovement = nil
+        pullUpV2.reset()
+        v2BaseCount = 0
+        v2ExerciseID = nil
+        activeRouteLabel = nil
+        lastPullUpStep = nil
+        lastExerciseRouteLabel = nil
+    }
+
+    /// Keeps confirmed count for pause/camera switch; clears half rep, baseline and filters.
+    mutating func cancelPendingRepPreservingCount() {
+        resetTrackingState()
+        pullUpV2.cancelPendingRep()
+        lastMovement = nil
+        lastPullUpStep = nil
+    }
+
+    private mutating func resetTrackingState() {
         phase = .lockout
         cycleStartedAt = nil
         sawDepth = false
-        home = [:]
-        leftHome = false
+        lastHipSample = nil
+        baselines = [:]
+        activeChannel = nil
+        activeDirection = 0
+        lockedChannel = nil
+        lockedDirection = nil
+        startValue = 0
+        extremeValue = 0
+        peakReturn = 0
+        peakReturnReachedAt = nil
+        channelMissingSince = nil
     }
 
     mutating func observe(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date, resting: Bool = false) -> CoachingRepObservation {
@@ -1317,140 +1413,419 @@ struct CoachingRepCounter: Sendable {
         guard movement.countsCameraReps, frame.personCount == 1 else {
             return CoachingRepObservation(count: count, signal: .lost, phase: phase)
         }
-        updateVisibleCycle(movement: movement, frame: frame, now: now)
+        if let lastMovement, lastMovement != movement {
+            resetTrackingState()
+        }
+        lastMovement = movement
+        updateWave(movement: movement, frame: frame, now: now)
         let seated = isSeated(frame)
         // A squat or hinge held at the bottom also bends the hips and knees.
         // Only call that seated rest after the lifter has stood back up.
         if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated, phase: phase) }
-        return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working, phase: phase)
+        // The internal phase tracks departure and return. A bottom-start
+        // press departs upwards, so the audible instruction must flip too.
+        var reportedPhase = phase
+        if movement == .press, activeChannel == .elbowAngle, activeDirection > 0 {
+            reportedPhase = phase == .descending ? .ascending : .descending
+        }
+        return CoachingRepObservation(count: count, signal: phase == .lockout ? .lockout : .working, phase: reportedPhase)
     }
 
-    /// Joints that describe this movement. Missing ones are skipped; the rest can finish a rep.
-    private static func relevantJoints(_ movement: CoachingMovement) -> [CoachingJoint] {
-        switch movement {
-        case .squat, .lunge, .hinge:
-            return [.leftHip, .rightHip, .leftKnee, .rightKnee, .leftAnkle, .rightAnkle]
-        case .press, .curl, .row:
-            return [.leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .leftWrist, .rightWrist]
-        case .other:
-            return []
+    /// Routes by stable exercise ID when V2 is enabled; otherwise keeps the legacy path unchanged.
+    mutating func observe(
+        exerciseID: String,
+        movement: CoachingMovement,
+        frame: CoachingPoseFrame,
+        now: Date,
+        monotonicTime: TimeInterval,
+        frameSeq: Int = 0,
+        framePTS: TimeInterval? = nil,
+        facing: CoachingCameraFacing = .front,
+        cameraStable: Bool? = nil,
+        up: CGPoint? = nil,
+        v2Enabled: Bool,
+        sessionID: String = "session",
+        setID: String = "set",
+        resting: Bool = false
+    ) -> CoachingRepObservation {
+        let route = CoachingExerciseRoute.resolve(exerciseID: exerciseID, movement: movement, v2Enabled: v2Enabled)
+        let routeLabel = route.label
+        lastExerciseRouteLabel = routeLabel
+        if activeRouteLabel != routeLabel || v2ExerciseID != exerciseID {
+            resetTrackingState()
+            resetActivePullUpState()
+            if case .pullUpV2 = route {
+                v2BaseCount = count
+                v2ExerciseID = exerciseID
+            } else if case .unsupportedVariant = route {
+                v2BaseCount = count
+                v2ExerciseID = exerciseID
+            } else {
+                v2BaseCount = 0
+                v2ExerciseID = exerciseID
+            }
+            activeRouteLabel = routeLabel
+        }
+        if resting {
+            resetTrackingState()
+            pullUpV2.reset()
+            lastPullUpStep = nil
+            return CoachingRepObservation(count: count, signal: .seated, phase: .lockout)
+        }
+        switch route {
+        case .legacy:
+            lastPullUpStep = nil
+            return observe(movement: movement, frame: frame, now: now)
+        case .unsupportedVariant(_):
+            pullUpV2.reset()
+            var record = CoachingTraceRecord()
+            record.kind = "route"
+            record.profile = PullUpCountingConfig.version
+            record.exerciseID = exerciseID
+            record.setID = setID
+            record.route = routeLabel
+            record.rejectReason = PullUpRejectReason.unsupportedVariant.rawValue
+            record.monotonicTime = monotonicTime
+            lastPullUpStep = PullUpStepResult(
+                count: 0, stateBefore: .seek, stateAfter: .seek, features: nil,
+                rejectReason: .unsupportedVariant, repEvent: nil, readyEvent: false, trace: record)
+            return CoachingRepObservation(count: count, signal: .lockout, phase: .lockout)
+        case .pullUpV2:
+            let step = pullUpV2.observe(
+                frame, at: monotonicTime, frameSeq: frameSeq, framePTS: framePTS,
+                exerciseID: exerciseID, sessionID: sessionID, setID: setID,
+                facing: facing, cameraStable: cameraStable, up: up)
+            lastPullUpStep = step
+            count = v2BaseCount + step.count
+            let phase: CoachingRepPhase
+            let signal: CoachingRestSignal
+            switch step.stateAfter {
+            case .up, .top:
+                phase = .descending
+                signal = .working
+            case .down:
+                phase = .ascending
+                signal = .working
+            case .ready, .seek:
+                phase = .lockout
+                if step.rejectReason == .personLost || step.rejectReason == .multiplePeople {
+                    signal = .lost
+                } else {
+                    signal = .lockout
+                }
+            }
+            return CoachingRepObservation(count: count, signal: signal, phase: phase)
         }
     }
 
-    private mutating func updateVisibleCycle(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) {
-        let visible = Self.relevantJoints(movement).filter { joint in
-            guard let point = frame.joints[joint], point.confidence >= minimumConfidence else { return false }
-            return point.x >= -0.05 && point.x <= 1.05 && point.y >= -0.05 && point.y <= 1.05
+    private mutating func resetActivePullUpState() {
+        pullUpV2.reset()
+        lastPullUpStep = nil
+    }
+
+    private mutating func updateWave(movement: CoachingMovement, frame: CoachingPoseFrame, now: Date) {
+        let candidates = metricCandidates(for: movement, frame: frame)
+        // A cut or a change of tracked person can move the hips across the
+        // frame in one sample. Never join the two sides into one squat.
+        if movement == .squat, let hip = candidates.first(where: { $0.channel == .hipY }) {
+            if let previous = lastHipSample, now.timeIntervalSince(previous.time) < 0.3,
+               abs(previous.value - hip.value) > 0.45 {
+                resetTrackingState()
+                seedBaselines(from: candidates)
+            }
+            lastHipSample = (hip.value, now)
         }
-        guard !visible.isEmpty else { return }
-        if home.isEmpty {
-            for joint in visible { home[joint] = frame.joints[joint] }
+        if let channel = activeChannel {
+            guard let sample = candidates.first(where: { $0.channel == channel }) else {
+                if channelMissingSince == nil { channelMissingSince = now }
+                if let missing = channelMissingSince, now.timeIntervalSince(missing) >= channelMissingGrace {
+                    resetTrackingState()
+                    seedBaselines(from: candidates)
+                }
+                return
+            }
+            channelMissingSince = nil
+            advanceActive(sample: sample, now: now)
             return
         }
-        guard let travel = travel(of: visible, in: frame) else { return }
-        if !leftHome {
-            guard travel >= departDistance else { return }
-            leftHome = true
-            phase = .descending
+        channelMissingSince = nil
+        guard !candidates.isEmpty else { return }
+
+        // Don't start a second cycle on another joint during the same return.
+        // A missing channel still allows another visible joint to take over.
+        let hasLock = candidates.contains { $0.channel == lockedChannel && $0.fixedDirection == nil }
+        var chosen: (sample: MetricSample, base: Double, strength: Double)?
+        for sample in candidates where !hasLock || sample.channel == lockedChannel {
+            guard let base = baselines[sample.channel] else {
+                baselines[sample.channel] = sample.value
+                continue
+            }
+            // An initial mid-press is not a full cycle. Anchor at the first
+            // flexed or extended endpoint, allowing either starting position.
+            if movement == .press, sample.channel == .elbowAngle, lockedChannel == nil,
+               base > 0.35, base < 0.80 {
+                baselines[sample.channel] = sample.value
+                continue
+            }
+            // A raised free leg can stay flexed through a single-leg squat.
+            if movement == .squat, sample.channel == .kneeAngle, base < 0.70,
+               candidates.contains(where: { $0.channel == .hipY }) {
+                baselines[sample.channel] = max(base, sample.value)
+                continue
+            }
+            let delta = sample.value - base
+            var expectedDir = sample.fixedDirection ?? (sample.channel == lockedChannel ? lockedDirection : nil)
+            if movement == .press, sample.channel == .elbowAngle, expectedDir == nil {
+                expectedDir = base <= 0.35 ? 1 : -1
+            }
+            if let dir = expectedDir {
+                if delta * dir < 0 {
+                    // Continuing back toward lockout extends the baseline instead of starting a reverse rep.
+                    baselines[sample.channel] = sample.value
+                    continue
+                }
+                guard delta * dir >= sample.departThreshold else { continue }
+            } else {
+                guard abs(delta) >= sample.departThreshold else { continue }
+            }
+            let ratio = abs(delta) / sample.departThreshold
+            let strength = ratio + (sample.channel == lockedChannel ? 0.5 : 0)
+            if chosen == nil || strength > chosen!.strength {
+                chosen = (sample, base, strength)
+            }
+        }
+
+        if let win = chosen {
+            activeChannel = win.sample.channel
+            activeDirection = win.sample.value >= win.base ? 1 : -1
+            startValue = win.base
+            extremeValue = win.sample.value
+            peakReturn = win.sample.value
+            peakReturnReachedAt = nil
             cycleStartedAt = now
             sawDepth = true
+            phase = .descending
+        }
+    }
+
+    private mutating func advanceActive(sample: MetricSample, now: Date) {
+        let v = sample.value
+        let dir = activeDirection
+        let excursion = (extremeValue - startValue) * dir
+        let reversal = (v - extremeValue) * (-dir)
+
+        if (v - peakReturn) * (-dir) > 0 {
+            peakReturn = v
+            peakReturnReachedAt = now
+        }
+        let bestReversal = (peakReturn - extremeValue) * (-dir)
+
+        // Condition 1: returned at least `returnFraction` of excursion back toward start.
+        if reversal >= sample.minReversal && reversal >= excursion * returnFraction {
+            completeCycle(channel: sample.channel, direction: dir, landing: v, now: now)
             return
         }
-        phase = .descending
-        guard travel <= returnDistance else { return }
+
+        // Condition 2: after a walk-in offset, reversed clearly and then turned around into the next rep.
+        let dropFromPeakReturn = (peakReturn - v) * (-dir)
+        // A small bounce near the bottom is still part of this rep.
+        if bestReversal >= max(sample.minReversal, excursion * 0.5),
+           dropFromPeakReturn >= sample.turnaroundTolerance {
+            if let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
+                count += 1
+                lockedChannel = sample.channel
+                lockedDirection = dir
+            }
+            baselines = [sample.channel: peakReturn]
+            startValue = peakReturn
+            extremeValue = v
+            peakReturn = v
+            peakReturnReachedAt = nil
+            cycleStartedAt = now
+            sawDepth = true
+            phase = .descending
+            return
+        }
+
+        // Condition 3: returned clearly toward top and paused there (single rep after a walk-in shift).
+        if phase == .ascending,
+           reversal >= sample.minReversal,
+           dropFromPeakReturn <= sample.turnaroundTolerance,
+           let reachedAt = peakReturnReachedAt,
+           now.timeIntervalSince(reachedAt) >= plateauFinishDelay {
+            completeCycle(channel: sample.channel, direction: dir, landing: peakReturn, now: now)
+            return
+        }
+
+        if (v - extremeValue) * dir > 0 {
+            extremeValue = v
+            peakReturn = v
+            peakReturnReachedAt = nil
+            phase = .descending
+        } else if reversal >= sample.minReversal {
+            if peakReturnReachedAt == nil { peakReturnReachedAt = now }
+            phase = .ascending
+        } else {
+            phase = .descending
+        }
+    }
+
+    private mutating func completeCycle(channel: MetricChannel, direction: Double, landing: Double, now: Date) {
         if let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
             count += 1
+            lockedChannel = channel
+            lockedDirection = direction
         }
-        leftHome = false
+        activeChannel = nil
+        activeDirection = 0
+        startValue = 0
+        extremeValue = 0
+        peakReturn = 0
+        peakReturnReachedAt = nil
+        cycleStartedAt = nil
         sawDepth = false
         phase = .lockout
-        cycleStartedAt = nil
-        home = [:]
-        for joint in visible { home[joint] = frame.joints[joint] }
+        baselines = [channel: landing]
     }
 
-    private func travel(of joints: [CoachingJoint], in frame: CoachingPoseFrame) -> Double? {
-        var total = 0.0
-        var samples = 0
-        for joint in joints {
-            guard let origin = home[joint], let point = frame.joints[joint] else { continue }
-            let dx = point.x - origin.x
-            let dy = point.y - origin.y
-            total = max(total, (dx * dx + dy * dy).squareRoot())
-            samples += 1
-        }
-        guard samples > 0 else { return nil }
-        return total
-    }
-
-    private mutating func updateSquat(_ frame: CoachingPoseFrame, now: Date) {
-        guard let angle = bilateralKnee(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 145, isDepth: angle < 140, now: now)
-    }
-
-    private mutating func updateLunge(_ frame: CoachingPoseFrame, now: Date) {
-        guard let left = kneeAngle(frame, side: .left), let right = kneeAngle(frame, side: .right) else { return }
-        // Both knees bending together is a squat, not two walking-lunge steps.
-        guard abs(left - right) > 8 else { return }
-        let front = min(left, right)
-        cycle(isLockout: front >= 145, isDescending: front < 145, isDepth: front < 140, now: now)
-    }
-
-    private mutating func updatePress(_ frame: CoachingPoseFrame, now: Date) {
-        guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 150, isDescending: angle < 145, isDepth: angle < 140, now: now)
-    }
-
-    private mutating func updateCurl(_ frame: CoachingPoseFrame, now: Date) {
-        guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 130, now: now)
-    }
-
-    /// A row is an elbow bend with the same depth gate as a curl. Shoulders stay readable.
-    private mutating func updateRow(_ frame: CoachingPoseFrame, now: Date) {
-        guard let angle = bilateralElbow(frame) else { return }
-        cycle(isLockout: angle >= 145, isDescending: angle < 130, isDepth: angle < 130, now: now)
-    }
-
-    private mutating func updateHinge(_ frame: CoachingPoseFrame, now: Date) {
-        guard let knee = bilateralKnee(frame), let hip = bilateralHip(frame) else { return }
-        // Knees have to stay relatively straight or this is a squat, not a hinge.
-        guard knee > 140 else { return }
-        cycle(isLockout: hip >= 145, isDescending: hip < 145, isDepth: hip < 140, now: now)
-    }
-
-    private mutating func cycle(isLockout: Bool, isDescending: Bool, isDepth: Bool, now: Date) {
-        switch phase {
-        case .lockout:
-            if isDescending {
-                phase = .descending
-                cycleStartedAt = now
-                sawDepth = isDepth
-            }
-        case .descending:
-            if isDepth { sawDepth = true }
-            if isLockout {
-                finish(now: now)
-            } else if sawDepth && !isDepth {
-                phase = .ascending
-            }
-        case .ascending:
-            if isDepth {
-                sawDepth = true
-                phase = .descending
-            } else if isLockout {
-                finish(now: now)
-            }
+    private mutating func seedBaselines(from candidates: [MetricSample]) {
+        for sample in candidates {
+            baselines[sample.channel] = sample.value
         }
     }
 
-    private mutating func finish(now: Date) {
-        if sawDepth, let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
-            count += 1
+    private func metricCandidates(for movement: CoachingMovement, frame: CoachingPoseFrame) -> [MetricSample] {
+        let angleDepart = 22.0 / 180.0
+        let angleMinReversal = 18.0 / 180.0
+        let angleTurnaround = 10.0 / 180.0
+        let posDepart = 0.06
+        let posMinReversal = 0.045
+        let posTurnaround = 0.025
+
+        var samples: [MetricSample] = []
+        switch movement {
+        case .squat, .lunge:
+            if let knee = bilateralKnee(frame) {
+                samples.append(.init(
+                    channel: .kneeAngle, value: knee / 180.0,
+                    departThreshold: angleDepart, minReversal: angleMinReversal,
+                    turnaroundTolerance: angleTurnaround, fixedDirection: -1))
+            }
+            if let hipY = meanY([.leftHip, .rightHip], in: frame) {
+                samples.append(.init(
+                    channel: .hipY, value: hipY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: -1))
+            }
+        case .curl, .row:
+            if let elbow = bilateralElbow(frame) {
+                samples.append(.init(
+                    channel: .elbowAngle, value: elbow / 180.0,
+                    departThreshold: angleDepart, minReversal: angleMinReversal,
+                    turnaroundTolerance: angleTurnaround, fixedDirection: -1))
+            }
+            if let relY = wristToElbowY(frame) {
+                samples.append(.init(
+                    channel: .wristToElbowY, value: relY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: 1))
+            }
+        case .press:
+            if let elbow = bilateralElbow(frame) {
+                samples.append(.init(
+                    channel: .elbowAngle, value: elbow / 180.0,
+                    departThreshold: angleDepart, minReversal: angleMinReversal,
+                    turnaroundTolerance: angleTurnaround, fixedDirection: nil))
+            } else if let relY = wristToShoulderY(frame) {
+                samples.append(.init(
+                    channel: .wristToShoulderY, value: relY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            } else if let relElbow = wristToElbowY(frame) {
+                samples.append(.init(
+                    channel: .wristToElbowY, value: relElbow,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+        case .hinge:
+            if let hip = bilateralHip(frame) {
+                samples.append(.init(
+                    channel: .hipAngle, value: hip / 180.0,
+                    departThreshold: angleDepart, minReversal: angleMinReversal,
+                    turnaroundTolerance: angleTurnaround, fixedDirection: nil))
+            }
+            if let shoulderY = meanY([.leftShoulder, .rightShoulder], in: frame) {
+                samples.append(.init(
+                    channel: .shoulderY, value: shoulderY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+            if let hipY = meanY([.leftHip, .rightHip], in: frame) {
+                samples.append(.init(
+                    channel: .hipY, value: hipY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+        case .other:
+            if let relY = wristToShoulderY(frame) {
+                samples.append(.init(
+                    channel: .wristToShoulderY, value: relY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+            if let spread = wristSpreadX(frame) {
+                samples.append(.init(
+                    channel: .wristSpreadX, value: spread,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+            if let shoulderY = meanY([.leftShoulder, .rightShoulder], in: frame) {
+                samples.append(.init(
+                    channel: .shoulderY, value: shoulderY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
+            if let hipY = meanY([.leftHip, .rightHip], in: frame) {
+                samples.append(.init(
+                    channel: .hipY, value: hipY,
+                    departThreshold: posDepart, minReversal: posMinReversal,
+                    turnaroundTolerance: posTurnaround, fixedDirection: nil))
+            }
         }
-        phase = .lockout
-        sawDepth = false
-        cycleStartedAt = nil
+        return samples
+    }
+
+    private func meanY(_ joints: [CoachingJoint], in frame: CoachingPoseFrame) -> Double? {
+        let ys = joints.compactMap { joint -> Double? in
+            guard let point = frame.joints[joint], readable(point) else { return nil }
+            return point.y
+        }
+        guard !ys.isEmpty else { return nil }
+        return ys.reduce(0, +) / Double(ys.count)
+    }
+
+    private func wristToElbowY(_ frame: CoachingPoseFrame) -> Double? {
+        let values = [BodySide.left, .right].compactMap { side -> Double? in
+            guard let elbow = frame.joints[side.elbow], readable(elbow),
+                  let wrist = frame.joints[side.wrist], readable(wrist) else { return nil }
+            return wrist.y - elbow.y
+        }
+        return values.max()
+    }
+
+    private func wristToShoulderY(_ frame: CoachingPoseFrame) -> Double? {
+        let values = [BodySide.left, .right].compactMap { side -> Double? in
+            guard let shoulder = frame.joints[side.shoulder], readable(shoulder),
+                  let wrist = frame.joints[side.wrist], readable(wrist) else { return nil }
+            return wrist.y - shoulder.y
+        }
+        return values.max()
+    }
+
+    private func wristSpreadX(_ frame: CoachingPoseFrame) -> Double? {
+        guard let left = frame.joints[.leftWrist], readable(left),
+              let right = frame.joints[.rightWrist], readable(right) else { return nil }
+        return abs(left.x - right.x)
     }
 
     private func isSeated(_ frame: CoachingPoseFrame) -> Bool {
@@ -1495,8 +1870,8 @@ struct CoachingRepCounter: Sendable {
     }
 
     private func kneeAngle(_ frame: CoachingPoseFrame, side: BodySide) -> Double? {
-        guard let hip = frame.joints[side.hip], hip.confidence >= minimumConfidence,
-              let knee = frame.joints[side.knee], knee.confidence >= minimumConfidence else { return nil }
+        guard let hip = frame.joints[side.hip], readable(hip),
+              let knee = frame.joints[side.knee], readable(knee) else { return nil }
         if let ankle = frame.joints[side.ankle], readable(ankle) {
             return coachingJointAngle(at: knee, a: hip, b: ankle)
         }
@@ -1566,6 +1941,1651 @@ struct CoachingAutoCompletePolicy: Sendable {
         let elapsed = now.timeIntervalSince(open?.at ?? now)
         return CoachingAutoCompleteDecision(shouldComplete: elapsed >= required, reps: count)
     }
+}
+
+
+// MARK: - Pull-up counting V2
+
+/// Independent feature switch. Off by default; the legacy counter stays untouched when off.
+enum PullUpCountingV2Switch {
+    static let defaultsKey = "cameraPullUpCountingV2Enabled"
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: defaultsKey)
+    }
+}
+
+/// Opt-in local pose trace. The trace keeps only de-identified joint numbers and timestamps.
+enum CoachingDebugTraceSwitch {
+    static let defaultsKey = "cameraCoachingDebugTraceEnabled"
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: defaultsKey)
+    }
+}
+
+/// Stable exercise definition. It is selected by exercise ID and variant, never by display name.
+struct CoachingExerciseDefinition: Equatable, Sendable {
+    enum Family: String, Equatable, Sendable { case pullUp = "pull_up" }
+    enum Support: String, Equatable, Sendable { case fixedOverheadBar = "fixed_overhead_bar" }
+    enum MainMotion: String, Equatable, Sendable { case shoulderAndHipTowardWrist = "shoulder_and_hip_toward_wrist" }
+    enum StartEnd: String, Equatable, Sendable { case extendedHang = "extended_hang" }
+    enum CountMoment: String, Equatable, Sendable { case bottomReturnConfirmed = "bottom_return_confirmed" }
+
+    var exerciseID: String
+    var variantID: String
+    var family: Family
+    var supported: Bool
+    var support: Support
+    var primaryMotion: MainMotion
+    var corroborators: [String]
+    var counterexamples: [String]
+    var startState: StartEnd
+    var endState: StartEnd
+    var countMoment: CountMoment
+    var allowedViews: [String]
+    var unjudgeable: [String]
+}
+
+enum CoachingExerciseDefinitionCatalog {
+    static let pullUpNormal = CoachingExerciseDefinition(
+        exerciseID: "pull_up",
+        variantID: "standard_fixed_bar",
+        family: .pullUp,
+        supported: true,
+        support: .fixedOverheadBar,
+        primaryMotion: .shoulderAndHipTowardWrist,
+        corroborators: [
+            "wrist stays near the fixed bar anchor",
+            "elbow flexion increases from the extended start",
+            "both visible high-quality sides move in phase"
+        ],
+        counterexamples: [
+            "hanging knee raise or leg swing",
+            "scapular shrug without shoulder and hip rise",
+            "pull-down toward the body while the torso stays still",
+            "assisted, kipping, archer, one-arm, weighted or towel variants"
+        ],
+        startState: .extendedHang,
+        endState: .extendedHang,
+        countMoment: .bottomReturnConfirmed,
+        allowedViews: ["front", "rear", "oblique_front", "oblique_rear", "side"],
+        unjudgeable: [
+            "wrist anchor not visible or not fixed",
+            "too little vertical torso projection (extreme low/high camera)",
+            "moving camera without reliable compensation",
+            "person switch or multiple competing people",
+            "elbow and upper arm both unreadable from the start"
+        ])
+
+    static func isPullUpFamily(_ exerciseID: String) -> Bool {
+        exerciseID == "pull_up" || exerciseID.hasPrefix("pull_up_")
+    }
+
+    static func definition(exerciseID: String) -> CoachingExerciseDefinition? {
+        if exerciseID == "pull_up" { return pullUpNormal }
+        guard isPullUpFamily(exerciseID) else { return nil }
+        var definition = pullUpNormal
+        definition.exerciseID = exerciseID
+        definition.variantID = String(exerciseID.dropFirst("pull_up".count).trimmingCharacters(in: CharacterSet(charactersIn: "_")))
+        definition.supported = false
+        return definition
+    }
+}
+
+enum CoachingExerciseRoute: Equatable, Sendable {
+    case legacy(CoachingMovement, knownID: Bool)
+    case pullUpV2(CoachingExerciseDefinition)
+    case unsupportedVariant(CoachingExerciseDefinition)
+
+    static func resolve(exerciseID: String, movement: CoachingMovement, v2Enabled: Bool) -> CoachingExerciseRoute {
+        guard v2Enabled else { return .legacy(movement, knownID: true) }
+        if let definition = CoachingExerciseDefinitionCatalog.definition(exerciseID: exerciseID) {
+            return definition.supported ? .pullUpV2(definition) : .unsupportedVariant(definition)
+        }
+        return .legacy(movement, knownID: false)
+    }
+
+    var label: String {
+        switch self {
+        case .legacy(_, let knownID): return knownID ? "legacy" : "legacy-unknown-id"
+        case .pullUpV2: return "pullup-v2"
+        case .unsupportedVariant: return "unsupported-pullup-variant"
+        }
+    }
+}
+
+enum PullUpState: String, Equatable, Sendable {
+    case seek, ready, up, top, down
+}
+
+enum PullUpRejectReason: String, Equatable, Sendable {
+    case duplicateFrame = "duplicate_frame"
+    case timeWentBackward = "time_went_backward"
+    case personLost = "person_lost"
+    case multiplePeople = "multiple_people"
+    case cameraMoved = "camera_moved"
+    case lowSampleRate = "low_sample_rate"
+    case gapExceeded = "gap_exceeded"
+    case rawJump = "raw_jump"
+    case boneLengthJump = "bone_length_jump"
+    case requiredJointMissing = "required_joint_missing"
+    case elbowInvisibleAtStart = "elbow_invisible_at_start"
+    case elbowUnavailable = "elbow_unavailable"
+    case gravityProjectionShort = "gravity_projection_short"
+    case wristNotFixed = "wrist_not_fixed"
+    case frozenTooLong = "frozen_too_long"
+    case unstableBaseline = "unstable_baseline"
+    case incompleteReturn = "incomplete_return"
+    case topNotReached = "top_not_reached"
+    case inconsistentSides = "inconsistent_sides"
+    case timeout
+    case unsupportedVariant = "unsupported_variant"
+    case unknownExercise = "unknown_exercise"
+    case halfRep = "half_rep"
+    case personChanged = "person_changed"
+}
+
+/// Versioned development defaults. All thresholds are in seconds, degrees and torso lengths.
+struct PullUpCountingConfig: Equatable, Sendable {
+    static let version = "pullup-v2.0.0"
+
+    var minimumConfidence = 0.35
+    var edgeMargin = 0.02
+    var lowPassTau = 0.06
+    var maxGap = 0.25
+    var minSampleRate = 12.0
+    var sampleRateWindow = 1.0
+    var sampleRateMinSpan = 0.5
+    var sampleRateMinSamples = 5
+
+    var readyHold = 0.35
+    var readyMinDS = 0.55
+    var readyMinElbow = 145.0
+    var readyMinStraightness = 0.92
+    var readyMaxJitter = 0.08
+    var readyMaxTorsoRange = 0.08
+    var readyWindowSlack = 0.03
+    var readyMaxBuffer = 0.8
+    var minSegment = 0.12
+    var fallbackMinSegment = 0.10
+    var minVerticalTorsoProjection = 0.45
+
+    var startFloor = 0.12
+    var startSigmaFactor = 4.0
+    var topFloor = 0.42
+    var returnThreshold = 0.08
+    var maxStartThreshold = 0.20
+    var maxBNoise = 0.16
+    var noiseSamples = 36
+    var noiseBlend = 0.15
+
+    var wristLimit = 0.15
+    var wristHardLimit = 0.30
+    var wristStableLimit = 0.10
+    var freezeLimit = 0.15
+
+    var upHold = 0.08
+    var upG = 0.08
+    var upBMin = 0.04
+    var upHMin = 0.03
+    var upSlopeWindow = 0.20
+    var trendWindow = 0.25
+    var trendMinSpan = 0.08
+    var trendDeadzone = 0.02
+
+    var topG = 0.32
+    var topB = 0.25
+    var topH = 0.22
+    var topMaxGH = 0.30
+    var topElbowDelta = 35.0
+    var topFallbackDelta = 30.0
+    var topSupportFraction = 0.85
+
+    var downDropFloor = 0.10
+    var downShoulderDrop = 0.02
+    var returnB = 0.15
+    var returnGH = 0.16
+    var returnElbowDelta = 20.0
+    var returnNearBottom = 0.06
+    var returnWristWindow = 0.25
+    var returnWristLimit = 0.10
+
+    var minCycle = 0.55
+    var attemptTimeout = 12.0
+
+    var jumpWrist = 0.35
+    var jumpTorso = 0.25
+    var jumpOther = 0.35
+    var boneLengthJump = 0.50
+
+    var highQualityConfidence = 0.55
+    var sideConsistencyG = 0.35
+    var sideConsistencyMinG = 0.04
+    var sideConsistencyMinA = 0.06
+    var sideTopFraction = 0.70
+}
+
+struct PullUpFeatures: Equatable, Sendable {
+    var a: Double = 0
+    var b: Double = 0
+    var g: Double = 0
+    var h: Double = 0
+    var w: Double = 0
+    var c: Double? = nil
+    var elbowAngle: Double? = nil
+    var fallbackDelta: Double? = nil
+    var straightness: Double? = nil
+    var scale: Double = 0
+    var side: String = ""
+}
+
+struct PullUpRepEvent: Equatable, Sendable {
+    var sessionID: String
+    var setID: String
+    var attemptID: String
+    var repID: String
+    var count: Int
+    var upTime: TimeInterval
+    var topTime: TimeInterval?
+    var commitTime: TimeInterval
+    var side: String
+
+    var uniqueKey: String { "\(sessionID)|\(setID)|\(attemptID)" }
+}
+
+struct CoachingTraceJoint: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var valid: Bool
+    var confidence: Double
+}
+
+/// One de-identified trace line. Frame, rep, and speech timeline entries share this shape.
+struct CoachingTraceRecord: Codable, Equatable, Sendable {
+    var kind: String?
+    var profile: String?
+    var setID: String?
+    var exerciseID: String?
+    var trackID: String?
+    var frameSeq: Int?
+    var framePTS: Double?
+    var monotonicTime: Double?
+    var camera: String?
+    var side: String?
+    var imageWidth: Double?
+    var imageHeight: Double?
+    var joints: [String: CoachingTraceJoint]?
+    var scale: Double?
+    var features: [String: Double]?
+    var stateBefore: String?
+    var stateAfter: String?
+    var rejectReason: String?
+    var repID: String?
+    var attemptID: String?
+    var countCommitTime: Double?
+    var queuedAt: Double?
+    var speechStartAt: Double?
+    var speechCancelledReason: String?
+    var phrase: String?
+    var count: Int?
+    var ready: Bool?
+    var route: String?
+    var setKey: String?
+
+    init() {}
+}
+
+struct PullUpStepResult: Equatable, Sendable {
+    var count: Int
+    var stateBefore: PullUpState
+    var stateAfter: PullUpState
+    var features: PullUpFeatures?
+    var rejectReason: PullUpRejectReason?
+    var repEvent: PullUpRepEvent?
+    var readyEvent: Bool
+    var trace: CoachingTraceRecord?
+}
+
+/// Serial de-duplication keyed by (sessionID, setID, attemptID).
+struct CoachingRepCommitLedger: Equatable, Sendable {
+    private var accepted: Set<String> = []
+
+    mutating func reset() { accepted.removeAll() }
+
+    mutating func commit(_ event: PullUpRepEvent) -> Bool {
+        accepted.insert(event.uniqueKey).inserted
+    }
+
+    func contains(_ event: PullUpRepEvent) -> Bool {
+        accepted.contains(event.uniqueKey)
+    }
+}
+
+enum CoachingSpeechGateReason: String, Codable, Equatable, Sendable {
+    case duplicateRep = "duplicate_rep"
+    case staleSet = "stale_set"
+    case expired
+    case superseded
+    case muted
+    case notCounted = "not_counted"
+}
+
+struct CoachingSpeechItem: Equatable, Sendable {
+    var sessionID: String
+    var setID: String
+    var attemptID: String
+    var repID: String
+    var count: Int
+    var phrase: String
+    var queuedAt: TimeInterval
+    var startedAt: TimeInterval? = nil
+    var cancelledReason: CoachingSpeechGateReason? = nil
+}
+
+/// Filters old-set, duplicate and expired number speech. It models queue and software start only;
+/// real speaker latency still has to be measured outside the phone.
+struct CoachingNumberSpeechGate: Equatable, Sendable {
+    var maxQueueDelay: TimeInterval = 1.5
+    private var activeSetID: String?
+    private var pending: CoachingSpeechItem?
+    private var active: CoachingSpeechItem?
+    private var spokenKeys: Set<String> = []
+
+    mutating func setActiveSet(sessionID: String, setID: String) -> [CoachingSpeechItem] {
+        let next = "\(sessionID)|\(setID)"
+        guard activeSetID != next else { return [] }
+        var events = cancelPending(.staleSet)
+        events += cancelActive(.staleSet)
+        activeSetID = next
+        spokenKeys.removeAll()
+        return events
+    }
+
+    mutating func offer(
+        sessionID: String, setID: String, attemptID: String, repID: String,
+        count: Int, phrase: String, now: TimeInterval
+    ) -> [CoachingSpeechItem] {
+        var events = setActiveSet(sessionID: sessionID, setID: setID)
+        let key = "\(sessionID)|\(setID)|\(attemptID)"
+        if spokenKeys.contains(key) || pending?.attemptID == attemptID && pending?.setID == setID
+            || active?.attemptID == attemptID && active?.setID == setID {
+            events.append(CoachingSpeechItem(
+                sessionID: sessionID, setID: setID, attemptID: attemptID, repID: repID,
+                count: count, phrase: phrase, queuedAt: now, startedAt: nil, cancelledReason: .duplicateRep))
+            return events
+        }
+        if var old = pending {
+            pending = nil
+            old.cancelledReason = .superseded
+            events.append(old)
+        }
+        let item = CoachingSpeechItem(
+            sessionID: sessionID, setID: setID, attemptID: attemptID, repID: repID,
+            count: count, phrase: phrase, queuedAt: now, startedAt: nil, cancelledReason: nil)
+        pending = item
+        events.append(item)
+        return events
+    }
+
+    mutating func takeReady(now: TimeInterval) -> (item: CoachingSpeechItem?, events: [CoachingSpeechItem]) {
+        guard var item = pending else { return (nil, []) }
+        pending = nil
+        guard now - item.queuedAt <= maxQueueDelay else {
+            item.cancelledReason = .expired
+            return (nil, [item])
+        }
+        var events: [CoachingSpeechItem] = []
+        if let previous = active {
+            active = nil
+            var cancelled = previous
+            cancelled.cancelledReason = .superseded
+            events.append(cancelled)
+        }
+        item.startedAt = now
+        active = item
+        spokenKeys.insert("\(item.sessionID)|\(item.setID)|\(item.attemptID)")
+        events.append(item)
+        return (item, events)
+    }
+
+    mutating func consumeWithoutSpeech(reason: CoachingSpeechGateReason) -> [CoachingSpeechItem] {
+        guard var item = pending else { return [] }
+        pending = nil
+        item.cancelledReason = reason
+        return [item]
+    }
+
+    mutating func cancelPending(_ reason: CoachingSpeechGateReason) -> [CoachingSpeechItem] {
+        guard var item = pending else { return [] }
+        pending = nil
+        item.cancelledReason = reason
+        return [item]
+    }
+
+    mutating func cancelActive(_ reason: CoachingSpeechGateReason) -> [CoachingSpeechItem] {
+        guard var item = active else { return [] }
+        active = nil
+        item.cancelledReason = reason
+        return [item]
+    }
+
+    mutating func reset(reason: CoachingSpeechGateReason = .staleSet) -> [CoachingSpeechItem] {
+        var events = cancelPending(reason)
+        events += cancelActive(reason)
+        activeSetID = nil
+        spokenKeys.removeAll()
+        return events
+    }
+}
+
+/// Writes opt-in de-identified trace lines locally. Never contains images, names or video files.
+final class CoachingTraceFile: @unchecked Sendable {
+    static let shared = CoachingTraceFile()
+    private let queue = DispatchQueue(label: "maso.camera-coaching.trace")
+    private let encoder = JSONEncoder()
+
+    var fileURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("masso-camera-trace.jsonl")
+    }
+
+    func append(_ record: CoachingTraceRecord) {
+        guard CoachingDebugTraceSwitch.isEnabled() else { return }
+        guard let data = try? encoder.encode(record), let line = String(data: data, encoding: .utf8) else { return }
+        queue.async { [fileURL] in
+            let lineData = Data((line + "\n").utf8)
+            if FileManager.default.fileExists(atPath: fileURL.path),
+               let handle = try? FileHandle(forWritingTo: fileURL) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: lineData)
+                try? handle.close()
+            } else {
+                try? lineData.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+}
+
+/// Pure, deterministic pull-up rep counter shared by live capture, offline replay and tests.
+struct PullUpRepCounterV2: Sendable {
+    var config = PullUpCountingConfig()
+    private(set) var count = 0
+    private(set) var state: PullUpState = .seek
+
+    private enum ElbowMode: String, Sendable { case elbow, fallback }
+    private enum PullUpSide: String, Sendable {
+        case left, right
+        var shoulder: CoachingJoint { self == .left ? .leftShoulder : .rightShoulder }
+        var elbow: CoachingJoint { self == .left ? .leftElbow : .rightElbow }
+        var wrist: CoachingJoint { self == .left ? .leftWrist : .rightWrist }
+        var hip: CoachingJoint { self == .left ? .leftHip : .rightHip }
+        var other: PullUpSide { self == .left ? .right : .left }
+    }
+
+    private struct SideSnapshot: Sendable {
+        var side: PullUpSide
+        var wrist: CGPoint
+        var elbow: CGPoint?
+        var shoulder: CGPoint
+        var hip: CGPoint
+        var L: Double
+        var dS: Double
+        var dH: Double
+        var verticalProjection: Double
+        var elbowAngle: Double?
+        var straightness: Double?
+        var upperTorsoAngle: Double?
+        var meanConfidence: Double
+        var elbowMode: ElbowMode?
+    }
+
+    private struct ReadyObservation: Sendable {
+        var time: TimeInterval
+        var snapshot: SideSnapshot
+        var confidence: Double
+    }
+
+    private struct PullUpBaseline: Sendable {
+        var side: PullUpSide
+        var L: Double
+        var dS0: Double
+        var dH0: Double
+        var W0: CGPoint
+        var S0: CGPoint
+        var H0: CGPoint
+        var E0: CGPoint?
+        var angle0: Double?
+        var fallbackAngle0: Double?
+        var elbowMode: ElbowMode
+        var sigmaA: Double
+        var sigmaB: Double
+        var A: Double
+        var P: Double
+    }
+
+    private struct TimedFeatures: Sendable {
+        var time: TimeInterval
+        var features: PullUpFeatures
+    }
+
+    private struct PreviousValid: Sendable {
+        var state: PullUpState
+        var item: TimedFeatures
+    }
+
+    private struct Attempt: Sendable {
+        var attemptID: String
+        var serial: Int
+        var startTime: TimeInterval
+        var topTime: TimeInterval?
+        var peakA: Double
+        var peakG: Double
+        var peakH: Double
+        var peakB: Double
+        var peakAt: TimeInterval
+        var downStartedAt: TimeInterval?
+        var valleyA: Double
+        var valleyAt: TimeInterval
+        var reTopCount: Int = 0
+    }
+
+    private var lastSubmitTime: TimeInterval?
+    private var lastValidTime: TimeInterval?
+    private var lastRawByJoint: [CoachingJoint: (point: CGPoint, time: TimeInterval)] = [:]
+    private var lastBoneLength: [String: (length: Double, time: TimeInterval)] = [:]
+    private var filtered: [CoachingJoint: CGPoint] = [:]
+    private var lastFilterTime: [CoachingJoint: TimeInterval] = [:]
+    private var rawPixels: [CoachingJoint: CGPoint] = [:]
+    private var rawConfidence: [CoachingJoint: Double] = [:]
+    private var validMask: [CoachingJoint: Bool] = [:]
+    private var currentUpVector = CGPoint(x: 0, y: 1)
+    private var scaleEstimate: Double = 0
+    private var torsoMid: (point: CGPoint, length: Double, time: TimeInterval)?
+    private var validFrameTimes: [TimeInterval] = []
+
+    private var readyTrackers: [PullUpSide: [ReadyObservation]] = [:]
+    private var baseline: PullUpBaseline?
+    private var secondaryBaseline: PullUpBaseline?
+    private var noiseA: [Double] = []
+    private var noiseB: [Double] = []
+    private var featuresHistory: [TimedFeatures] = []
+    private var previousValid: PreviousValid?
+    private var upQualifyStart: TimeInterval?
+    private var upQualifyCount = 0
+    private var freezeStart: TimeInterval?
+    private var frozenReason: PullUpRejectReason?
+    private var attempt: Attempt?
+    private var attemptSerial = 0
+    private var lastRejectReason: PullUpRejectReason?
+
+    mutating func reset() {
+        count = 0
+        state = .seek
+        lastSubmitTime = nil
+        lastRejectReason = nil
+        resetTracking(clearIdentity: true)
+        rawPixels.removeAll()
+        rawConfidence.removeAll()
+        validMask.removeAll()
+    }
+
+    /// Clears half rep, calibration and expired candidate state while keeping confirmed counts.
+    mutating func cancelPendingRep() {
+        state = .seek
+        lastRejectReason = nil
+        resetTracking(clearIdentity: true)
+    }
+
+    private mutating func resetTracking(clearIdentity: Bool) {
+        lastValidTime = nil
+        lastRawByJoint.removeAll()
+        lastBoneLength.removeAll()
+        filtered.removeAll()
+        lastFilterTime.removeAll()
+        currentUpVector = CGPoint(x: 0, y: 1)
+        scaleEstimate = 0
+        torsoMid = nil
+        validFrameTimes.removeAll()
+        readyTrackers.removeAll()
+        baseline = nil
+        secondaryBaseline = nil
+        noiseA.removeAll()
+        noiseB.removeAll()
+        featuresHistory.removeAll()
+        previousValid = nil
+        upQualifyStart = nil
+        upQualifyCount = 0
+        freezeStart = nil
+        frozenReason = nil
+        attempt = nil
+        if clearIdentity { }
+    }
+
+    private mutating func cancelToSeek(reason: PullUpRejectReason) {
+        state = .seek
+        lastRejectReason = reason
+        resetTracking(clearIdentity: true)
+        validFrameTimes.removeAll()
+        lastValidTime = nil
+    }
+
+    mutating func observe(
+        _ frame: CoachingPoseFrame,
+        at time: TimeInterval,
+        frameSeq: Int = 0,
+        framePTS: TimeInterval? = nil,
+        exerciseID: String = "pull_up",
+        sessionID: String = "session",
+        setID: String = "set",
+        facing: CoachingCameraFacing = .front,
+        cameraStable: Bool? = nil,
+        up: CGPoint? = nil
+    ) -> PullUpStepResult {
+        let stateBefore = state
+        let upVector = normalized(up ?? CGPoint(x: 0, y: 1)) ?? CGPoint(x: 0, y: 1)
+        currentUpVector = upVector
+
+        // Convert normalized Vision coordinates into the upright, uncropped pixel space first.
+        let width = frame.imageSize?.width ?? 0
+        let height = frame.imageSize?.height ?? 0
+        let hasSize = width > 1 && height > 1
+        rawPixels.removeAll(keepingCapacity: true)
+        rawConfidence.removeAll(keepingCapacity: true)
+        validMask.removeAll(keepingCapacity: true)
+        for joint in CoachingJoint.allCases {
+            guard let point = frame.joints[joint] else { validMask[joint] = false; continue }
+            let pixels = CGPoint(
+                x: point.x * (hasSize ? width : 1),
+                y: point.y * (hasSize ? height : 1))
+            rawPixels[joint] = pixels
+            rawConfidence[joint] = point.confidence
+            validMask[joint] = point.confidence >= config.minimumConfidence
+                && point.x >= config.edgeMargin && point.x <= 1 - config.edgeMargin
+                && point.y >= config.edgeMargin && point.y <= 1 - config.edgeMargin
+        }
+
+        func finish(
+            reason: PullUpRejectReason?,
+            features: PullUpFeatures? = nil,
+            repEvent: PullUpRepEvent? = nil,
+            ready: Bool = false
+        ) -> PullUpStepResult {
+            let record = makeTraceRecord(
+                stateBefore: stateBefore, features: features, reason: reason, repEvent: repEvent,
+                ready: ready, frame: frame, time: time, frameSeq: frameSeq, framePTS: framePTS,
+                exerciseID: exerciseID, sessionID: sessionID, setID: setID, facing: facing)
+            return PullUpStepResult(
+                count: count, stateBefore: stateBefore, stateAfter: state,
+                features: features, rejectReason: reason, repEvent: repEvent,
+                readyEvent: ready, trace: record)
+        }
+
+        if let last = lastSubmitTime {
+            if abs(time - last) <= 0.0000001 {
+                return finish(reason: .duplicateFrame)
+            }
+            if time < last {
+                cancelToSeek(reason: .timeWentBackward)
+                lastSubmitTime = time
+                return finish(reason: .timeWentBackward)
+            }
+        }
+        lastSubmitTime = time
+
+        guard frame.personCount == 1 else {
+            cancelToSeek(reason: frame.personCount > 1 ? .multiplePeople : .personLost)
+            return finish(reason: frame.personCount > 1 ? .multiplePeople : .personLost)
+        }
+        if cameraStable == false {
+            cancelToSeek(reason: .cameraMoved)
+            return finish(reason: .cameraMoved)
+        }
+        lastRejectReason = nil
+
+        // Effective sample rate over a trailing one-second window. Low-rate streams do not count.
+        validFrameTimes.append(time)
+        if let first = validFrameTimes.first, time - first > config.sampleRateWindow {
+            validFrameTimes.removeAll { $0 < time - config.sampleRateWindow }
+        }
+        if let first = validFrameTimes.first, validFrameTimes.count >= config.sampleRateMinSamples,
+           time - first >= config.sampleRateMinSpan {
+            let rate = Double(validFrameTimes.count - 1) / max(time - first, 0.0001)
+            if rate < config.minSampleRate {
+                if state != .seek || baseline != nil {
+                    cancelToSeek(reason: .lowSampleRate)
+                } else {
+                    readyTrackers.removeAll()
+                    lastRejectReason = .lowSampleRate
+                }
+                return finish(reason: .lowSampleRate, features: nil)
+            }
+        }
+
+        // A gap longer than 250 ms invalidates the half rep and starts a new search.
+        if let lastValid = lastValidTime, time - lastValid > config.maxGap {
+            cancelToSeek(reason: .gapExceeded)
+            lastValidTime = time
+            return finish(reason: .gapExceeded)
+        }
+
+        // Raw jump and bone-length checks happen before the low-pass filter.
+        var effectiveValid = validMask
+        var rawJumpFound = false
+        var boneJumpFound = false
+        if scaleEstimate > 1 {
+            for (joint, raw) in rawPixels where validMask[joint] == true {
+                guard let previous = lastRawByJoint[joint], time - previous.time <= config.maxGap else { continue }
+                let limitRatio: Double
+                switch joint {
+                case .leftWrist, .rightWrist, .leftElbow, .rightElbow: limitRatio = config.jumpWrist
+                case .leftShoulder, .rightShoulder, .leftHip, .rightHip: limitRatio = config.jumpTorso
+                default: limitRatio = config.jumpOther
+                }
+                if distance(raw, previous.point) / scaleEstimate > limitRatio {
+                    effectiveValid[joint] = false
+                    rawJumpFound = true
+                }
+            }
+        }
+        for side in [PullUpSide.left, .right] {
+            guard effectiveValid[side.shoulder] == true, effectiveValid[side.elbow] == true,
+                  effectiveValid[side.wrist] == true,
+                  let shoulder = rawPixels[side.shoulder], let elbow = rawPixels[side.elbow],
+                  let wrist = rawPixels[side.wrist] else { continue }
+            let bones: [(String, Double)] = [
+                ("\(side.rawValue)-upper", distance(shoulder, elbow)),
+                ("\(side.rawValue)-forearm", distance(elbow, wrist))
+            ]
+            for (name, length) in bones {
+                guard let previous = lastBoneLength[name], time - previous.time <= config.maxGap, previous.length > 1 else { continue }
+                if abs(length - previous.length) / previous.length > config.boneLengthJump {
+                    effectiveValid[side.elbow] = false
+                    boneJumpFound = true
+                }
+            }
+            if let previous = lastBoneLength["\(side.rawValue)-torso"], time - previous.time <= config.maxGap, previous.length > 1 {
+                let current = distance(shoulder, rawPixels[side.hip] ?? shoulder)
+                if abs(current - previous.length) / previous.length > config.boneLengthJump {
+                    effectiveValid[side.shoulder] = false
+                    effectiveValid[side.hip] = false
+                    boneJumpFound = true
+                }
+            }
+        }
+        if !rawJumpFound && !boneJumpFound {
+            // Update raw joint history only for valid joints, so one spike cannot poison the next frame.
+            for (joint, raw) in rawPixels where effectiveValid[joint] == true {
+                lastRawByJoint[joint] = (raw, time)
+            }
+            for side in [PullUpSide.left,.right] {
+                if effectiveValid[side.shoulder] == true, effectiveValid[side.elbow] == true,
+                   let s = rawPixels[side.shoulder], let e = rawPixels[side.elbow] {
+                    lastBoneLength["\(side.rawValue)-upper"] = (distance(s, e), time)
+                }
+                if effectiveValid[side.elbow] == true, effectiveValid[side.wrist] == true,
+                   let e = rawPixels[side.elbow], let w = rawPixels[side.wrist] {
+                    lastBoneLength["\(side.rawValue)-forearm"] = (distance(e, w), time)
+                }
+                if effectiveValid[side.shoulder] == true, effectiveValid[side.hip] == true,
+                   let s = rawPixels[side.shoulder], let h = rawPixels[side.hip] {
+                    lastBoneLength["\(side.rawValue)-torso"] = (distance(s, h), time)
+                }
+            }
+        }
+        // Raw coordinate snapshot for the trace should show which joints survived quality checks.
+        for joint in CoachingJoint.allCases where effectiveValid[joint] != true {
+            validMask[joint] = false
+        }
+
+        // Causal low-pass filter, alpha = 1 - exp(-dt / 0.06); short missing points stay frozen.
+        for (joint, raw) in rawPixels where effectiveValid[joint] == true {
+            if let previous = filtered[joint], let lastAt = lastFilterTime[joint], time - lastAt <= config.maxGap {
+                let dt = max(0, time - lastAt)
+                let alpha = 1 - exp(-dt / config.lowPassTau)
+                filtered[joint] = CGPoint(
+                    x: previous.x + alpha * (raw.x - previous.x),
+                    y: previous.y + alpha * (raw.y - previous.y))
+            } else {
+                filtered[joint] = raw
+            }
+            lastFilterTime[joint] = time
+        }
+
+        // Person switch / frame-level move: compare raw torso midpoints and torso length.
+        if let rawLeftS = rawPixels[.leftShoulder], let rawRightS = rawPixels[.rightShoulder],
+           let rawLeftH = rawPixels[.leftHip], let rawRightH = rawPixels[.rightHip],
+           effectiveValid[.leftShoulder] == true, effectiveValid[.rightShoulder] == true,
+           effectiveValid[.leftHip] == true, effectiveValid[.rightHip] == true {
+            let shoulderMid = CGPoint(x: (rawLeftS.x + rawRightS.x) / 2, y: (rawLeftS.y + rawRightS.y) / 2)
+            let hipMid = CGPoint(x: (rawLeftH.x + rawRightH.x) / 2, y: (rawLeftH.y + rawRightH.y) / 2)
+            let mid = CGPoint(x: (shoulderMid.x + hipMid.x) / 2, y: (shoulderMid.y + hipMid.y) / 2)
+            let length = distance(rawLeftS, rawLeftH) + distance(rawRightS, rawRightH)
+            let torso = length / 2
+            if torso > 1 {
+                if scaleEstimate <= 1 { scaleEstimate = torso }
+                if let previous = torsoMid, time - previous.time <= config.maxGap {
+                    // Pull-up moves the body vertically; only a horizontal swap or large scale change is a person switch.
+                    let shift = abs(Double(mid.x - previous.point.x)) / max(scaleEstimate, 1)
+                    let lengthRatio = torso / max(previous.length, 1)
+                    if shift > 0.30 || lengthRatio > 1.40 || lengthRatio < 0.70 {
+                        cancelToSeek(reason: .personChanged)
+                        return finish(reason: .personChanged)
+                    }
+                }
+                torsoMid = (mid, torso, time)
+            }
+        }
+
+        // Identity check: a frame where one side is readable is enough to keep seeking.
+        let effectiveReason: PullUpRejectReason? = rawJumpFound ? .rawJump : (boneJumpFound ? .boneLengthJump : nil)
+        if let effectiveReason {
+            return handleFreezeOrCancel(reason: effectiveReason, time: time, stateBefore: stateBefore,
+                                        frame: frame, frameSeq: frameSeq, framePTS: framePTS,
+                                        exerciseID: exerciseID, sessionID: sessionID, setID: setID,
+                                        facing: facing, upVector: upVector)
+        }
+        lastValidTime = time
+
+        // Build side snapshots from filtered points.
+        let snapshots = sideSnapshots(effectiveValid: effectiveValid, upVector: upVector)
+        let lockedSide = baseline?.side
+        let primarySnapshot = lockedSide.flatMap { snapshots[$0] }
+        let secondarySnapshot = secondaryBaseline.flatMap { snapshots[$0.side] }
+
+        // Extreme camera angle / insufficient vertical projection stops judging.
+        if let primarySnapshot, primarySnapshot.verticalProjection < config.minVerticalTorsoProjection {
+            cancelToSeek(reason: .gravityProjectionShort)
+            return finish(reason: .gravityProjectionShort)
+        }
+
+        if baseline == nil {
+            // SEEK: look for a stable extended hang on one side for ~0.35 s.
+            let result = updateReadyTrackers(snapshots: snapshots, time: time, stateBefore: stateBefore,
+                                             frame: frame, frameSeq: frameSeq, framePTS: framePTS,
+                                             exerciseID: exerciseID, sessionID: sessionID, setID: setID,
+                                             facing: facing, upVector: upVector)
+            if let result { return result }
+            return finish(reason: lastRejectReason)
+        }
+
+        guard var activeBaseline = baseline else { return finish(reason: nil) }
+        var currentFeatures: PullUpFeatures? = nil
+        var featureReason: PullUpRejectReason? = nil
+
+        if let snapshot = primarySnapshot {
+            if snapshot.verticalProjection < config.minVerticalTorsoProjection {
+                cancelToSeek(reason: .gravityProjectionShort)
+                return finish(reason: .gravityProjectionShort)
+            }
+            if let f = computeFeatures(snapshot: snapshot, baseline: activeBaseline) {
+                if f.w > config.wristHardLimit {
+                    cancelToSeek(reason: .wristNotFixed)
+                    return finish(reason: .wristNotFixed, features: f)
+                }
+                if snapshot.elbowMode != activeBaseline.elbowMode {
+                    featureReason = .elbowUnavailable
+                } else if f.w > config.wristLimit {
+                    featureReason = .wristNotFixed
+                } else {
+                    currentFeatures = f
+                }
+            } else {
+                featureReason = activeBaseline.elbowMode == .elbow ? .elbowUnavailable : .elbowUnavailable
+            }
+        } else {
+            featureReason = primarySnapshot == nil ? .requiredJointMissing : .elbowUnavailable
+        }
+
+        if let reason = featureReason {
+            return handleFreezeOrCancel(reason: reason, time: time, stateBefore: stateBefore,
+                                        frame: frame, frameSeq: frameSeq, framePTS: framePTS,
+                                        exerciseID: exerciseID, sessionID: sessionID, setID: setID,
+                                        facing: facing, upVector: upVector)
+        }
+        guard let features = currentFeatures else { return finish(reason: .requiredJointMissing) }
+        freezeStart = nil
+        frozenReason = nil
+        lastRejectReason = nil
+
+        let timed = TimedFeatures(time: time, features: features)
+        featuresHistory.append(timed)
+        let cutoff = time - config.trendWindow - 0.10
+        featuresHistory.removeAll { $0.time < cutoff }
+        let previousSnapshot = previousValid
+
+        // Update the attempt's own peak and time.
+        if var activeAttempt = attempt {
+            if features.a > activeAttempt.peakA {
+                activeAttempt.peakA = features.a
+                activeAttempt.peakAt = time
+            }
+            activeAttempt.peakG = max(activeAttempt.peakG, features.g)
+            activeAttempt.peakH = max(activeAttempt.peakH, features.h)
+            activeAttempt.peakB = max(activeAttempt.peakB, features.b)
+            if state == .down, features.a < activeAttempt.valleyA {
+                activeAttempt.valleyA = features.a
+                activeAttempt.valleyAt = time
+            }
+            attempt = activeAttempt
+        }
+
+        var reason: PullUpRejectReason? = nil
+        var repEvent: PullUpRepEvent? = nil
+        let readyEvent = false
+
+        if let activeAttempt = attempt, (state == .up || state == .top || state == .down),
+           time - activeAttempt.startTime > config.attemptTimeout {
+            cancelToSeek(reason: .timeout)
+            return finish(reason: .timeout, features: features)
+        }
+        let secondaryFeatures: PullUpFeatures? = {
+            guard let secondary = secondaryBaseline, let secSnap = secondarySnapshot else { return nil }
+            return computeFeatures(snapshot: secSnap, baseline: secondary)
+        }()
+
+        switch state {
+        case .seek:
+            break
+        case .ready:
+            // Noise updates only at a confirmed still bottom; baseline geometry stays frozen.
+            if isStillBottom(features, baseline: activeBaseline) {
+                updateNoise(a: features.a, b: features.b)
+                if let updated = updateThresholds() {
+                    activeBaseline.sigmaA = updated.sigmaA
+                    activeBaseline.sigmaB = updated.sigmaB
+                    activeBaseline.A = updated.A
+                    activeBaseline.P = updated.P
+                    baseline = activeBaseline
+                } else {
+                    cancelToSeek(reason: .unstableBaseline)
+                    return finish(reason: .unstableBaseline, features: features)
+                }
+            }
+            if upStartCondition(features: features, baseline: activeBaseline, history: featuresHistory, now: time) {
+                if let start = upQualifyStart {
+                    if time - start >= config.upHold - 0.0001 && upQualifyCount >= 1 {
+                        // Check high-quality bilateral phase agreement before opening an attempt.
+                        if let secondary = secondaryBaseline, let secondarySnap = secondarySnapshot,
+                           secondarySnap.meanConfidence >= config.highQualityConfidence,
+                           let sf = computeFeatures(snapshot: secondarySnap, baseline: secondary) {
+                            let samePhase = sf.g >= config.sideConsistencyMinG && sf.a >= config.sideConsistencyMinA
+                                && abs(sf.g - features.g) <= config.sideConsistencyG
+                            if !samePhase {
+                                cancelToSeek(reason: .inconsistentSides)
+                                return finish(reason: .inconsistentSides, features: features)
+                            }
+                        }
+                        attemptSerial += 1
+                        let activeAttempt = Attempt(
+                            attemptID: "\(sessionID)|\(setID)|a\(attemptSerial)",
+                            serial: attemptSerial, startTime: time,
+                            topTime: nil,
+                            peakA: features.a, peakG: features.g, peakH: features.h, peakB: features.b,
+                            peakAt: time, downStartedAt: nil,
+                            valleyA: features.a, valleyAt: time)
+                        attempt = activeAttempt
+                        state = .up
+                        upQualifyStart = nil
+                        upQualifyCount = 0
+                    } else {
+                        upQualifyCount += 1
+                    }
+                } else {
+                    upQualifyStart = time
+                    upQualifyCount = 1
+                }
+            } else {
+                upQualifyStart = nil
+                upQualifyCount = 0
+            }
+        case .up:
+            if topSupported(current: timed, previous: previousSnapshot, state: state,
+                            baseline: activeBaseline, secondary: secondaryBaseline,
+                            secondarySnapshot: secondarySnapshot, secondaryFeatures: secondaryFeatures) {
+                state = .top
+                if var updated = attempt {
+                    updated.topTime = time
+                    attempt = updated
+                }
+            } else if returnWithoutTop(features: features, baseline: activeBaseline, time: time,
+                                       attempt: attempt, history: featuresHistory) {
+                state = .ready
+                attempt = nil
+                reason = .topNotReached
+                lastRejectReason = reason
+                featuresHistory.removeAll()
+                upQualifyStart = nil
+                upQualifyCount = 0
+            }
+        case .top:
+            if let activeAttempt = attempt,
+               downCondition(features: features, baseline: activeBaseline, attempt: activeAttempt,
+                             history: featuresHistory, now: time) {
+                state = .down
+                if var updated = attempt {
+                    updated.downStartedAt = time
+                    updated.valleyA = features.a
+                    updated.valleyAt = time
+                    attempt = updated
+                }
+            }
+        case .down:
+            if let activeAttempt = attempt {
+                let rePullDrop = max(config.downDropFloor, 3 * activeBaseline.sigmaA)
+                let recentForSlope = featuresHistory.filter { $0.time >= time - config.trendWindow && $0.time <= time }
+                let slopeA = robustSlope(recentForSlope.map { ($0.time, $0.features.a) })
+                let rePulled = features.a >= activeAttempt.valleyA + rePullDrop && (slopeA ?? 0) > 0
+                if rePulled && topSupported(current: timed, previous: previousSnapshot, state: state,
+                                baseline: activeBaseline, secondary: secondaryBaseline,
+                                secondarySnapshot: secondarySnapshot, secondaryFeatures: secondaryFeatures) {
+                    state = .top
+                    if var updated = attempt {
+                        updated.topTime = time
+                        updated.reTopCount += 1
+                        attempt = updated
+                    }
+                } else if returnSupported(
+                    current: timed, previous: previousSnapshot, stateBefore: state,
+                    baseline: activeBaseline, attempt: activeAttempt, history: featuresHistory) {
+                    count += 1
+                    let event = PullUpRepEvent(
+                        sessionID: sessionID, setID: setID,
+                        attemptID: activeAttempt.attemptID,
+                        repID: "\(sessionID)|\(setID)|a\(activeAttempt.serial)|r\(count)",
+                        count: count, upTime: activeAttempt.startTime,
+                        topTime: activeAttempt.topTime, commitTime: time,
+                        side: activeBaseline.side.rawValue)
+                    repEvent = event
+                    state = .ready
+                    attempt = nil
+                    featuresHistory.removeAll()
+                    upQualifyStart = nil
+                    upQualifyCount = 0
+                }
+            }
+        }
+
+        if state == .ready || state == .up || state == .top || state == .down {
+            // Keep the current valid observation for adjacent-frame support on the next frame.
+            previousValid = PreviousValid(state: state, item: timed)
+            if state == .ready { previousValid = PreviousValid(state: .ready, item: timed) }
+        }
+        lastRejectReason = reason
+        return finish(reason: reason, features: features, repEvent: repEvent, ready: readyEvent)
+    }
+
+    // MARK: - Freeze / cancel
+
+    private mutating func handleFreezeOrCancel(
+        reason: PullUpRejectReason, time: TimeInterval, stateBefore: PullUpState,
+        frame: CoachingPoseFrame, frameSeq: Int, framePTS: TimeInterval?,
+        exerciseID: String, sessionID: String, setID: String,
+        facing: CoachingCameraFacing, upVector: CGPoint
+    ) -> PullUpStepResult {
+        previousValid = nil
+        featuresHistory.removeAll()
+        upQualifyStart = nil
+        upQualifyCount = 0
+        readyTrackers.removeAll()
+        if let start = freezeStart, time - start > config.freezeLimit {
+            cancelToSeek(reason: reason)
+            let record = makeTraceRecord(
+                stateBefore: stateBefore, features: nil, reason: reason, repEvent: nil, ready: false,
+                frame: frame, time: time, frameSeq: frameSeq, framePTS: framePTS,
+                exerciseID: exerciseID, sessionID: sessionID, setID: setID, facing: facing)
+            return PullUpStepResult(
+                count: count, stateBefore: stateBefore, stateAfter: state,
+                features: nil, rejectReason: reason, repEvent: nil, readyEvent: false, trace: record)
+        }
+        if freezeStart == nil { freezeStart = time }
+        frozenReason = reason
+        let record = makeTraceRecord(
+            stateBefore: stateBefore, features: nil, reason: reason, repEvent: nil, ready: false,
+            frame: frame, time: time, frameSeq: frameSeq, framePTS: framePTS,
+            exerciseID: exerciseID, sessionID: sessionID, setID: setID, facing: facing)
+        return PullUpStepResult(
+            count: count, stateBefore: stateBefore, stateAfter: state,
+            features: nil, rejectReason: reason, repEvent: nil, readyEvent: false, trace: record)
+    }
+
+    // MARK: - Side geometry
+
+    private func sideSnapshots(effectiveValid: [CoachingJoint: Bool], upVector: CGPoint) -> [PullUpSide: SideSnapshot] {
+        var snapshots: [PullUpSide: SideSnapshot] = [:]
+        for side in [PullUpSide.left, .right] {
+            guard effectiveValid[side.wrist] == true,
+                  effectiveValid[side.shoulder] == true,
+                  effectiveValid[side.hip] == true,
+                  let wrist = filtered[side.wrist],
+                  let shoulder = filtered[side.shoulder],
+                  let hip = filtered[side.hip] else { continue }
+            let torso = distance(shoulder, hip)
+            guard torso > 1 else { continue }
+            let vertical = abs(dot(subtract(hip, shoulder), upVector)) / torso
+            let dS = dot(subtract(wrist, shoulder), upVector) / torso
+            let dH = dot(subtract(wrist, hip), upVector) / torso
+            let elbow: CGPoint? = effectiveValid[side.elbow] == true ? filtered[side.elbow] : nil
+
+            var elbowAngle: Double? = nil
+            var straightness: Double? = nil
+            var upperTorsoAngle: Double? = nil
+            if let elbow {
+                let upper = distance(shoulder, elbow)
+                let fore = distance(elbow, wrist)
+                if upper >= config.minSegment * torso && fore >= config.minSegment * torso {
+                    elbowAngle = angleAt(elbow, a: shoulder, b: wrist)
+                }
+                if upper >= config.fallbackMinSegment * torso && fore >= config.fallbackMinSegment * torso {
+                    let direct = distance(wrist, shoulder)
+                    straightness = direct / max(upper + fore, 0.0001)
+                }
+                if upper >= config.fallbackMinSegment * torso {
+                    upperTorsoAngle = angleAt(shoulder, a: elbow, b: hip)
+                }
+            }
+            var mode: ElbowMode? = nil
+            if elbowAngle != nil { mode = .elbow }
+            else if straightness != nil && upperTorsoAngle != nil { mode = .fallback }
+            let confidences = [side.wrist, side.shoulder, side.hip, side.elbow].compactMap { joint -> Double? in
+                rawConfidence[joint]
+            }
+            let meanConfidence = confidences.isEmpty ? 0 : confidences.reduce(0, +) / Double(confidences.count)
+            snapshots[side] = SideSnapshot(
+                side: side, wrist: wrist, elbow: elbow, shoulder: shoulder, hip: hip,
+                L: torso, dS: dS, dH: dH, verticalProjection: vertical,
+                elbowAngle: elbowAngle, straightness: straightness, upperTorsoAngle: upperTorsoAngle,
+                meanConfidence: meanConfidence, elbowMode: mode)
+        }
+        return snapshots
+    }
+
+    private func computeFeatures(snapshot: SideSnapshot, baseline: PullUpBaseline) -> PullUpFeatures? {
+        guard snapshot.L > 1 else { return nil }
+        let L = baseline.L
+        let up = currentUpVector
+        let dS = dot(subtract(snapshot.wrist, snapshot.shoulder), up) / L
+        let dH = dot(subtract(snapshot.wrist, snapshot.hip), up) / L
+        let a = baseline.dS0 - dS
+        let b = baseline.dH0 - dH
+        let g = dot(subtract(snapshot.shoulder, baseline.S0), up) / L
+        let h = dot(subtract(snapshot.hip, baseline.H0), up) / L
+        let w = distance(snapshot.wrist, baseline.W0) / L
+        var c: Double? = nil
+        var elbowAngle: Double? = nil
+        var fallbackDelta: Double? = nil
+        switch baseline.elbowMode {
+        case .elbow:
+            guard let current = snapshot.elbowAngle, let base = baseline.angle0 else { return nil }
+            elbowAngle = current
+            c = base - current
+        case .fallback:
+            guard let current = snapshot.upperTorsoAngle, let base = baseline.fallbackAngle0 else { return nil }
+            fallbackDelta = base - current
+        }
+        return PullUpFeatures(
+            a: a, b: b, g: g, h: h, w: w, c: c, elbowAngle: elbowAngle,
+            fallbackDelta: fallbackDelta, straightness: snapshot.straightness,
+            scale: L, side: baseline.side.rawValue)
+    }
+
+    // MARK: - SEEK / READY calibration
+
+    private mutating func updateReadyTrackers(
+        snapshots: [PullUpSide: SideSnapshot], time: TimeInterval, stateBefore: PullUpState,
+        frame: CoachingPoseFrame, frameSeq: Int, framePTS: TimeInterval?,
+        exerciseID: String, sessionID: String, setID: String,
+        facing: CoachingCameraFacing, upVector: CGPoint
+    ) -> PullUpStepResult? {
+        var missingElbowCoverage = false
+        for side in [PullUpSide.left, .right] {
+            guard let snapshot = snapshots[side] else {
+                readyTrackers[side] = []
+                continue
+            }
+            guard snapshot.verticalProjection >= config.minVerticalTorsoProjection else {
+                readyTrackers[side] = []
+                lastRejectReason = .gravityProjectionShort
+                continue
+            }
+            guard let mode = snapshot.elbowMode else {
+                readyTrackers[side] = []
+                missingElbowCoverage = true
+                continue
+            }
+            let extended: Bool
+            if mode == .elbow {
+                extended = (snapshot.elbowAngle ?? 0) >= config.readyMinElbow
+            } else {
+                extended = (snapshot.straightness ?? 0) >= config.readyMinStraightness
+                    && snapshot.upperTorsoAngle != nil
+            }
+            guard snapshot.dS >= config.readyMinDS, extended else {
+                readyTrackers[side] = []
+                continue
+            }
+            var entries = readyTrackers[side] ?? []
+            entries.append(ReadyObservation(time: time, snapshot: snapshot, confidence: snapshot.meanConfidence))
+            entries.removeAll { $0.time < time - config.readyMaxBuffer }
+            readyTrackers[side] = entries
+
+            guard let ready = tryReady(entries: entries, side: side, time: time) else { continue }
+            // Choose the better side when both are ready; lock one side for the attempt.
+            let other = side.other
+            if let otherReady = readyTrackers[other].flatMap({ tryReady(entries: $0, side: other, time: time) }),
+               otherReady.score > ready.score {
+                continue
+            }
+            baseline = ready.baseline
+            secondaryBaseline = ready.secondary
+            noiseA = ready.residualA
+            noiseB = ready.residualB
+            state = .ready
+            readyTrackers.removeAll()
+            featuresHistory.removeAll()
+            previousValid = nil
+            upQualifyStart = nil
+            upQualifyCount = 0
+            lastRejectReason = nil
+            let zero = PullUpFeatures(
+                a: 0, b: 0, g: 0, h: 0, w: 0, c: ready.baseline.elbowMode == .elbow ? 0 : nil,
+                elbowAngle: ready.baseline.angle0, fallbackDelta: ready.baseline.elbowMode == .fallback ? 0 : nil,
+                straightness: 1, scale: ready.baseline.L, side: side.rawValue)
+            let record = makeTraceRecord(
+                stateBefore: stateBefore, features: zero, reason: nil, repEvent: nil,
+                ready: true, frame: frame, time: time, frameSeq: frameSeq, framePTS: framePTS,
+                exerciseID: exerciseID, sessionID: sessionID, setID: setID, facing: facing)
+            return PullUpStepResult(
+                count: count, stateBefore: stateBefore, stateAfter: state,
+                features: zero, rejectReason: nil, repEvent: nil, readyEvent: true, trace: record)
+        }
+        if missingElbowCoverage && snapshots.isEmpty {
+            lastRejectReason = .elbowInvisibleAtStart
+        } else if missingElbowCoverage {
+            lastRejectReason = .elbowInvisibleAtStart
+        } else if lastRejectReason == nil || lastRejectReason == .elbowInvisibleAtStart {
+            lastRejectReason = snapshots.isEmpty ? lastRejectReason : nil
+        }
+        return nil
+    }
+
+    private struct ReadyCandidate {
+        var score: Double
+        var baseline: PullUpBaseline
+        var secondary: PullUpBaseline?
+        var residualA: [Double]
+        var residualB: [Double]
+    }
+
+    private func tryReady(entries: [ReadyObservation], side: PullUpSide, time: TimeInterval) -> ReadyCandidate? {
+        let start = time - config.readyHold - config.readyWindowSlack
+        var window = entries.filter { $0.time >= start && $0.time <= time }
+        if let firstIndex = entries.firstIndex(where: { $0.time >= start }), firstIndex > 0 {
+            // Include the observation just before the window so frame quantisation still spans readyHold.
+            window.insert(entries[firstIndex - 1], at: 0)
+        }
+        guard window.count >= 2, let first = window.first, let last = window.last,
+              last.time - first.time >= config.readyHold - 0.0001 else { return nil }
+        guard let firstMode = window.first?.snapshot.elbowMode,
+              window.allSatisfy({ $0.snapshot.elbowMode == firstMode }) else { return nil }
+        let L = median(window.map(\.snapshot.L))
+        guard L > 1 else { return nil }
+        // Hand jitter radius and shoulder/hip vertical ranges within 0.08 L.
+        let wristMedian = CGPoint(
+            x: median(window.map { Double($0.snapshot.wrist.x) }),
+            y: median(window.map { Double($0.snapshot.wrist.y) }))
+        let maxWristDistance = window.map { distance($0.snapshot.wrist, wristMedian) }.max() ?? 0
+        guard maxWristDistance / L <= config.readyMaxJitter else { return nil }
+        let shoulderY = window.map { dot($0.snapshot.shoulder, currentUpVector) }
+        let hipY = window.map { dot($0.snapshot.hip, currentUpVector) }
+        let shoulderRange = ((shoulderY.max() ?? 0) - (shoulderY.min() ?? 0)) / L
+        let hipRange = ((hipY.max() ?? 0) - (hipY.min() ?? 0)) / L
+        guard shoulderRange <= config.readyMaxTorsoRange, hipRange <= config.readyMaxTorsoRange else { return nil }
+        let dSvals = window.map { dot(subtract($0.snapshot.wrist, $0.snapshot.shoulder), currentUpVector) / L }
+        let dHvals = window.map { dot(subtract($0.snapshot.wrist, $0.snapshot.hip), currentUpVector) / L }
+        let dS0 = median(dSvals)
+        let dH0 = median(dHvals)
+        let residualA = dSvals.map { dS0 - $0 }
+        let residualB = dHvals.map { dH0 - $0 }
+        let sigmaA = robustSigma(residualA)
+        let sigmaB = robustSigma(residualB)
+        let A = max(config.startFloor, config.startSigmaFactor * sigmaA)
+        let P = max(config.topFloor, 2 * A)
+        guard A <= config.maxStartThreshold, 4 * sigmaB <= config.maxBNoise else { return nil }
+        let W0 = CGPoint(
+            x: median(window.map { Double($0.snapshot.wrist.x) }),
+            y: median(window.map { Double($0.snapshot.wrist.y) }))
+        let S0 = CGPoint(
+            x: median(window.map { Double($0.snapshot.shoulder.x) }),
+            y: median(window.map { Double($0.snapshot.shoulder.y) }))
+        let H0 = CGPoint(
+            x: median(window.map { Double($0.snapshot.hip.x) }),
+            y: median(window.map { Double($0.snapshot.hip.y) }))
+        let E0: CGPoint?
+        if window.allSatisfy({ $0.snapshot.elbow != nil }) {
+            let ex = window.compactMap { $0.snapshot.elbow }.map { Double($0.x) }
+            let ey = window.compactMap { $0.snapshot.elbow }.map { Double($0.y) }
+            E0 = CGPoint(x: median(ex), y: median(ey))
+        } else {
+            E0 = nil
+        }
+        let angleValues = window.compactMap { $0.snapshot.elbowAngle }
+        let fallbackValues = window.compactMap { $0.snapshot.upperTorsoAngle }
+        let angle0: Double? = firstMode == .elbow && !angleValues.isEmpty ? median(angleValues) : nil
+        let fallback0: Double? = firstMode == .fallback && !fallbackValues.isEmpty ? median(fallbackValues) : nil
+        if firstMode == .elbow && angle0 == nil { return nil }
+        if firstMode == .fallback && fallback0 == nil { return nil }
+        let baseline = PullUpBaseline(
+            side: side, L: L, dS0: dS0, dH0: dH0, W0: W0, S0: S0, H0: H0, E0: E0,
+            angle0: angle0, fallbackAngle0: fallback0, elbowMode: firstMode,
+            sigmaA: sigmaA, sigmaB: sigmaB, A: A, P: P)
+        let meanConfidence = window.map(\.confidence).reduce(0, +) / Double(window.count)
+        let secondary = secondaryCandidateFromOtherSide(primary: side, window: window)
+        return ReadyCandidate(
+            score: meanConfidence, baseline: baseline, secondary: secondary,
+            residualA: residualA, residualB: residualB)
+    }
+
+    private func secondaryCandidateFromOtherSide(primary: PullUpSide, window: [ReadyObservation]) -> PullUpBaseline? {
+        let other = primary.other
+        guard let entries = readyTrackers[other] else { return nil }
+        let start = window.first?.time ?? 0
+        let end = window.last?.time ?? 0
+        let otherWindow = entries.filter { $0.time >= start && $0.time <= end }
+        guard otherWindow.count >= 2,
+              let mode = otherWindow.first?.snapshot.elbowMode,
+              otherWindow.allSatisfy({ $0.snapshot.elbowMode == mode }),
+              otherWindow.allSatisfy({ $0.confidence >= config.highQualityConfidence }) else { return nil }
+        let L = median(otherWindow.map(\.snapshot.L))
+        guard L > 1 else { return nil }
+        let dS0 = median(otherWindow.map { dot(subtract($0.snapshot.wrist, $0.snapshot.shoulder), currentUpVector) / L })
+        let dH0 = median(otherWindow.map { dot(subtract($0.snapshot.wrist, $0.snapshot.hip), currentUpVector) / L })
+        let residualA = otherWindow.map { dS0 - dot(subtract($0.snapshot.wrist, $0.snapshot.shoulder), currentUpVector) / L }
+        let residualB = otherWindow.map { dH0 - dot(subtract($0.snapshot.wrist, $0.snapshot.hip), currentUpVector) / L }
+        let sigmaA = robustSigma(residualA)
+        let sigmaB = robustSigma(residualB)
+        let W0 = CGPoint(x: median(otherWindow.map { Double($0.snapshot.wrist.x) }),
+                         y: median(otherWindow.map { Double($0.snapshot.wrist.y) }))
+        let S0 = CGPoint(x: median(otherWindow.map { Double($0.snapshot.shoulder.x) }),
+                         y: median(otherWindow.map { Double($0.snapshot.shoulder.y) }))
+        let H0 = CGPoint(x: median(otherWindow.map { Double($0.snapshot.hip.x) }),
+                         y: median(otherWindow.map { Double($0.snapshot.hip.y) }))
+        let angleValues = otherWindow.compactMap { $0.snapshot.elbowAngle }
+        let fallbackValues = otherWindow.compactMap { $0.snapshot.upperTorsoAngle }
+        let angle0: Double? = mode == .elbow && !angleValues.isEmpty ? median(angleValues) : nil
+        let fallback0: Double? = mode == .fallback && !fallbackValues.isEmpty ? median(fallbackValues) : nil
+        return PullUpBaseline(
+            side: other, L: L, dS0: dS0, dH0: dH0, W0: W0, S0: S0, H0: H0, E0: nil,
+            angle0: angle0, fallbackAngle0: fallback0, elbowMode: mode,
+            sigmaA: sigmaA, sigmaB: sigmaB,
+            A: max(config.startFloor, config.startSigmaFactor * sigmaA),
+            P: max(config.topFloor, 2 * max(config.startFloor, config.startSigmaFactor * sigmaA)))
+    }
+
+    // MARK: - Thresholds / noise / trends
+
+    private func isStillBottom(_ f: PullUpFeatures, baseline: PullUpBaseline) -> Bool {
+        abs(f.a) <= 0.04 && abs(f.b) <= 0.04 && abs(f.g) <= 0.04 && abs(f.h) <= 0.04
+            && f.w <= 0.08 && f.w <= config.wristStableLimit
+    }
+
+    private mutating func updateNoise(a: Double, b: Double) {
+        noiseA.append(a)
+        noiseB.append(b)
+        if noiseA.count > config.noiseSamples { noiseA.removeFirst(noiseA.count - config.noiseSamples) }
+        if noiseB.count > config.noiseSamples { noiseB.removeFirst(noiseB.count - config.noiseSamples) }
+    }
+
+    private mutating func updateThresholds() -> (sigmaA: Double, sigmaB: Double, A: Double, P: Double)? {
+        let rawA = robustSigma(noiseA)
+        let rawB = robustSigma(noiseB)
+        guard var active = baseline else { return nil }
+        let sigmaA = (1 - config.noiseBlend) * active.sigmaA + config.noiseBlend * rawA
+        let sigmaB = (1 - config.noiseBlend) * active.sigmaB + config.noiseBlend * rawB
+        let A = max(config.startFloor, config.startSigmaFactor * sigmaA)
+        let P = max(config.topFloor, 2 * A)
+        guard A <= config.maxStartThreshold, 4 * sigmaB <= config.maxBNoise else { return nil }
+        active.sigmaA = sigmaA
+        active.sigmaB = sigmaB
+        active.A = A
+        active.P = P
+        baseline = active
+        return (sigmaA, sigmaB, A, P)
+    }
+
+    private func upStartCondition(
+        features: PullUpFeatures, baseline: PullUpBaseline,
+        history: [TimedFeatures], now: TimeInterval
+    ) -> Bool {
+        guard features.a >= baseline.A, features.g >= config.upG else { return false }
+        guard features.b >= max(config.upBMin, 2 * baseline.sigmaB),
+              features.h >= config.upHMin else { return false }
+        let recent = history.filter { $0.time >= now - config.trendWindow && $0.time <= now }
+        guard let slopeB = robustSlope(recent.map { ($0.time, $0.features.b) }),
+              let slopeH = robustSlope(recent.map { ($0.time, $0.features.h) }) else { return false }
+        let deadB = max(config.trendDeadzone, 2 * baseline.sigmaB)
+        let deadH = max(config.trendDeadzone, 2 * baseline.sigmaA)
+        return slopeB > 0 && slopeB * config.upSlopeWindow >= deadB
+            && slopeH > 0 && slopeH * config.upSlopeWindow >= deadH
+    }
+
+    private func meetsTop(_ f: PullUpFeatures, baseline: PullUpBaseline, fraction: Double) -> Bool {
+        guard f.a >= baseline.P * fraction,
+              f.g >= config.topG * fraction,
+              f.b >= config.topB * fraction,
+              f.h >= config.topH * fraction,
+              abs(f.g - f.h) <= config.topMaxGH else { return false }
+        switch baseline.elbowMode {
+        case .elbow:
+            guard let c = f.c else { return false }
+            return c >= config.topElbowDelta * fraction
+        case .fallback:
+            guard let delta = f.fallbackDelta else { return false }
+            return delta >= config.topFallbackDelta * fraction
+        }
+    }
+
+    private func topSupported(
+        current: TimedFeatures, previous: PreviousValid?, state: PullUpState,
+        baseline: PullUpBaseline, secondary: PullUpBaseline?,
+        secondarySnapshot: SideSnapshot?, secondaryFeatures: PullUpFeatures?
+    ) -> Bool {
+        if secondary != nil, let snapshot = secondarySnapshot,
+           snapshot.meanConfidence >= config.highQualityConfidence,
+           let sf = secondaryFeatures {
+            let topG = config.topG * config.sideTopFraction
+            let topA = baseline.P * config.sideTopFraction
+            guard sf.g >= topG, sf.a >= topA,
+                  abs(sf.g - current.features.g) <= config.sideConsistencyG else { return false }
+        }
+        let curFull = meetsTop(current.features, baseline: baseline, fraction: 1)
+        let curNear = meetsTop(current.features, baseline: baseline, fraction: config.topSupportFraction)
+        guard let previous, previous.state == state,
+              previous.item.time >= current.time - config.maxGap else { return false }
+        let prevFull = meetsTop(previous.item.features, baseline: baseline, fraction: 1)
+        let prevNear = meetsTop(previous.item.features, baseline: baseline, fraction: config.topSupportFraction)
+        return (curFull && prevNear) || (prevFull && curNear)
+    }
+
+    private func downCondition(
+        features: PullUpFeatures, baseline: PullUpBaseline, attempt: Attempt,
+        history: [TimedFeatures], now: TimeInterval
+    ) -> Bool {
+        let drop = max(config.downDropFloor, 3 * baseline.sigmaA)
+        guard features.a <= attempt.peakA - drop else { return false }
+        let recent = history.filter { $0.time >= now - config.trendWindow && $0.time <= now }
+        let slopeG = robustSlope(recent.map { ($0.time, $0.features.g) })
+        let slopeH = robustSlope(recent.map { ($0.time, $0.features.h) })
+        let shoulderDown = features.g <= attempt.peakG - max(config.downShoulderDrop, 2 * baseline.sigmaA)
+            || ((slopeG ?? 0) < 0)
+        let hipDown = features.h <= attempt.peakH - max(config.downShoulderDrop, 2 * baseline.sigmaB)
+            || ((slopeH ?? 0) < 0)
+        return shoulderDown && hipDown
+    }
+
+    private func returnWithoutTop(
+        features: PullUpFeatures, baseline: PullUpBaseline, time: TimeInterval,
+        attempt: Attempt?, history: [TimedFeatures]
+    ) -> Bool {
+        guard let attempt, time - attempt.startTime >= 0.05 else { return false }
+        guard features.a <= config.returnThreshold,
+              abs(features.b) <= config.returnB,
+              abs(features.g) <= config.returnGH,
+              abs(features.h) <= config.returnGH,
+              features.w <= config.returnWristLimit else { return false }
+        switch baseline.elbowMode {
+        case .elbow:
+            guard let angle = features.elbowAngle, let base = baseline.angle0 else { return false }
+            guard abs(angle - base) <= config.returnElbowDelta else { return false }
+        case .fallback:
+            guard let straight = features.straightness, straight >= config.readyMinStraightness else { return false }
+        }
+        return true
+    }
+
+    private func returnSupported(
+        current: TimedFeatures, previous: PreviousValid?, stateBefore: PullUpState,
+        baseline: PullUpBaseline, attempt: Attempt, history: [TimedFeatures]
+    ) -> Bool {
+        guard stateBefore == .down,
+              current.time - attempt.startTime >= config.minCycle else { return false }
+        guard let previous, previous.state == .down,
+              previous.item.time >= current.time - config.maxGap else { return false }
+        let f = current.features
+        guard f.a <= config.returnThreshold,
+              abs(f.b) <= config.returnB,
+              abs(f.g) <= config.returnGH,
+              abs(f.h) <= config.returnGH,
+              f.w <= config.returnWristLimit else { return false }
+        switch baseline.elbowMode {
+        case .elbow:
+            guard let angle = f.elbowAngle, let base = baseline.angle0,
+                  abs(angle - base) <= config.returnElbowDelta else { return false }
+        case .fallback:
+            guard let straight = f.straightness, straight >= config.readyMinStraightness else { return false }
+        }
+        // Wrist must still be stable over the recent return window.
+        let recent = history.filter { $0.time >= current.time - config.returnWristWindow && $0.time <= current.time }
+        guard !recent.isEmpty, recent.allSatisfy({ $0.features.w <= config.returnWristLimit }) else { return false }
+        let prevA = previous.item.features.a
+        let nearAndDescending = prevA <= config.returnThreshold + config.returnNearBottom
+            && prevA >= f.a - 0.005
+        return nearAndDescending
+    }
+
+    // MARK: - Trace
+
+    private func makeTraceRecord(
+        stateBefore: PullUpState, features: PullUpFeatures?, reason: PullUpRejectReason?,
+        repEvent: PullUpRepEvent?, ready: Bool, frame: CoachingPoseFrame, time: TimeInterval,
+        frameSeq: Int, framePTS: TimeInterval?, exerciseID: String, sessionID: String, setID: String,
+        facing: CoachingCameraFacing
+    ) -> CoachingTraceRecord {
+        var record = CoachingTraceRecord()
+        record.kind = repEvent == nil ? "frame" : "frame+rep"
+        record.profile = PullUpCountingConfig.version
+        record.setID = setID
+        record.exerciseID = exerciseID
+        record.trackID = "\(facing.rawValue)-primary"
+        record.frameSeq = frameSeq
+        record.framePTS = framePTS ?? time
+        record.monotonicTime = time
+        record.camera = facing.rawValue
+        record.side = baseline?.side.rawValue
+        record.imageWidth = frame.imageSize?.width ?? 0
+        record.imageHeight = frame.imageSize?.height ?? 0
+        var joints: [String: CoachingTraceJoint] = [:]
+        for joint in CoachingJoint.allCases {
+            let point = frame.joints[joint]
+            let pixel = rawPixels[joint]
+            joints[joint.rawValue] = CoachingTraceJoint(
+                x: Double(pixel?.x ?? 0), y: Double(pixel?.y ?? 0),
+                valid: validMask[joint] ?? false,
+                confidence: point?.confidence ?? 0)
+        }
+        record.joints = joints
+        record.scale = baseline?.L ?? scaleEstimate
+        if let features {
+            var values: [String: Double] = [
+                "a": features.a, "b": features.b, "g": features.g, "h": features.h,
+                "w": features.w, "scale": features.scale
+            ]
+            if let c = features.c { values["c"] = c }
+            if let elbow = features.elbowAngle { values["elbowAngle"] = elbow }
+            if let fallback = features.fallbackDelta { values["fallbackDelta"] = fallback }
+            if let straight = features.straightness { values["straightness"] = straight }
+            record.features = values
+        }
+        record.stateBefore = stateBefore.rawValue
+        record.stateAfter = state.rawValue
+        record.rejectReason = reason?.rawValue
+        if let repEvent {
+            record.repID = repEvent.repID
+            record.attemptID = repEvent.attemptID
+            record.countCommitTime = repEvent.commitTime
+            record.count = repEvent.count
+        }
+        record.ready = ready ? true : nil
+        return record
+    }
+
+    // MARK: - Math helpers
+
+    private func subtract(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+        CGPoint(x: a.x - b.x, y: a.y - b.y)
+    }
+
+    private func dot(_ a: CGPoint, _ b: CGPoint) -> Double {
+        Double(a.x * b.x + a.y * b.y)
+    }
+
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+        let dx = Double(a.x - b.x), dy = Double(a.y - b.y)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    private func normalized(_ vector: CGPoint) -> CGPoint? {
+        let length = (Double(vector.x) * Double(vector.x) + Double(vector.y) * Double(vector.y)).squareRoot()
+        guard length > 0.0001 else { return nil }
+        return CGPoint(x: vector.x / length, y: vector.y / length)
+    }
+
+    private func angleAt(_ joint: CGPoint, a: CGPoint, b: CGPoint) -> Double? {
+        let v1 = subtract(a, joint)
+        let v2 = subtract(b, joint)
+        let m1 = (Double(v1.x) * Double(v1.x) + Double(v1.y) * Double(v1.y)).squareRoot()
+        let m2 = (Double(v2.x) * Double(v2.x) + Double(v2.y) * Double(v2.y)).squareRoot()
+        guard m1 > 0.0001, m2 > 0.0001 else { return nil }
+        let cosine = min(1, max(-1, (Double(v1.x * v2.x + v1.y * v2.y)) / (m1 * m2)))
+        return acos(cosine) * 180 / .pi
+    }
+
+    private func median(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        let middle = sorted.count / 2
+        if sorted.count % 2 == 0 { return (sorted[middle - 1] + sorted[middle]) / 2 }
+        return sorted[middle]
+    }
+
+    private func robustSigma(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        let center = median(values)
+        let deviations = values.map { abs($0 - center) }
+        return 1.4826 * median(deviations)
+    }
+
+    private func robustSlope(_ samples: [(TimeInterval, Double)]) -> Double? {
+        guard samples.count >= 2, let first = samples.first, let last = samples.last,
+              last.0 - first.0 >= config.trendMinSpan else { return nil }
+        var slopes: [Double] = []
+        for i in 0..<samples.count {
+            for j in (i + 1)..<samples.count {
+                let dt = samples[j].0 - samples[i].0
+                guard dt > 0.001 else { continue }
+                slopes.append((samples[j].1 - samples[i].1) / dt)
+            }
+        }
+        return slopes.isEmpty ? nil : median(slopes)
+    }
+
 }
 
 func coachingJointAngle(at joint: CoachingJointPoint, a: CoachingJointPoint, b: CoachingJointPoint) -> Double {

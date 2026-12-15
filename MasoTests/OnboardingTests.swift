@@ -202,27 +202,27 @@ final class OnboardingTests: XCTestCase {
         let strong = plans(for: .getStronger)
         let fat = plans(for: .loseFat)
         let fit = plans(for: .generalFitness)
-        func compoundReps(_ plans: [Plan]) -> Set<Int> {
+        func compoundReps(_ plans: [Plan]) -> Set<ClosedRange<Int>> {
             Set(plans.flatMap(\.steps).compactMap { step in
                 guard library[step.exerciseId]?.mechanic == .compound else { return nil }
-                return step.reps
+                return step.repRange
             })
         }
-        XCTAssertEqual(compoundReps(strong), [5])
-        XCTAssertEqual(compoundReps(muscle), [8])
-        XCTAssertEqual(compoundReps(fat), [8])
-        XCTAssertEqual(compoundReps(fit), [8])
-        func rests(_ plans: [Plan]) -> Set<Int> { Set(plans.flatMap(\.steps).map(\.restBetweenSets)) }
-        XCTAssertEqual(rests(strong), [180])
-        XCTAssertEqual(rests(muscle), [90])
-        XCTAssertEqual(rests(fat), [60])
-        XCTAssertEqual(rests(fit), [75])
+        XCTAssertEqual(compoundReps(strong), [3...6])
+        XCTAssertEqual(compoundReps(muscle), [8...12])
+        XCTAssertEqual(compoundReps(fat), [8...12])
+        XCTAssertEqual(compoundReps(fit), [8...12])
+        func compoundRests(_ plans: [Plan]) -> Set<Int> {
+            Set(plans.flatMap(\.steps).filter { library[$0.exerciseId]?.mechanic == .compound }.map(\.restBetweenSets))
+        }
+        XCTAssertEqual(compoundRests(strong), [180])
+        XCTAssertEqual(compoundRests(muscle), [150])
+        XCTAssertEqual(compoundRests(fat), [150])
+        XCTAssertEqual(compoundRests(fit), [75])
         XCTAssertTrue(fit.flatMap(\.steps).allSatisfy { $0.sets <= 2 })
         XCTAssertTrue(muscle.flatMap(\.steps).allSatisfy { $0.sets >= 3 })
-        func isolations(_ plans: [Plan]) -> Int {
-            plans.flatMap(\.steps).filter { library[$0.exerciseId]?.mechanic == .isolation }.count
-        }
-        XCTAssertLessThan(isolations(fat), isolations(muscle))
+        XCTAssertTrue(fat.flatMap(\.steps).filter { library[$0.exerciseId]?.mechanic == .isolation }
+            .allSatisfy { $0.restBetweenSets == 60 })
         XCTAssertTrue(fat.flatMap(\.steps).contains { library[$0.exerciseId]?.mechanic == .compound })
         XCTAssertTrue([muscle, strong, fat, fit].flatMap { $0.flatMap(\.steps) }.allSatisfy { $0.weight == nil && $0.setWeights == nil })
         var fatDraft = OnboardingDraft()
@@ -277,7 +277,7 @@ final class OnboardingTests: XCTestCase {
                         XCTAssertNil(step.weight)
                         XCTAssertNil(step.setWeights)
                         XCTAssertNotNil(library[step.exerciseId])
-                        XCTAssertEqual(step.restBetweenSets, goal.kind.recommendedRestSeconds())
+                        XCTAssertEqual(step.restBetweenSets, goal.kind.routineRestSeconds(compound: library[step.exerciseId]?.mechanic == .compound))
                         XCTAssertTrue(ExerciseSelectionPolicy.shared.equipmentAllows(try XCTUnwrap(library[step.exerciseId]), selected: Set(draft.equipment.availableEquipment), environment: environment))
                     }
                 }

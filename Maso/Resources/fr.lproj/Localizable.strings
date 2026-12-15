@@ -1129,6 +1129,12 @@
 "Notes for your AI coach" = "Notes pour votre coach AI";
 "AI coach memory description" = "Votre coach d'IA lit ces notes chaque fois qu'il crée un programme d’entraînement.";
 "Coach memory examples" = "Par exemple : blessures passées, déplacements à éviter, équipement, calendrier ou objectifs...";
+"Copy notes" = "Copier les notes";
+"Enjoying Masso?" = "Masso vous plaît ?";
+"If Masso is helping your training, a quick rating on the App Store helps more people find it. If something's wrong, tell us instead — we read everything." = "Si Masso vous aide à vous entraîner, une note rapide sur l'App Store aide plus de monde à le découvrir. Si quelque chose ne va pas, dites-le-nous plutôt — nous lisons tout.";
+"Rate on the App Store" = "Noter sur l'App Store";
+"Send feedback instead" = "Envoyer un commentaire";
+"Maybe later" = "Plus tard";
 "Saved here for good — your AI coach reads it every time it builds a routine. Write anything in plain words: past injuries, medical conditions, moves to avoid, equipment quirks, schedule, goals." = "Sauvé ici pour de bon — votre entraîneur d'IA le lit à chaque fois qu'il construit un programme d’entraînement. Écrivez tout en mots simples: blessures passées, conditions médicales, déménagements à éviter, équipements quirks, calendrier, objectifs.";
 "Replace all" = "Remplacer tout";
 "Save to My Routines" = "Enregistrer dans mes programmes d’entraînement";
@@ -1278,6 +1284,8 @@
 "Diet" = "Alimentation";
 "What to eat today" = "Que manger aujourd'hui";
 "Diet preferences" = "Préférences alimentaires";
+"Show Diet" = "Afficher Alimentation";
+"When off, Diet is hidden from Home. Saved records are kept." = "Si cette option est désactivée, Alimentation est masquée sur Accueil. Les enregistrements sont conservés.";
 "Add your weight for portion guidance" = "Ajoutez votre poids pour le guidage des portions";
 "Approximate portions. Cooked weights except dry oats, packaged yogurt/tofu and fruit. Add cooking oil to taste." = "Portions approximatives. Poids cuits sauf l'avoine sèche, le yogourt/tofu emballé et les fruits. Ajouter l'huile de cuisson au goût.";
 "Swap protein foods for similar protein, starches for similar carbs. Other nutrients may differ." = "Échanger des aliments protéiques pour des protéines similaires, des amidons pour des glucides similaires. D'autres nutriments peuvent différer.";
@@ -1360,6 +1368,8 @@
 "Saved to My Routines" = "Sauvé dans mes programmes d’entraînement";
 "Sleep target" = "Objectif de sommeil";
 "Sleep preferences" = "Préférences pour le sommeil";
+"Show Sleep" = "Afficher Sommeil";
+"When off, Sleep is hidden from Home. Saved records are kept." = "Si cette option est désactivée, Sommeil est masqué sur Accueil. Les enregistrements sont conservés.";
 "Total sleep · each night" = "Sommeil total · chaque nuit";
 "Sleep supports recovery. Adults generally need at least 7 hours." = "Les adultes ont généralement besoin d'au moins 7 heures.";
 "Total sleep" = "Sommeil total";

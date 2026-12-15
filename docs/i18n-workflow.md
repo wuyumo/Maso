@@ -1,8 +1,12 @@
 # i18n Workflow — 多语言适配工作流
 
-Maso 支持 12 种语言: en / zh-Hans / zh-Hant / ja / ko / es / fr / de / it / pt-BR / ru / ar.
+## 当前打包状态
 
-每次加新 UI string, 走这个 workflow 保证 12 种语言同步:
+语言选择器只展示 App 包内实际存在 `.lproj` 资源的语言。App 目前打包 12 种语言：`en / zh-Hans / zh-Hant / ja / ko / es / fr / de / it / pt-BR / ru / ar`。新增语言前必须先补齐资源并验证打包；系统语言不在已打包列表时回退到英文。
+
+除英文和简体中文外，本次新增文案由离线机器翻译生成，属于可用初稿，不能标记为母语校对完成。发布前应由目标语言审阅者检查界面用语、训练动作术语、占位符、文字长度、阿拉伯语 RTL 和系统权限说明。
+
+每次增加或修改功能，都要同步检查所有目标语言的 UI 文案、系统权限文案、空状态、错误提示、无障碍标签和日期/数字格式。新语言只有在翻译完整、资源打包且通过检查后才能加入 `CFBundleLocalizations` 与语言选择器；机器翻译应在发布前完成语言审校。
 
 ---
 
@@ -52,7 +56,7 @@ CI 模式 (有问题 exit 1, 用 pre-commit / GitHub Actions):
 python3 scripts/lint_translations.py --check
 ```
 
-### Step 3: auto-translate 自动补 11 种语言
+### Step 3: auto-translate 自动补缺失翻译
 
 先把新 key 加到 **en.lproj/Localizable.strings** (这是 source of truth):
 
@@ -67,7 +71,7 @@ export ANTHROPIC_API_KEY=sk-ant-xxx     # 申请: https://console.anthropic.com/
 python3 scripts/auto_translate.py
 ```
 
-成本: 每次几分钱 (Claude Sonnet 4, ~$0.001/key/lang).
+该脚本按批次翻译英文显示文案并保留稳定的英文查找 key。自动翻译是初稿，发布前仍需检查语境、占位符、品牌名及 RTL 布局。
 
 Review diff:
 ```bash
@@ -123,7 +127,7 @@ python3 scripts/auto_translate.py --lang ja
 
 ```python
 SKIP_LITERALS = {
-    "MASO", "Maso", "PRO",
+    "MASSO", "Masso", "PRO",
     "exercise-set",  # accessibility identifier
     ...
 }
@@ -132,7 +136,7 @@ SKIP_LITERALS = {
 ### Plural / Stringsdict
 
 %d 复数形式 (e.g. "1 workout" vs "5 workouts") iOS 标准走 `.stringsdict` 文件.
-当前 Maso 用简单 `%d workout(s)` 兼容多数语言, 没用 stringsdict.
+当前 Masso 用简单 `%d workout(s)` 兼容多数语言, 没用 stringsdict.
 后续如果需要精确复数: 单独写 `Localizable.stringsdict`.
 
 ---
@@ -156,10 +160,10 @@ python3 scripts/lint_translations.py --check || exit 1
 
 ## 总结流程
 
-1. 加 swift literal (用 `Text("...")` 等支持 LocalizedStringKey 的 API)
-2. `python3 scripts/lint_translations.py` 看漏什么
-3. 把新 key 加到 `en.lproj/Localizable.strings`
-4. `python3 scripts/auto_translate.py` 自动补 11 种语言
-5. `git diff` review → commit
+1. 加 Swift 文案时优先使用 `Text("...")` 等本地化 API；动态 `String` 显式经过本地化查表。
+2. 把英文显示文案作为稳定 key 注册在 `en.lproj/Localizable.strings`。
+3. 跑 `python3 scripts/lint_translations.py`，确认新增/修改的 key 在每个已支持语言中都有值。
+4. 批量翻译可运行 `python3 scripts/auto_translate.py --lang <locale>`；缺少 API 凭证时不得把英文复制进其他语言资源冒充翻译。
+5. 检查差异和占位符，构建 App，并在每个新增语言下验证页面后，才将该语言加入 `CFBundleLocalizations`。
 
-每次加 string 都 3-5 分钟全语言覆盖完成.
+后续功能的完成条件之一是多语言资源和检查同步完成；不可把本地化留作之后的清理事项。

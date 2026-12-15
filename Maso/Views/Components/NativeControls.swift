@@ -464,6 +464,9 @@ struct PlanParameterSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             summary.font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            if let effort = step.effortLabel {
+                Text(effort).font(.caption2).foregroundStyle(.secondary)
+            }
             if ExerciseWeightReference.needsCalibration(step, exercise: exercise ?? ExerciseLibrary.byId[step.exerciseId]) {
                 Text("First-use calibration").font(.caption2).foregroundStyle(.secondary)
                     .accessibilityIdentifier("parameters.weight.calibration")
@@ -1044,6 +1047,7 @@ struct ExerciseLoadProgressionSheet: View {
     let exercise: Exercise
     var currentWeight: Double? = nil
     var targetReps: Int? = nil
+    var targetRepRange: ClosedRange<Int>? = nil
     var requiredSets = 2
     var allowsSuggestions = true
     var onApplyWeight: ((Double) -> Void)? = nil
@@ -1132,7 +1136,7 @@ struct ExerciseLoadProgressionSheet: View {
                 targetReps: targetReps ?? data.lastSet(forExerciseId: exercise.id)?.reps,
                 sets: data.sets, exercise: exercise, goal: data.settings.trainingGoalKind,
                 currentWeight: browsing ? data.lastSet(forExerciseId: exercise.id)?.weight : currentWeight,
-                requiredSets: requiredSets, preferences: prefs,
+                requiredSets: requiredSets, targetRepRange: targetRepRange, preferences: prefs,
                 activeSessionID: training.session?.completed == false ? training.workoutSessionID : nil) : nil
             if let candidate {
                 var updated = prefs

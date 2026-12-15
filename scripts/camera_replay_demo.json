@@ -1,0 +1,65 @@
+[
+  {
+    "id": "bicep_curl_barbell",
+    "file": "bicep_curl_barbell.mp4",
+    "movement": "curl",
+    "facing": "front",
+    "reps": [
+      3.9
+    ]
+  },
+  {
+    "id": "squat_bodyweight",
+    "file": "squat_bodyweight.mp4",
+    "movement": "squat",
+    "facing": "front",
+    "reps": [
+      3.9
+    ]
+  },
+  {
+    "id": "lunge_reverse_bodyweight",
+    "file": "lunge_reverse_bodyweight.mp4",
+    "movement": "lunge",
+    "facing": "front",
+    "reps": [
+      2.5,
+      4.85
+    ]
+  },
+  {
+    "id": "overhead_press_dumbbell_seated",
+    "file": "overhead_press_dumbbell_seated.mp4",
+    "movement": "press",
+    "facing": "front",
+    "reps": [
+      4.15
+    ]
+  },
+  {
+    "id": "barbell_row",
+    "file": "barbell_row.mp4",
+    "movement": "row",
+    "facing": "front",
+    "reps": [
+      2.4,
+      5.0
+    ]
+  },
+  {
+    "id": "deadlift",
+    "file": "deadlift.mp4",
+    "movement": "hinge",
+    "facing": "front",
+    "reps": [
+      4.8
+    ]
+  },
+  {
+    "id": "plank",
+    "file": "plank.mp4",
+    "movement": "other",
+    "facing": "front",
+    "reps": []
+  }
+]

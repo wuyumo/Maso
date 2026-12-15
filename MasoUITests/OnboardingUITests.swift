@@ -11,7 +11,7 @@ final class OnboardingUITests: XCTestCase {
         capture(app, "first-home-muscle-intro")
         app.buttons["home.coach"].tap()
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 10))
-        app.navigationBars.buttons.firstMatch.tap()
+        goBack(app, to: app.buttons["home.coach"])
         XCTAssertTrue(app.buttons["home.coach"].waitForExistence(timeout: 10))
         XCTAssertFalse(intro.exists)
     }
@@ -132,7 +132,7 @@ final class OnboardingUITests: XCTestCase {
         capture(app, "home-equipment")
         primary.tap()
         XCTAssertTrue(app.scrollViews["onboarding.planPicker"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
+        goBack(app, to: home)
         XCTAssertTrue(home.isSelected)
         XCTAssertTrue(dumbbell.isSelected)
         XCTAssertTrue(bench.isSelected)
@@ -257,7 +257,7 @@ final class OnboardingUITests: XCTestCase {
         primary.tap()
         XCTAssertTrue(app.staticTexts["onboarding.question.schedule"].waitForExistence(timeout: 5))
         capture(app, "schedule")
-        app.navigationBars.buttons.firstMatch.tap()
+        goBack(app, to: chest)
         XCTAssertTrue(chest.waitForExistence(timeout: 5))
         XCTAssertTrue(chest.isSelected && core.isSelected)
         XCTAssertTrue(app.buttons["onboarding.goal.getStronger"].isSelected)
@@ -382,6 +382,27 @@ final class OnboardingUITests: XCTestCase {
             app.scrollViews.firstMatch.swipeUp()
         }
         XCTAssertTrue(element.exists && element.isHittable)
+    }
+    /// iOS 26 draws the back affordance as a floating glass button that is not a
+    /// descendant of `NavigationBar`, so `navigationBars.buttons` matches nothing.
+    /// Try the handles that still exist, then the edge swipe `NavigationStack`
+    /// installs, and require the pop to actually land on `expected`.
+    private func goBack(_ app: XCUIApplication, to expected: XCUIElement) {
+        let landed = NSPredicate(format: "exists == true AND hittable == true")
+        func arrived(_ timeout: TimeInterval) -> Bool {
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landed, object: expected)],
+                           timeout: timeout) == .completed
+        }
+        for handle in [app.navigationBars.buttons.firstMatch, app.buttons["BackButton"]] {
+            if handle.exists && handle.isHittable {
+                handle.tap()
+                if arrived(3) { return }
+            }
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            .press(forDuration: 0.05,
+                   thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(arrived(5), "Back navigation did not return to the previous screen")
     }
     private func wait(_ predicate: @escaping () -> Bool, timeout: TimeInterval = 4) -> Bool {
         XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)], timeout: timeout) == .completed

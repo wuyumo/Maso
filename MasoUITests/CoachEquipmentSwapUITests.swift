@@ -120,7 +120,8 @@ final class CoachEquipmentSwapUITests: XCTestCase {
             snapshot(app,language + "-large-native-menu49")
             edit.tap(); XCTAssertEqual(input.value as? String,"Fixture original message \u{2014} \u{539f}\u{6587} 3 \u{00d7} 10")
             let cancel = app.buttons["coach.edit.cancel"]
-            XCTAssertTrue(cancel.isHittable); XCTAssertGreaterThanOrEqual(cancel.frame.width,44); XCTAssertGreaterThanOrEqual(cancel.frame.height,44)
+            // AX frames report 43.999999999999986 for a 44pt control; compare with tolerance.
+            XCTAssertTrue(cancel.isHittable); XCTAssertGreaterThanOrEqual(cancel.frame.width,44 - 0.5); XCTAssertGreaterThanOrEqual(cancel.frame.height,44 - 0.5)
             XCTAssertFalse(app.buttons["coach.ai-access"].exists)
             XCTAssertGreaterThanOrEqual(input.frame.minY,app.navigationBars.firstMatch.frame.maxY)
             XCTAssertLessThanOrEqual(input.frame.maxY,app.keyboards.firstMatch.frame.minY + 2)

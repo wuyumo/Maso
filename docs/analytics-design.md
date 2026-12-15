@@ -1,4 +1,4 @@
-# Maso Product Analytics — Build-Ready Design
+# Masso Product Analytics — Build-Ready Design
 
 Privacy-forward, solo-shipper-friendly product analytics for Maso-iOS. No PII, no IDFA/ATT, per-install anonymous id, offline-buffered, MasoFlags-gated, mirroring the existing `AIWorkoutService` / `FeedbackStore` patterns.
 
@@ -361,14 +361,14 @@ struct AnalyticsEnvelope: Codable, Sendable {   // shared, non-PII
         {
           "name": "Settings sheet",
           "file": "/Users/yumowu/Projects/Maso-iOS/Maso/Views/Screens/SettingsScreen.swift",
-          "whatUserDoes": "Scrollable settings: Maso Pro banner/status (hidden when MasoFlags.iapEnabled=false); Profile (gender/age/body weight); Training Preferences (shared TrainingSettingsSection); Units (weight kg/lb, distance km/mi, week-start day); Apple Health toggle (requests HealthKit auth, writes completed workouts); Reminders toggle (local recovery nudges); Exercise data toggle (global param sync across routines); Language picker; legal/About links (Privacy, Terms, Health & Safety detail, Version, Pexels credit); DEBUG-only 'Unlock Pro' toggle. Done dismisses.",
+          "whatUserDoes": "Scrollable settings: Masso Pro banner/status (hidden when MasoFlags.iapEnabled=false); Profile (gender/age/body weight); Training Preferences (shared TrainingSettingsSection); Units (weight kg/lb, distance km/mi, week-start day); Apple Health toggle (requests HealthKit auth, writes completed workouts); Reminders toggle (local recovery nudges); Exercise data toggle (global param sync across routines); Language picker; legal/About links (Privacy, Terms, Health & Safety detail, Version, Pexels credit); DEBUG-only 'Unlock Pro' toggle. Done dismisses.",
           "entryPoints": "Gear button on Today / Exercises / Plans / History toolbars → RootView settingsPresented sheet (NavigationStack{SettingsScreen}). Opens nested sheets: PaywallScreen, LanguagePickerSheet; NavigationLink → HealthSafetyDetail."
         },
         {
-          "name": "Paywall (Maso Pro)",
+          "name": "Paywall (Masso Pro)",
           "file": "/Users/yumowu/Projects/Maso-iOS/Maso/Views/Screens/PaywallScreen.swift",
           "whatUserDoes": "StoreKit 2 paywall: hero + 6-item value list + 3 plan cards (Monthly / Yearly default+POPULAR / Lifetime) with locale-aware pricing and intro-trial eligibility, a CTA (Start free trial / Buy lifetime), and Restore Purchases + Terms + Privacy links. Purchase/restore flow with confirm + error alerts.",
-          "entryPoints": "Presented as a sheet from many spots: RootView (hitting FreeLimit.maxPlans on new plan), PlansScreen (save past free cap, Tune-with-AI / Optimize when not Pro), HistoryScreen ProBanner + locked charts, ExerciseLibraryBrowser (custom exercise = Pro), SettingsScreen 'Try Maso Pro' banner. Currently effectively dormant (iapEnabled=false → everything unlocked, Pro section hidden)."
+          "entryPoints": "Presented as a sheet from many spots: RootView (hitting FreeLimit.maxPlans on new plan), PlansScreen (save past free cap, Tune-with-AI / Optimize when not Pro), HistoryScreen ProBanner + locked charts, ExerciseLibraryBrowser (custom exercise = Pro), SettingsScreen 'Try Masso Pro' banner. Currently effectively dormant (iapEnabled=false → everything unlocked, Pro section hidden)."
         },
         {
           "name": "PlanDetailSheet (view/edit/new routine)",
@@ -857,7 +857,7 @@ SCREE…",
       "durationMs": 120022,
       "resultPreview": "Output is the design doc only, no preamble.
 
-# Maso Product Analytics — Build-Ready Design
+# Masso Product Analytics — Build-Ready Design
 
 Privacy-forward, solo-shipper-friendly product analytics for Maso-iOS. No PII, no IDFA/ATT, per-install anonymous id, offline-buffered, MasoFlags-gated, mirroring the existing `AIWorkoutService` / `FeedbackStore` patterns.
 

@@ -1,4 +1,4 @@
-# Maso Routines — Training Preferences card + "Tune with AI" redesign
+# Masso Routines — Training Preferences card + "Tune with AI" redesign
 
 Design doc, grounded in real symbols. Targets: `PlansScreen.swift`, a new `PreferencesSheet`, `DataStore` coach-note helpers, `AISummaryCard`-parity styling.
 
@@ -6,7 +6,7 @@ Design doc, grounded in real symbols. Targets: `PlansScreen.swift`, a new `Prefe
 
 ## 0. Design thesis (from MARKET)
 
-The winning pattern across ChatGPT Memory, Gemini Saved-info, and Fitbod is: **entry is a summonable pill, memory is discrete deletable items, and "manage what the AI knows" collapses into "edit your training profile."** Maso already has both halves — `TrainingSettingsSection` (the structured profile the AI consumes) and `coachMemory` (the free-text long-tail). Today they're a wall of inputs (`TextEditor` + an always-open `refineComposer`). The redesign hides both behind one lightweight entry, and re-presents `coachMemory`'s `"- bullet"` string as **deletable chips** (the ChatGPT-memory gold standard). No new source of truth — the chips *are* `settings.coachMemory`, parsed.
+The winning pattern across ChatGPT Memory, Gemini Saved-info, and Fitbod is: **entry is a summonable pill, memory is discrete deletable items, and "manage what the AI knows" collapses into "edit your training profile."** Masso already has both halves — `TrainingSettingsSection` (the structured profile the AI consumes) and `coachMemory` (the free-text long-tail). Today they're a wall of inputs (`TextEditor` + an always-open `refineComposer`). The redesign hides both behind one lightweight entry, and re-presents `coachMemory`'s `"- bullet"` string as **deletable chips** (the ChatGPT-memory gold standard). No new source of truth — the chips *are* `settings.coachMemory`, parsed.
 
 ---
 
@@ -463,7 +463,7 @@ Cover: ChatGPT Memory (the saved-memories list, per-item delete, "Manage memo…
 
 ---
 
-# Maso Routines — Training Preferences card + "Tune with AI" redesign
+# Masso Routines — Training Preferences card + "Tune with AI" redesign
 
 Design doc, grounded in real symbols. Targets: `PlansScreen.swift`, a new `PreferencesSheet`, `DataStore` coach-note helpers, `AISummaryCard`-parity styling.
 

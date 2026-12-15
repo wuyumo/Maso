@@ -75,6 +75,51 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(hinge.detail.localizedCaseInsensitiveContains("rear camera"))
     }
 
+    func testLiveCorrectionRequiresSustainedWorkingFramesAndRespectsCooldown() {
+        var engine = FormCueEngine()
+        func cue(_ t: Double, _ signal: CoachingRestSignal = .working) -> FormCue? {
+            engine.evaluateLive(movement: .squat, facing: .front, frame: squatCave(),
+                                signal: signal, now: Date(timeIntervalSinceReferenceDate: t), languageCode: "zh")
+        }
+        XCTAssertNil(cue(0))
+        XCTAssertNil(cue(0.12))
+        XCTAssertNil(cue(0.24, .lost))
+        XCTAssertNil(cue(0.36))
+        XCTAssertNil(cue(0.48, .lockout))
+        XCTAssertNil(cue(0.6))
+        XCTAssertNil(cue(0.72))
+        XCTAssertEqual(cue(0.84)?.id, "knee-track")
+        XCTAssertNil(cue(0.96))
+        XCTAssertNil(cue(10))
+    }
+
+    func testLowStartPressAndSeatedCountTakePriorityOverCorrection() {
+        var counter = CoachingRepCounter()
+        var coach = CoachingVoiceCoach()
+        let now = Date(timeIntervalSinceReferenceDate: 30)
+        _ = counter.observe(movement: .press, frame: pressDip(), now: now)
+        let up = counter.observe(movement: .press, frame: pressLockout(), now: now.addingTimeInterval(0.4))
+        XCTAssertEqual(up.phase, .ascending)
+        XCTAssertEqual(up.count, 0)
+        let down = counter.observe(movement: .press, frame: pressDip(), now: now.addingTimeInterval(1))
+        XCTAssertEqual(down.count, 1)
+        XCTAssertEqual(coach.utterance(previousCount: 0, count: down.count, phase: down.phase,
+            movement: .press, signal: .seated, cameraOn: true, repRecognized: true,
+            hasExternalAudioRoute: false, resting: false, languageCode: "en", now: now), "one")
+        XCTAssertFalse(coach.canSpeakCorrection(at: now.addingTimeInterval(0.5)))
+        XCTAssertTrue(coach.canSpeakCorrection(at: now.addingTimeInterval(2)))
+    }
+
+    func testSquatDoesNotCountAbruptTrackingJumps() {
+        var counter = CoachingRepCounter()
+        for (index, y) in [0.86, 0.1, 0.12, 0.11, 0.13, 0.12, 0.85].enumerated() {
+            let frame = CoachingPoseFrame(personCount: 1, joints: [.leftHip: point(0.5, y)])
+            _ = counter.observe(movement: .squat, frame: frame,
+                                now: Date(timeIntervalSinceReferenceDate: Double(index) * 0.12))
+        }
+        XCTAssertEqual(counter.count, 0)
+    }
+
     func testFormCueFiresForAClearSquatAndStaysQuietWhenThePictureIsBad() {
         var engine = FormCueEngine()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -428,6 +473,38 @@ final class CameraCoachingTests: XCTestCase {
         counter.observe(movement: .squat, frame: squatDepth(), now: start.addingTimeInterval(0.05))
         XCTAssertEqual(counter.observe(movement: .squat, frame: squatStanding(), now: start.addingTimeInterval(0.2)).count, 0,
                        "A twitch shorter than the minimum cycle is not a rep")
+    }
+
+    func testSquatBounceNearDepthDoesNotStartAnotherRep() {
+        var counter = CoachingRepCounter()
+        for (index, y) in [0.70, 0.55, 0.40, 0.46, 0.41, 0.53, 0.68].enumerated() {
+            let frame = CoachingPoseFrame(personCount: 1, joints: [.leftHip: point(0.4, y)])
+            let result = counter.observe(movement: .squat, frame: frame,
+                                         now: Date(timeIntervalSinceReferenceDate: Double(index) * 0.25))
+            XCTAssertEqual(result.count, index == 6 ? 1 : 0)
+        }
+    }
+
+    func testHingeReturnDoesNotStartAReverseRepOnTheHips() {
+        var counter = CoachingRepCounter()
+        func sample(_ time: Double, _ shoulder: Double?, _ hip: Double) -> Int {
+            var joints: [CoachingJoint: CoachingJointPoint] = [.leftHip: point(0.4, hip)]
+            if let shoulder { joints[.leftShoulder] = point(0.4, shoulder) }
+            let frame = CoachingPoseFrame(personCount: 1, joints: joints)
+            return counter.observe(movement: .hinge, frame: frame,
+                                   now: Date(timeIntervalSinceReferenceDate: time)).count
+        }
+        XCTAssertEqual(sample(0, 0.8, 0.5), 0)
+        XCTAssertEqual(sample(0.3, 0.6, 0.45), 0)
+        XCTAssertEqual(sample(0.9, 0.75, 0.46), 1)
+        XCTAssertEqual(sample(1.0, 0.76, 0.46), 1)
+        XCTAssertEqual(sample(1.3, 0.82, 0.54), 1)
+        XCTAssertEqual(sample(1.9, 0.62, 0.45), 1)
+        XCTAssertEqual(sample(2.5, 0.81, 0.53), 2)
+        // A cropped shoulder must not prevent subsequent hip-only reps.
+        XCTAssertEqual(sample(3, nil, 0.53), 2)
+        XCTAssertEqual(sample(3.4, nil, 0.40), 2)
+        XCTAssertEqual(sample(4, nil, 0.53), 3)
     }
 
     func testRepCountingStaysQuietWhenTheBodyIsNotReadable() {
@@ -1219,16 +1296,9 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertEqual(burst?.speaks, false)
 
         let cue = CoachingCueCatalog.startCue(exerciseId: "squat", name: "Squat", languageCode: "en")
-        let first = CoachingExerciseGuidance.firstSet(exerciseID: "squat", cue: cue, alreadySpoken: [], muted: false)
-        XCTAssertEqual(first?.tip.showsText, true)
-        XCTAssertEqual(first?.tip.speaks, true)
-        XCTAssertTrue(first?.tip.text.contains("shoulder-width") == true)
-        let again = CoachingExerciseGuidance.firstSet(
-            exerciseID: "squat", cue: cue, alreadySpoken: first?.spoken ?? [], muted: false)
-        XCTAssertNil(again)
-        let quiet = CoachingExerciseGuidance.firstSet(exerciseID: "curl", cue: CoachingCueCatalog.startCue(exerciseId: "curl", name: "Curl", languageCode: "en"), alreadySpoken: [], muted: true)
-        XCTAssertEqual(quiet?.tip.showsText, true)
-        XCTAssertEqual(quiet?.tip.speaks, false)
+        let first = CoachingExerciseGuidance.firstSet(exerciseID: "squat", cue: cue, alreadyShown: [])
+        XCTAssertTrue(first?.contains("shoulder-width") == true)
+        XCTAssertNil(CoachingExerciseGuidance.firstSet(exerciseID: "squat", cue: cue, alreadyShown: ["squat"]))
     }
 
     func testAShallowRepCountsAndTheBurstShowsEvenWhenMuted() {
@@ -1616,6 +1686,784 @@ final class CameraCoachingTests: XCTestCase {
         XCTAssertTrue(CoachingMusicTrack.catalog.allSatisfy { $0.credit == nil })
     }
 
+    func testMultiRepSetCountsWithBodySwayAndImperfectReturn() {
+        let start = Date(timeIntervalSince1970: 9_100)
+        // Realistic 8 fps 5-rep curl set with body sway (+0.045 x drift), ±0.012 jitter,
+        // and returning 0.04 short of the exact frame-1 wrist position.
+        var curl = CoachingRepCounter()
+        var t = 0.0
+        for rep in 0..<5 {
+            let driftX = 0.012 * Double(rep)
+            let steps: [(Double, Double)] = [
+                (0.30 + 0.04 * (rep > 0 ? 1 : 0), 0.00),
+                (0.42, -0.01),
+                (0.58, 0.01),
+                (0.64, -0.01),
+                (0.52, 0.01),
+                (0.38, -0.01),
+                (0.34, 0.005)
+            ]
+            for (wristY, jitter) in steps {
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftShoulder: point(0.40 + driftX + jitter, 0.72),
+                    .rightShoulder: point(0.60 + driftX - jitter, 0.72),
+                    .leftElbow: point(0.40 + driftX, 0.50 + jitter),
+                    .rightElbow: point(0.60 + driftX, 0.50 - jitter),
+                    .leftWrist: point(0.42 + driftX + jitter, wristY),
+                    .rightWrist: point(0.58 + driftX - jitter, wristY)
+                ])
+                _ = curl.observe(movement: .curl, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.14
+            }
+        }
+        XCTAssertEqual(curl.count, 5)
+
+        // Realistic 8 fps 5-rep squat set with horizontal sway and imperfect standing return.
+        var squat = CoachingRepCounter()
+        t = 0.0
+        for rep in 0..<5 {
+            let driftX = 0.015 * Double(rep)
+            let hipYs = [rep == 0 ? 0.72 : 0.67, 0.60, 0.46, 0.42, 0.52, 0.66, 0.68]
+            for (i, hipY) in hipYs.enumerated() {
+                let jitter = i.isMultiple(of: 2) ? 0.008 : -0.008
+                let kneeXOffset = (0.72 - hipY) * 0.35
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftShoulder: point(0.40 + driftX + jitter, hipY + 0.18),
+                    .rightShoulder: point(0.60 + driftX - jitter, hipY + 0.18),
+                    .leftHip: point(0.42 + driftX, hipY + jitter),
+                    .rightHip: point(0.58 + driftX, hipY - jitter),
+                    .leftKnee: point(0.42 + driftX - kneeXOffset, 0.40),
+                    .rightKnee: point(0.58 + driftX + kneeXOffset, 0.40),
+                    .leftAnkle: point(0.41 + driftX, 0.10),
+                    .rightAnkle: point(0.59 + driftX, 0.10)
+                ])
+                _ = squat.observe(movement: .squat, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.14
+            }
+        }
+        XCTAssertEqual(squat.count, 5)
+    }
+
+    func testWalkIntoFrameThenCompleteSetCountsEveryRep() {
+        let start = Date(timeIntervalSince1970: 9_200)
+        // Hips-only squat where frame 0 is close to the phone (x=0.25, y=0.80),
+        // then user steps back to (x=0.50, y=0.64) and performs 3 squats.
+        var squat = CoachingRepCounter()
+        var t = 0.0
+        let setup: [(Double, Double)] = [(0.25, 0.80), (0.35, 0.72), (0.46, 0.65), (0.50, 0.64), (0.50, 0.64)]
+        for (x, y) in setup {
+            let frame = CoachingPoseFrame(personCount: 1, joints: [
+                .leftHip: point(x - 0.06, y),
+                .rightHip: point(x + 0.06, y)
+            ])
+            _ = squat.observe(movement: .squat, frame: frame, now: start.addingTimeInterval(t))
+            t += 0.15
+        }
+        for _ in 0..<3 {
+            for y in [0.64, 0.54, 0.44, 0.42, 0.52, 0.63, 0.64] {
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftHip: point(0.44, y),
+                    .rightHip: point(0.56, y)
+                ])
+                _ = squat.observe(movement: .squat, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.14
+            }
+        }
+        XCTAssertEqual(squat.count, 3)
+    }
+
+    func testSwappingVisibleSideAfterFirstFrameDoesNotDeadlock() {
+        let start = Date(timeIntervalSince1970: 9_300)
+        var counter = CoachingRepCounter()
+        // Frame 0 sees only the left arm while stepping in; lifting frames see only the right arm.
+        let entry = CoachingPoseFrame(personCount: 1, joints: [
+            .leftShoulder: point(0.30, 0.72),
+            .leftElbow: point(0.30, 0.52),
+            .leftWrist: point(0.30, 0.32)
+        ])
+        _ = counter.observe(movement: .curl, frame: entry, now: start)
+
+        var t = 0.2
+        for _ in 0..<2 {
+            for wrist in [(0.60, 0.30), (0.52, 0.42), (0.44, 0.54), (0.52, 0.42), (0.60, 0.30)] {
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .rightShoulder: point(0.60, 0.70),
+                    .rightElbow: point(0.60, 0.50),
+                    .rightWrist: point(wrist.0, wrist.1)
+                ])
+                _ = counter.observe(movement: .curl, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.18
+            }
+        }
+        XCTAssertEqual(counter.count, 2)
+    }
+
+    func testOtherStrengthMovementsCountCameraReps() {
+        XCTAssertTrue(CoachingMovement.other.countsCameraReps)
+        let start = Date(timeIntervalSince1970: 9_400)
+
+        // Lateral raise (mapped to .other): wrists rise to shoulder height and lower.
+        var raise = CoachingRepCounter()
+        var t = 0.0
+        for _ in 0..<3 {
+            for wristY in [0.38, 0.52, 0.70, 0.72, 0.55, 0.40] {
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftShoulder: point(0.42, 0.72), .rightShoulder: point(0.58, 0.72),
+                    .leftElbow: point(0.34, (0.72 + wristY) / 2), .rightElbow: point(0.66, (0.72 + wristY) / 2),
+                    .leftWrist: point(0.26, wristY), .rightWrist: point(0.74, wristY),
+                    .leftHip: point(0.44, 0.46), .rightHip: point(0.56, 0.46)
+                ])
+                _ = raise.observe(movement: .other, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.16
+            }
+        }
+        XCTAssertEqual(raise.count, 3)
+
+        // Chest fly (mapped to .other): wrists open wide horizontally and close together.
+        var fly = CoachingRepCounter()
+        t = 0.0
+        for _ in 0..<3 {
+            for spread in [0.06, 0.22, 0.44, 0.46, 0.24, 0.08] {
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftShoulder: point(0.42, 0.70), .rightShoulder: point(0.58, 0.70),
+                    .leftWrist: point(0.50 - spread, 0.68), .rightWrist: point(0.50 + spread, 0.68),
+                    .leftHip: point(0.44, 0.45), .rightHip: point(0.56, 0.45)
+                ])
+                _ = fly.observe(movement: .other, frame: frame, now: start.addingTimeInterval(t))
+                t += 0.16
+            }
+        }
+        XCTAssertEqual(fly.count, 3)
+    }
+
+    func testStandingStillWithVisionJitterCountsZero() {
+        let start = Date(timeIntervalSince1970: 9_500)
+        for movement in [CoachingMovement.squat, .curl, .other] {
+            var counter = CoachingRepCounter()
+            for i in 0..<60 {
+                let jx = (i % 3 == 0 ? 0.015 : (i % 3 == 1 ? -0.015 : 0.005))
+                let jy = (i % 2 == 0 ? 0.012 : -0.012)
+                let frame = CoachingPoseFrame(personCount: 1, joints: [
+                    .leftShoulder: point(0.42 + jx, 0.74 + jy),
+                    .rightShoulder: point(0.58 - jx, 0.74 - jy),
+                    .leftElbow: point(0.40 + jx, 0.54 + jy),
+                    .rightElbow: point(0.60 - jx, 0.54 - jy),
+                    .leftWrist: point(0.40 + jx, 0.34 + jy),
+                    .rightWrist: point(0.60 - jx, 0.34 - jy),
+                    .leftHip: point(0.44 + jx, 0.52 + jy),
+                    .rightHip: point(0.56 - jx, 0.52 - jy),
+                    .leftKnee: point(0.44 + jx, 0.30 + jy),
+                    .rightKnee: point(0.56 - jx, 0.30 - jy),
+                    .leftAnkle: point(0.44 + jx, 0.10 + jy),
+                    .rightAnkle: point(0.56 - jx, 0.10 - jy)
+                ])
+                _ = counter.observe(movement: movement, frame: frame, now: start.addingTimeInterval(Double(i) * 0.15))
+            }
+            XCTAssertEqual(counter.count, 0, "Jitter must not trigger false reps for \(movement)")
+        }
+    }
+
+
+    // MARK: - Pull-up V2
+
+    private func runPullUpV2(
+        _ frames: [CoachingPoseFrame],
+        dt: TimeInterval = 1.0 / 15.0,
+        config: PullUpCountingConfig = PullUpCountingConfig(),
+        cameraStable: ((TimeInterval) -> Bool?)? = nil
+    ) -> (counter: PullUpRepCounterV2, events: [PullUpRepEvent], reasons: [PullUpRejectReason], states: [PullUpState], traces: [CoachingTraceRecord]) {
+        var counter = PullUpRepCounterV2()
+        counter.config = config
+        var events: [PullUpRepEvent] = []
+        var reasons: [PullUpRejectReason] = []
+        var states: [PullUpState] = []
+        var traces: [CoachingTraceRecord] = []
+        for (index, frame) in frames.enumerated() {
+            let time = Double(index) * dt
+            let step = counter.observe(
+                frame, at: time, frameSeq: index, framePTS: time,
+                exerciseID: "pull_up", sessionID: "test-session", setID: "test-set",
+                facing: .front, cameraStable: cameraStable?(time), up: nil)
+            if let reason = step.rejectReason { reasons.append(reason) }
+            if step.stateAfter != states.last { states.append(step.stateAfter) }
+            if let event = step.repEvent { events.append(event) }
+            if let trace = step.trace { traces.append(trace) }
+        }
+        return (counter, events, reasons, states, traces)
+    }
+
+    private func pullUpProfile(_ t: TimeInterval) -> Double {
+        let ready = 0.6, up = 0.7, top = 0.2, down = 0.8
+        if t < ready { return 0 }
+        let u = t - ready
+        if u < up { return pullUpSmooth(u / up) }
+        if u < up + top { return 1 }
+        if u < up + top + down { return 1 - pullUpSmooth((u - up - top) / down) }
+        return 0
+    }
+
+    private func pullUpSmooth(_ x: Double) -> Double {
+        let c = max(0, min(1, x))
+        return c * c * (3 - 2 * c)
+    }
+
+    private func pullUpContinuousProfile(_ t: TimeInterval, count: Int) -> Double {
+        let ready = 0.7
+        if t < ready { return 0 }
+        let up = 0.65, top = 0.15, down = 0.75, bottom = 0.4
+        let cycle = up + top + down + bottom
+        let u = t - ready
+        if u >= Double(count) * cycle { return 0 }
+        let c = u.truncatingRemainder(dividingBy: cycle)
+        if c < up { return pullUpSmooth(c / up) }
+        if c < up + top { return 1 }
+        if c < up + top + down { return 1 - pullUpSmooth((c - up - top) / down) }
+        return 0
+    }
+
+    func testPullUpV2CountsOneCompleteCycleOnlyAfterBottomReturn() {
+        let rig = PullUpTestRig()
+        let frames = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        let result = runPullUpV2(frames)
+        XCTAssertEqual(result.counter.count, 1)
+        XCTAssertEqual(result.events.count, 1)
+        XCTAssertEqual(result.states, [.seek, .ready, .up, .top, .down, .ready])
+        XCTAssertFalse(result.events[0].repID.isEmpty)
+        XCTAssertFalse(result.events[0].attemptID.isEmpty)
+        XCTAssertGreaterThanOrEqual(result.events[0].commitTime, 1.9)
+        XCTAssertLessThanOrEqual(result.events[0].commitTime, 2.5)
+        XCTAssertEqual(result.events[0].sessionID, "test-session")
+        XCTAssertEqual(result.events[0].setID, "test-set")
+        XCTAssertEqual(result.events[0].count, 1)
+        let repTrace = result.traces.first { $0.repID != nil }
+        XCTAssertNotNil(repTrace)
+        XCTAssertEqual(repTrace?.profile, PullUpCountingConfig.version)
+        XCTAssertEqual(repTrace?.exerciseID, "pull_up")
+        XCTAssertEqual(repTrace?.setID, "test-set")
+        XCTAssertNotNil(repTrace?.features?["a"])
+        XCTAssertNotNil(repTrace?.countCommitTime)
+        XCTAssertEqual(repTrace?.joints?.count, CoachingJoint.allCases.count)
+    }
+
+    func testPullUpV2RejectsStationaryNoiseWristJumpsShrugsAndNonReps() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        // Stationary pose with small Vision jitter.
+        let noiseFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let p = Double(i)
+            return rig.frame(
+                p: 0,
+                jitterL: CGPoint(x: 1.5 * sin(p * 1.7), y: 1.2 * cos(p * 2.3)),
+                jitterR: CGPoint(x: -1.2 * sin(p * 1.3), y: 1.0 * cos(p * 2.1)))
+        }
+        XCTAssertEqual(runPullUpV2(noiseFrames).counter.count, 0)
+
+        // Sudden wrist spike with no body movement.
+        let wristJumpFrames = (0..<Int(3.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let jump = (t > 1.0 && t < 1.13) ? CGPoint(x: CGFloat(0.5 * rig.torso), y: 0) : CGPoint(x: 0, y: 0)
+            return rig.frame(p: 0, wristOffsetL: jump, wristOffsetR: jump)
+        }
+        XCTAssertEqual(runPullUpV2(wristJumpFrames).counter.count, 0)
+
+        // Standing arm raise / arranging clothes: wrist moves, body stays.
+        let armRaiseFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let up = pullUpSmooth(t / 0.8) - pullUpSmooth((t - 1.6) / 0.8)
+            let off = CGPoint(x: 0, y: CGFloat((up - 1.0) * 300.0))
+            return rig.frame(p: 0, wristOffsetL: off, wristOffsetR: off)
+        }
+        XCTAssertEqual(runPullUpV2(armRaiseFrames).counter.count, 0)
+
+        // Scapular shrug: shoulders rise 0.06 L, hips and hands stay.
+        let shrugFrames = (0..<Int(3.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let rise = (pullUpSmooth((t - 0.7) / 0.6) - pullUpSmooth((t - 1.6) / 0.6)) * 0.06 * rig.torso
+            return rig.frame(p: 0, shoulderExtraL: CGPoint(x: 0, y: CGFloat(rise)), shoulderExtraR: CGPoint(x: 0, y: CGFloat(rise)))
+        }
+        XCTAssertEqual(runPullUpV2(shrugFrames).counter.count, 0)
+
+        // Hanging knee raise / leg swing: hips rise, shoulder and hand stay.
+        let legRaiseFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let h = pullUpSmooth((t - 0.7) / 0.8) * (t < 2.0 ? 1 : 0)
+            return rig.frame(p: 0, hipExtraL: CGPoint(x: 0, y: CGFloat(h * 0.30 * rig.torso)),
+                             hipExtraR: CGPoint(x: 0, y: CGFloat(h * 0.30 * rig.torso)))
+        }
+        XCTAssertEqual(runPullUpV2(legRaiseFrames).counter.count, 0)
+
+        // Pull-down on the floor: hands move toward the body while the torso does not rise.
+        let pullDownFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let down = pullUpSmooth((t - 0.6) / 0.7) - pullUpSmooth((t - 1.8) / 0.7)
+            let off = CGPoint(x: 0, y: CGFloat(-down * 0.5 * rig.torso))
+            return rig.frame(p: 0, wristOffsetL: off, wristOffsetR: off)
+        }
+        XCTAssertEqual(runPullUpV2(pullDownFrames).counter.count, 0)
+
+        // Half rep: only 65% of the range.
+        let halfFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.0
+            if t >= 0.6 { p = 0.65 * pullUpSmooth((t - 0.6) / 0.7) }
+            if t >= 1.5 { p = 0.65 * (1 - pullUpSmooth((t - 1.5) / 0.8)) }
+            return rig.frame(p: p)
+        }
+        let half = runPullUpV2(halfFrames)
+        XCTAssertEqual(half.counter.count, 0)
+        XCTAssertTrue(half.reasons.contains(.topNotReached))
+
+        // Jumping to grab the bar is not a rep; the later full rep counts once.
+        let jumpGrabFrames = (0..<Int(4.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.65 * (1 - pullUpSmooth(t / 0.35))
+            if t > 1.0 { p = pullUpProfile(t - 1.0) }
+            return rig.frame(p: p)
+        }
+        XCTAssertEqual(runPullUpV2(jumpGrabFrames).counter.count, 1)
+    }
+
+    func testPullUpV2TopHoldBounceFastSlowAndMultipleSwingsCountOnceEach() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        // Hold at the top for 3 s.
+        let holdFrames = (0..<Int(6.5 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.0
+            if t >= 0.6 { p = pullUpSmooth((t - 0.6) / 0.7) }
+            if t >= 1.3 { p = 1.0 }
+            if t >= 4.3 { p = 1 - pullUpSmooth((t - 4.3) / 0.8) }
+            return rig.frame(p: p)
+        }
+        XCTAssertEqual(runPullUpV2(holdFrames).counter.count, 1)
+
+        // Bottom bounce after a rep must not reuse the same top.
+        let bounceFrames = (0..<Int(5.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = pullUpProfile(t)
+            if t > 2.5 { p = max(p, max(0, sin((t - 2.5) * 6.0)) * 0.25) }
+            return rig.frame(p: p)
+        }
+        XCTAssertEqual(runPullUpV2(bounceFrames).counter.count, 1)
+
+        // Fast then slow rep under one set.
+        let mixedFrames = (0..<Int(9.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.0
+            if t >= 0.6 && t < 2.5 {
+                let u = t - 0.6
+                if u < 0.7 { p = pullUpSmooth(u / 0.7) }
+                else if u < 0.9 { p = 1 }
+                else if u < 1.7 { p = 1 - pullUpSmooth((u - 0.9) / 0.8) }
+            } else if t >= 3.5 && t < 8.0 {
+                let u = t - 3.5
+                if u < 1.0 { p = pullUpSmooth(u / 1.0) }
+                else if u < 1.3 { p = 1 }
+                else if u < 3.7 { p = 1 - pullUpSmooth((u - 1.3) / 2.4) }
+            }
+            return rig.frame(p: p)
+        }
+        let mixed = runPullUpV2(mixedFrames)
+        XCTAssertEqual(mixed.counter.count, 2)
+        XCTAssertEqual(mixed.events.count, 2)
+
+        // Five continuous reps with unique keys.
+        let fiveFrames = (0..<Int(12.0 / dt)).map { i in rig.frame(p: pullUpContinuousProfile(Double(i) * dt, count: 5)) }
+        let five = runPullUpV2(fiveFrames)
+        XCTAssertEqual(five.counter.count, 5)
+        XCTAssertEqual(Set(five.events.map(\.repID)).count, 5)
+        XCTAssertEqual(Set(five.events.map(\.attemptID)).count, 5)
+        XCTAssertEqual(five.events.map(\.count), [1, 2, 3, 4, 5])
+        XCTAssertEqual(five.events.map(\.commitTime), five.events.map(\.commitTime).sorted())
+
+        // A mid-descent re-pull to the top reuses the attempt and still commits once.
+        let reTopFrames = (0..<Int(5.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.0
+            if t < 0.6 { p = 0 }
+            else if t < 1.3 { p = pullUpSmooth((t - 0.6) / 0.7) }
+            else if t < 1.5 { p = 1 }
+            else if t < 2.0 { p = 1 - 0.5 * pullUpSmooth((t - 1.5) / 0.5) }
+            else if t < 2.4 { p = 0.5 + 0.5 * pullUpSmooth((t - 2.0) / 0.4) }
+            else if t < 2.6 { p = 1 }
+            else if t < 3.5 { p = 1 - pullUpSmooth((t - 2.6) / 0.9) }
+            else if t < 4.1 { p = 0.5 * pullUpSmooth((t - 3.5) / 0.6) }
+            else if t < 4.7 { p = 0.5 * (1 - pullUpSmooth((t - 4.1) / 0.6)) }
+            return rig.frame(p: p)
+        }
+        let reTop = runPullUpV2(reTopFrames)
+        XCTAssertEqual(reTop.counter.count, 1)
+        XCTAssertEqual(reTop.events.count, 1)
+    }
+
+    func testPullUpV2OcclusionGapDuplicatesCameraLowRateAndTimeout() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        func occluded(_ start: Double, _ length: Double) -> [CoachingPoseFrame] {
+            (0..<Int(3.2 / dt)).map { i -> CoachingPoseFrame in
+                let t = Double(i) * dt
+                let hidden = t >= start && t < start + length
+                return rig.frame(
+                    p: pullUpProfile(t),
+                    missing: hidden ? Set([.leftWrist, .rightWrist, .leftElbow, .rightElbow]) : [])
+            }
+        }
+        XCTAssertEqual(runPullUpV2(occluded(1.65, 0.10)).counter.count, 1)
+        let long = runPullUpV2(occluded(1.65, 0.25))
+        XCTAssertEqual(long.counter.count, 0)
+        XCTAssertTrue(long.reasons.contains(.requiredJointMissing))
+
+        // Dropped frames: a gap over 250 ms discards the half rep.
+        var gapCounter = PullUpRepCounterV2()
+        let frames = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        var gapEvents: [PullUpRepEvent] = []
+        for (i, frame) in frames.enumerated() {
+            let t = Double(i) * dt
+            if t > 1.15 && t < 1.55 { continue }
+            let step = gapCounter.observe(frame, at: t, frameSeq: i, exerciseID: "pull_up", sessionID: "s", setID: "set")
+            if let event = step.repEvent { gapEvents.append(event) }
+        }
+        XCTAssertEqual(gapCounter.count, 0)
+        XCTAssertTrue(gapEvents.isEmpty)
+
+        // Duplicate timestamps are ignored; repeated identical poses at advancing times do not add reps.
+        var duplicateCounter = PullUpRepCounterV2()
+        for (i, frame) in frames.enumerated() {
+            let t = Double(i) * dt
+            let step = duplicateCounter.observe(frame, at: t, frameSeq: i, exerciseID: "pull_up", sessionID: "s", setID: "set")
+            let duplicate = duplicateCounter.observe(frame, at: t, frameSeq: i, exerciseID: "pull_up", sessionID: "s", setID: "set")
+            XCTAssertEqual(duplicate.rejectReason, .duplicateFrame)
+        }
+        XCTAssertEqual(duplicateCounter.count, 1)
+
+        // Camera move and two people immediately discard the candidate.
+        let moved = runPullUpV2(frames) { time in time > 1.2 && time < 1.5 ? false : nil }
+        XCTAssertEqual(moved.counter.count, 0)
+        XCTAssertTrue(moved.reasons.contains(.cameraMoved))
+        let twoPeople = rig.frames(duration: 2.0) { pullUpProfile($0) }.map {
+            CoachingPoseFrame(personCount: 2, joints: $0.joints, imageSize: $0.imageSize)
+        }
+        let two = runPullUpV2(twoPeople)
+        XCTAssertEqual(two.counter.count, 0)
+        XCTAssertTrue(two.reasons.contains(.multiplePeople))
+
+        // Below 12 Hz effective sampling is rejected and does not count.
+        let lowDt = 0.1
+        let lowFrames = (0..<Int(3.0 / lowDt)).map { i in rig.frame(p: pullUpProfile(Double(i) * lowDt)) }
+        let low = runPullUpV2(lowFrames, dt: lowDt)
+        XCTAssertEqual(low.counter.count, 0)
+        XCTAssertTrue(low.reasons.contains(.lowSampleRate))
+
+        // Stuck mid-range times out at 12 s with no count.
+        let stuckFrames = (0..<Int(14.0 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var p = 0.0
+            if t >= 0.6 { p = pullUpSmooth((t - 0.6) / 0.7) }
+            if t >= 1.3 { p = 0.55 }
+            return rig.frame(p: p)
+        }
+        let stuck = runPullUpV2(stuckFrames)
+        XCTAssertEqual(stuck.counter.count, 0)
+        XCTAssertTrue(stuck.reasons.contains(.timeout))
+    }
+
+    func testPullUpV2LocksSideRejectsPersonSwitchAndBilateralConflict() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let sideFrames = (0..<Int(3.2 / dt)).map { i in rig.frame(p: pullUpProfile(Double(i) * dt), leftOnly: true) }
+        XCTAssertEqual(runPullUpV2(sideFrames).counter.count, 1)
+
+        // Losing the locked side mid-rep cancels the half rep instead of swapping to the other arm.
+        let exchangeFrames = (0..<Int(3.2 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var frame = rig.frame(p: pullUpProfile(t))
+            if t > 1.1 && t < 1.8 {
+                for joint in [CoachingJoint.leftWrist, .leftElbow, .leftShoulder, .leftHip] {
+                    if let p = frame.joints[joint] {
+                        frame.joints[joint] = CoachingJointPoint(x: p.x, y: p.y, confidence: 0.1)
+                    }
+                }
+                frame = CoachingPoseFrame(personCount: 1, joints: frame.joints, imageSize: frame.imageSize)
+            }
+            return frame
+        }
+        let exchange = runPullUpV2(exchangeFrames)
+        XCTAssertEqual(exchange.counter.count, 0)
+        XCTAssertTrue(exchange.reasons.contains(.requiredJointMissing))
+
+        // Whole person shifts horizontally mid-rep.
+        let personShiftFrames = (0..<Int(3.2 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            let frame = rig.frame(p: pullUpProfile(t))
+            guard t > 1.1 && t < 1.8 else { return frame }
+            var shifted: [CoachingJoint: CoachingJointPoint] = [:]
+            for (joint, point) in frame.joints {
+                shifted[joint] = CoachingJointPoint(x: point.x - 0.5, y: point.y, confidence: point.confidence)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: shifted, imageSize: frame.imageSize)
+        }
+        XCTAssertEqual(runPullUpV2(personShiftFrames).counter.count, 0)
+
+        // Both sides look high quality but only one side rises.
+        let conflictFrames = (0..<Int(3.2 / dt)).map { i -> CoachingPoseFrame in
+            let t = Double(i) * dt
+            var frame = rig.frame(p: 0)
+            let moving = rig.frame(p: pullUpProfile(t))
+            for joint in [CoachingJoint.leftWrist, .leftElbow, .leftShoulder, .leftHip, .leftKnee, .leftAnkle] {
+                if let point = moving.joints[joint] { frame.joints[joint] = point }
+            }
+            return CoachingPoseFrame(personCount: 1, joints: frame.joints, imageSize: frame.imageSize)
+        }
+        let conflict = runPullUpV2(conflictFrames)
+        XCTAssertEqual(conflict.counter.count, 0)
+        XCTAssertTrue(conflict.reasons.contains(.inconsistentSides))
+
+        // Releasing the bar at the top without returning does not count.
+        var lostCounter = PullUpRepCounterV2()
+        var lostReasons = Set<PullUpRejectReason>()
+        for i in 0..<Int(3.0 / dt) {
+            let t = Double(i) * dt
+            let frame = t > 1.5
+                ? CoachingPoseFrame(personCount: 0, joints: [:], imageSize: rig.imageSize)
+                : rig.frame(p: pullUpProfile(t))
+            let step = lostCounter.observe(frame, at: t, frameSeq: i, exerciseID: "pull_up", sessionID: "s", setID: "set")
+            if let reason = step.rejectReason { lostReasons.insert(reason) }
+        }
+        XCTAssertEqual(lostCounter.count, 0)
+        XCTAssertTrue(lostReasons.contains(.personLost))
+    }
+
+    func testPullUpV2TransformsFrameRatesExtremeCropAndRotatedTorso() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let baseFrames = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        let base = runPullUpV2(baseFrames)
+        XCTAssertEqual(base.counter.count, 1)
+        let baseTime = base.events[0].commitTime
+
+        func transformed(_ frame: CoachingPoseFrame, scale: Double, tx: Double, ty: Double, mirror: Bool) -> CoachingPoseFrame {
+            var joints: [CoachingJoint: CoachingJointPoint] = [:]
+            let w = frame.imageSize?.width ?? 1280
+            let h = frame.imageSize?.height ?? 720
+            for (joint, p) in frame.joints {
+                var x = p.x * w, y = p.y * h
+                if mirror { x = w - x }
+                x = x * scale + tx
+                y = y * scale + ty
+                joints[joint] = CoachingJointPoint(x: x / w, y: y / h, confidence: p.confidence)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: joints, imageSize: frame.imageSize)
+        }
+        for (name, scale, tx, ty, mirror) in [
+            ("translate", 1.0, 40.0, 20.0, false),
+            ("scale", 0.8, 100.0, 50.0, false),
+            ("mirror", 1.0, 0.0, 0.0, true)
+        ] {
+            let frames = baseFrames.map { transformed($0, scale: scale, tx: tx, ty: ty, mirror: mirror) }
+            let result = runPullUpV2(frames)
+            XCTAssertEqual(result.counter.count, 1, name)
+            XCTAssertEqual(result.events.first?.commitTime ?? -1, baseTime, accuracy: 0.08, name)
+        }
+        for fps in [20.0, 30.0] {
+            let step = 1.0 / fps
+            let frames = (0..<Int(3.2 / step)).map { i in rig.frame(p: pullUpProfile(Double(i) * step)) }
+            let result = runPullUpV2(frames, dt: step)
+            XCTAssertEqual(result.counter.count, 1, "fps \(fps)")
+            XCTAssertEqual(result.events.first?.commitTime ?? -1, baseTime, accuracy: 0.12, "fps \(fps)")
+        }
+
+        // Extreme crop: wrists pushed outside the usable frame margin.
+        let cropFrames = baseFrames.map { frame -> CoachingPoseFrame in
+            var joints: [CoachingJoint: CoachingJointPoint] = [:]
+            for (joint, p) in frame.joints {
+                joints[joint] = CoachingJointPoint(x: p.x, y: min(1.02, p.y + 0.5), confidence: p.confidence)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: joints, imageSize: frame.imageSize)
+        }
+        XCTAssertEqual(runPullUpV2(cropFrames).counter.count, 0)
+
+        // Torso lies horizontally in the image: vertical projection is too short.
+        let rotated = (0..<Int(2.0 / dt)).map { _ in
+            CoachingPoseFrame(personCount: 1, joints: [
+                .leftWrist: CoachingJointPoint(x: 0.5, y: 0.8, confidence: 0.9),
+                .leftElbow: CoachingJointPoint(x: 0.45, y: 0.65, confidence: 0.9),
+                .leftShoulder: CoachingJointPoint(x: 0.35, y: 0.5, confidence: 0.9),
+                .leftHip: CoachingJointPoint(x: 0.75, y: 0.5, confidence: 0.9),
+                .rightWrist: CoachingJointPoint(x: 0.6, y: 0.8, confidence: 0.9),
+                .rightElbow: CoachingJointPoint(x: 0.55, y: 0.65, confidence: 0.9),
+                .rightShoulder: CoachingJointPoint(x: 0.4, y: 0.5, confidence: 0.9),
+                .rightHip: CoachingJointPoint(x: 0.8, y: 0.5, confidence: 0.9)
+            ], imageSize: CoachingImageSize(width: 1280, height: 720))
+        }
+        let rotatedResult = runPullUpV2(rotated)
+        XCTAssertEqual(rotatedResult.counter.count, 0)
+        XCTAssertTrue(rotatedResult.reasons.contains(.gravityProjectionShort))
+    }
+
+    func testPullUpV2ElbowCoverageLossRejectsWithoutRelaxing() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let frames = (0..<Int(2.5 / dt)).map { i in
+            rig.frame(p: pullUpProfile(Double(i) * dt), missing: Set([.leftElbow, .rightElbow]))
+        }
+        let result = runPullUpV2(frames)
+        XCTAssertEqual(result.counter.count, 0)
+        XCTAssertTrue(result.reasons.contains(.elbowInvisibleAtStart))
+    }
+
+    func testPullUpV2FallbackElbowAngleUsesUpperArmTorsoDelta() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let L = rig.torso
+        let frames = (0..<Int(3.2 / dt)).map { index -> CoachingPoseFrame in
+            let p = pullUpProfile(Double(index) * dt)
+            let g = 0.56 * p
+            let h = 0.47 * p
+            let leftS = CGPoint(x: rig.leftS.x, y: rig.leftS.y + CGFloat(g * L))
+            let leftH = CGPoint(x: rig.leftH.x, y: rig.leftH.y + CGFloat(h * L))
+            let rightS = CGPoint(x: rig.rightS.x, y: rig.rightS.y + CGFloat(g * L))
+            let rightH = CGPoint(x: rig.rightH.x, y: rig.rightH.y + CGFloat(h * L))
+            // Projected upper arm stays 0.106-0.116 L: too short for an elbow angle, long enough for fallback.
+            let angle = (Double.pi / 2) * p
+            let leftE = CGPoint(x: leftS.x + CGFloat(17.5 * sin(angle)), y: leftS.y + CGFloat(17.5 * cos(angle)))
+            let rightE = CGPoint(x: rightS.x - CGFloat(17.5 * sin(angle)), y: rightS.y + CGFloat(17.5 * cos(angle)))
+            func normalized(_ point: CGPoint, _ confidence: Double) -> CoachingJointPoint {
+                CoachingJointPoint(
+                    x: Double(point.x) / 1280.0, y: Double(point.y) / 720.0, confidence: confidence)
+            }
+            return CoachingPoseFrame(personCount: 1, joints: [
+                .leftWrist: normalized(rig.leftW, 0.9), .leftElbow: normalized(leftE, 0.9),
+                .leftShoulder: normalized(leftS, 0.9), .leftHip: normalized(leftH, 0.85),
+                .rightWrist: normalized(rig.rightW, 0.9), .rightElbow: normalized(rightE, 0.9),
+                .rightShoulder: normalized(rightS, 0.9), .rightHip: normalized(rightH, 0.85)
+            ], imageSize: rig.imageSize)
+        }
+        let result = runPullUpV2(frames)
+        XCTAssertEqual(result.counter.count, 1)
+        XCTAssertEqual(result.events.count, 1)
+    }
+
+    func testPullUpV2RoutingSwitchAndLegacyRegression() {
+        XCTAssertEqual(CoachingExerciseRoute.resolve(exerciseID: "pull_up", movement: .other, v2Enabled: false).label, "legacy")
+        XCTAssertEqual(CoachingExerciseRoute.resolve(exerciseID: "pull_up", movement: .other, v2Enabled: true).label, "pullup-v2")
+        XCTAssertEqual(CoachingExerciseRoute.resolve(exerciseID: "pull_up_kipping", movement: .other, v2Enabled: true).label, "unsupported-pullup-variant")
+        XCTAssertEqual(CoachingExerciseRoute.resolve(exerciseID: "plank", movement: .other, v2Enabled: true).label, "legacy-unknown-id")
+        XCTAssertEqual(CoachingExerciseDefinitionCatalog.pullUpNormal.allowedViews.contains("side"), true)
+        XCTAssertFalse(CoachingExerciseDefinitionCatalog.pullUpNormal.counterexamples.isEmpty)
+
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let frames = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        var oldCounter = CoachingRepCounter()
+        var routedCounter = CoachingRepCounter()
+        for (i, frame) in frames.enumerated() {
+            let t = Double(i) * dt
+            let now = Date(timeIntervalSinceReferenceDate: t)
+            let oldObservation = oldCounter.observe(movement: .other, frame: frame, now: now)
+            let routedObservation = routedCounter.observe(
+                exerciseID: "pull_up", movement: .other, frame: frame, now: now,
+                monotonicTime: t, frameSeq: i, facing: .front, v2Enabled: false,
+                sessionID: "s", setID: "set")
+            XCTAssertEqual(oldObservation, routedObservation, "Switch off must keep the legacy path")
+        }
+        XCTAssertEqual(routedCounter.count, oldCounter.count)
+
+        var v2Counter = CoachingRepCounter()
+        for (i, frame) in frames.enumerated() {
+            let t = Double(i) * dt
+            _ = v2Counter.observe(
+                exerciseID: "pull_up", movement: .other, frame: frame,
+                now: Date(timeIntervalSinceReferenceDate: t), monotonicTime: t,
+                frameSeq: i, facing: .front, v2Enabled: true, sessionID: "s", setID: "set")
+        }
+        XCTAssertEqual(v2Counter.count, 1)
+
+        var unsupported = CoachingRepCounter()
+        let unsupportedObservation = unsupported.observe(
+            exerciseID: "pull_up_kipping", movement: .other, frame: frames[0],
+            now: Date(timeIntervalSinceReferenceDate: 0), monotonicTime: 0,
+            frameSeq: 0, facing: .front, v2Enabled: true, sessionID: "s", setID: "set")
+        XCTAssertEqual(unsupportedObservation.count, 0)
+        XCTAssertEqual(unsupported.lastPullUpStep?.rejectReason, .unsupportedVariant)
+    }
+
+    func testPullUpV2PausePreservesConfirmedCountAndClearsHalfRep() {
+        let rig = PullUpTestRig()
+        let dt = 1.0 / 15.0
+        let one = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        var counter = CoachingRepCounter()
+        for (i, frame) in one.enumerated() {
+            let t = Double(i) * dt
+            _ = counter.observe(
+                exerciseID: "pull_up", movement: .other, frame: frame,
+                now: Date(timeIntervalSinceReferenceDate: t), monotonicTime: t,
+                frameSeq: i, facing: .front, v2Enabled: true, sessionID: "s", setID: "set")
+        }
+        XCTAssertEqual(counter.count, 1)
+        // Start a second rep, then pause before it returns.
+        let half = rig.frames(duration: 1.4) { t in
+            t < 0.6 ? 0 : pullUpSmooth((t - 0.6) / 0.7)
+        }
+        for (i, frame) in half.enumerated() {
+            let t = 3.0 + Double(i) * dt
+            _ = counter.observe(
+                exerciseID: "pull_up", movement: .other, frame: frame,
+                now: Date(timeIntervalSinceReferenceDate: t), monotonicTime: t,
+                frameSeq: 100 + i, facing: .front, v2Enabled: true, sessionID: "s", setID: "set")
+        }
+        counter.cancelPendingRepPreservingCount()
+        XCTAssertEqual(counter.count, 1)
+        XCTAssertNil(counter.lastPullUpStep)
+        // After resuming from a fresh hang, the next full rep still commits.
+        let fresh = rig.frames(duration: 3.0) { pullUpProfile($0) }
+        for (i, frame) in fresh.enumerated() {
+            let t = 5.0 + Double(i) * dt
+            _ = counter.observe(
+                exerciseID: "pull_up", movement: .other, frame: frame,
+                now: Date(timeIntervalSinceReferenceDate: t), monotonicTime: t,
+                frameSeq: 200 + i, facing: .front, v2Enabled: true, sessionID: "s", setID: "set")
+        }
+        XCTAssertEqual(counter.count, 2)
+    }
+
+    func testPullUpV2SpeechGateLedgerAndStaleNumberFiltering() {
+        var gate = CoachingNumberSpeechGate()
+        _ = gate.offer(sessionID: "s", setID: "set-1", attemptID: "a1", repID: "r1", count: 1, phrase: "one", now: 0)
+        let duplicate = gate.offer(sessionID: "s", setID: "set-1", attemptID: "a1", repID: "r1", count: 1, phrase: "one", now: 0.1)
+        XCTAssertTrue(duplicate.contains { $0.cancelledReason == .duplicateRep })
+        let ready = gate.takeReady(now: 0.2)
+        XCTAssertEqual(ready.item?.startedAt, 0.2)
+        // New rep supersedes the active one.
+        _ = gate.offer(sessionID: "s", setID: "set-1", attemptID: "a2", repID: "r2", count: 2, phrase: "two", now: 0.4)
+        let next = gate.takeReady(now: 0.5)
+        XCTAssertEqual(next.item?.attemptID, "a2")
+        XCTAssertTrue(next.events.contains { $0.attemptID == "a1" && $0.cancelledReason == .superseded })
+        // Switching sets drops a queued old number.
+        _ = gate.offer(sessionID: "s", setID: "set-1", attemptID: "a3", repID: "r3", count: 3, phrase: "three", now: 0.7)
+        let stale = gate.setActiveSet(sessionID: "s", setID: "set-2")
+        XCTAssertTrue(stale.contains { $0.cancelledReason == .staleSet })
+        // Expired and muted queued numbers are reported, not spoken.
+        _ = gate.offer(sessionID: "s", setID: "set-2", attemptID: "a4", repID: "r4", count: 1, phrase: "one", now: 1.0)
+        let expired = gate.takeReady(now: 3.0)
+        XCTAssertNil(expired.item)
+        XCTAssertTrue(expired.events.contains { $0.cancelledReason == .expired })
+        _ = gate.offer(sessionID: "s", setID: "set-2", attemptID: "a5", repID: "r5", count: 2, phrase: "two", now: 4.0)
+        let muted = gate.consumeWithoutSpeech(reason: .muted)
+        XCTAssertTrue(muted.contains { $0.cancelledReason == .muted })
+        let reset = gate.reset()
+        XCTAssertTrue(reset.isEmpty)
+
+        var ledger = CoachingRepCommitLedger()
+        let event = PullUpRepEvent(
+            sessionID: "s", setID: "set-1", attemptID: "a1", repID: "r1", count: 1,
+            upTime: 1, topTime: 1.5, commitTime: 2, side: "left")
+        XCTAssertTrue(ledger.commit(event))
+        XCTAssertFalse(ledger.commit(event))
+        XCTAssertTrue(ledger.contains(event))
+        ledger.reset()
+        XCTAssertFalse(ledger.contains(event))
+    }
+
     private func captureSample(
         time: Double,
         personCount: Int = 1,
@@ -1626,5 +2474,82 @@ final class CameraCoachingTests: XCTestCase {
     ) -> CoachingCaptureSample {
         CoachingCaptureSample(
             time: time, personCount: personCount, signal: signal, repCount: reps, motion: motion, movement: movement)
+    }
+}
+
+
+private struct PullUpTestRig {
+    var imageSize: CoachingImageSize { CoachingImageSize(width: width, height: height) }
+    func frames(duration: Double, dt: Double = 1.0 / 15.0, _ p: (Double) -> Double) -> [CoachingPoseFrame] {
+        (0..<Int(duration / dt)).map { frame(p: p(Double($0) * dt)) }
+    }
+    let width: Double = 1280.0
+    let height: Double = 720.0
+    let leftW: CGPoint = CGPoint(x: 500, y: 620)
+    let rightW: CGPoint = CGPoint(x: 760, y: 620)
+    let leftS: CGPoint = CGPoint(x: 520, y: 400)
+    let rightS: CGPoint = CGPoint(x: 780, y: 400)
+    let leftH: CGPoint = CGPoint(x: 500, y: 250)
+    let rightH: CGPoint = CGPoint(x: 760, y: 250)
+    let arm: Double = 112.0
+    var torso: Double {
+        let dx = 520.0 - 500.0, dy = 400.0 - 250.0
+        return (dx*dx + dy*dy).squareRoot()
+    }
+    func sub(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: a.x-b.x, y: a.y-b.y) }
+    func dist(_ a: CGPoint, _ b: CGPoint) -> Double {
+        let dx = Double(a.x-b.x), dy = Double(a.y-b.y); return (dx*dx+dy*dy).squareRoot()
+    }
+    func elbow(shoulder: CGPoint, wrist: CGPoint, left: Bool) -> CGPoint {
+        let d = dist(shoulder, wrist)
+        let half = d / 2
+        let h = (max(0, arm*arm - half*half)).squareRoot()
+        let mid = CGPoint(x: (shoulder.x+wrist.x)/2, y: (shoulder.y+wrist.y)/2)
+        let vx = Double(wrist.x - shoulder.x) / max(d, 1)
+        let vy = Double(wrist.y - shoulder.y) / max(d, 1)
+        // perpendicular chooses outward side
+        let px = -vy, py = vx
+        let sign = left ? 1.0 : -1.0
+        return CGPoint(x: mid.x + CGFloat(sign * px * h), y: mid.y + CGFloat(sign * py * h))
+    }
+    func frame(p: Double,
+               wristOffsetL: CGPoint = CGPoint(x: 0, y: 0), wristOffsetR: CGPoint = CGPoint(x: 0, y: 0),
+               shoulderExtraL: CGPoint = CGPoint(x: 0, y: 0), shoulderExtraR: CGPoint = CGPoint(x: 0, y: 0),
+               hipExtraL: CGPoint = CGPoint(x: 0, y: 0), hipExtraR: CGPoint = CGPoint(x: 0, y: 0),
+               jitterL: CGPoint = CGPoint(x: 0, y: 0), jitterR: CGPoint = CGPoint(x: 0, y: 0),
+               leftOnly: Bool = false, personCount: Int = 1, missing: Set<CoachingJoint> = [],
+               imageSize: CoachingImageSize? = nil) -> CoachingPoseFrame {
+        let L = torso
+        let g = 0.56 * p
+        let h = 0.47 * p
+        let wl = CGPoint(x: leftW.x + wristOffsetL.x, y: leftW.y + wristOffsetL.y)
+        let wr = CGPoint(x: rightW.x + wristOffsetR.x, y: rightW.y + wristOffsetR.y)
+        let sl = CGPoint(x: leftS.x + shoulderExtraL.x + jitterL.x, y: leftS.y + CGFloat(g * L) + shoulderExtraL.y + jitterL.y)
+        let sr = CGPoint(x: rightS.x + shoulderExtraR.x + jitterR.x, y: rightS.y + CGFloat(g * L) + shoulderExtraR.y + jitterR.y)
+        let hl = CGPoint(x: leftH.x + hipExtraL.x + jitterL.x, y: leftH.y + CGFloat(h * L) + hipExtraL.y + jitterL.y)
+        let hr = CGPoint(x: rightH.x + hipExtraR.x + jitterR.x, y: rightH.y + CGFloat(h * L) + hipExtraR.y + jitterR.y)
+        let el = elbow(shoulder: sl, wrist: wl, left: true)
+        let er = elbow(shoulder: sr, wrist: wr, left: false)
+        let w = imageSize?.width ?? width
+        let hh = imageSize?.height ?? height
+        func norm(_ p: CGPoint, _ conf: Double) -> CoachingJointPoint {
+            CoachingJointPoint(x: Double(p.x) / w, y: Double(p.y) / hh, confidence: conf)
+        }
+        var joints: [CoachingJoint: CoachingJointPoint] = [
+            .leftWrist: norm(wl, 0.9), .leftElbow: norm(el, 0.9),
+            .leftShoulder: norm(sl, 0.9), .leftHip: norm(hl, 0.85),
+            .leftKnee: norm(CGPoint(x: hl.x, y: hl.y - 120), 0.8),
+            .leftAnkle: norm(CGPoint(x: hl.x, y: hl.y - 230), 0.7),
+        ]
+        if !leftOnly {
+            joints[.rightWrist] = norm(wr, 0.9)
+            joints[.rightElbow] = norm(er, 0.9)
+            joints[.rightShoulder] = norm(sr, 0.9)
+            joints[.rightHip] = norm(hr, 0.85)
+            joints[.rightKnee] = norm(CGPoint(x: hr.x, y: hr.y - 120), 0.8)
+            joints[.rightAnkle] = norm(CGPoint(x: hr.x, y: hr.y - 230), 0.7)
+        }
+        for j in missing { joints.removeValue(forKey: j) }
+        return CoachingPoseFrame(personCount: personCount, joints: joints, imageSize: CoachingImageSize(width: w, height: hh))
     }
 }

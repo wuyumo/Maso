@@ -35,7 +35,7 @@
 2. 下载 1,300+ GIF + 元数据 JSON
 3. 自托管到 Cloudflare R2 / Vercel Blob (~$5/mo CDN), URL pattern e.g.
    `https://cdn.maso.app/exercises/{folder}/anim.gif`
-4. Maso 端改动:
+4. Masso 端改动:
    - 在 `Data/ExerciseLibrary.swift` 的 `ExerciseImageURL` 加 `.gif(folder:)` 方法
    - 新建 `Views/Components/AnimatedGifView.swift` 用 [SDWebImageSwiftUI](https://github.com/SDWebImage/SDWebImageSwiftUI) 渲染 GIF
    - SPM 加 SDWebImage / SDWebImageSwiftUI 依赖
