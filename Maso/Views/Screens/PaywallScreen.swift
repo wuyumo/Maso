@@ -264,7 +264,19 @@ struct PaywallScreen: View {
                     guard !processing else { return }
                     processing = true
                     Task {
+                        let plan = analyticsPlan(for: product)
+                        let introEligible = trialDays(for: product) == 7
+                        Analytics.shared.track("paywall_purchase_attempt", [
+                            "plan": .string(plan),
+                            "intro_eligible": .bool(introEligible),
+                            "source": .string(source),
+                        ])
                         let purchased = await subscriptions.purchase(product)
+                        Analytics.shared.track("paywall_purchase_result", [
+                            "plan": .string(plan),
+                            "success": .bool(purchased),
+                            "source": .string(source),
+                        ])
                         processing = false
                         if purchased { dismiss() }
                     }
@@ -333,6 +345,11 @@ struct PaywallScreen: View {
             #endif
             RestoreTrace.mark("paywall.restore.call")
             await subscriptions.restore()
+            let restored = data.settings.isPro
+            Analytics.shared.track("paywall_restore_result", [
+                "restored": .bool(restored),
+                "source": .string(source),
+            ])
             if let error = subscriptions.lastError {
                 notice = Notice(message: error)
                 subscriptions.lastError = nil
@@ -340,10 +357,21 @@ struct PaywallScreen: View {
             } else {
                 RestoreTrace.mark("paywall.notice:none")
             }
-            if data.settings.isPro {
+            if restored {
                 RestoreTrace.mark("paywall.dismiss.pro")
                 dismiss()
             }
+        }
+    }
+
+
+    /// StoreKit product id → short plan label for analytics (no raw SKU string in dashboards).
+    private func analyticsPlan(for product: Product) -> String {
+        switch product.id {
+        case SubscriptionManager.monthlyProductID: return "monthly"
+        case SubscriptionManager.yearlyProductID: return "yearly"
+        case SubscriptionManager.lifetimeProductID: return "lifetime"
+        default: return "unknown"
         }
     }
 

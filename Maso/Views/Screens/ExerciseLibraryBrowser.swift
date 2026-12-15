@@ -1005,6 +1005,12 @@ struct ExerciseDetailSheet: View {
                 }
             }
             .tint(MasoColor.text)
+            .onAppear {
+                Analytics.shared.track("exercise_detail_open", [
+                    "is_custom": .bool(exercise.id.hasPrefix("custom-")),
+                    "is_niche": .bool(exercise.isNiche),
+                ])
+            }
             .task(id: exercise.id) {
                 await loadRelatedExercises()
             }
