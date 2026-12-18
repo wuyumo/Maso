@@ -493,6 +493,10 @@
 "Detail" = "Подробнее";
 "Muscle" = "мышца";
 "Equipment" = "оборудование";
+"Default" = "По умолчанию";
+"Default (%@)" = "По умолчанию (%@)";
+"Available for this exercise" = "Для этого упражнения";
+"Other equipment" = "Другое оборудование";
 "Variation" = "Вариация";
 "None" = "Никто";
 "Optional" = "необязательный";

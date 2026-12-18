@@ -493,6 +493,10 @@
 "Detail" = "細分";
 "Muscle" = "肌群";
 "Equipment" = "器械";
+"Default" = "預設";
+"Default (%@)" = "預設（%@）";
+"Available for this exercise" = "此動作支援的器械";
+"Other equipment" = "其他常用器械";
 "Variation" = "動作";
 "None" = "無";
 "Optional" = "選填";

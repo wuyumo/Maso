@@ -555,9 +555,13 @@ final class ExerciseSelectionPolicyTests: XCTestCase {
 
         let lying = try exercise("leg_raise_lying")
         let lyingArea = ExerciseGrouping.sameAreaAlternatives(for: lying, in: ExerciseLibrary.all, excluding: [lying.id])
-        let chairGroup = try XCTUnwrap(ExerciseGrouping.group(lyingArea).first { $0.all.contains { $0.id == "leg_raise_captains_chair" } })
-        XCTAssertEqual(chairGroup.canonical.id, "leg_raise_hanging_knee")
-        XCTAssertTrue(chairGroup.commonVariants.contains { $0.id == "leg_raise_captains_chair" })
+        let areaGroups = ExerciseGrouping.group(lyingArea)
+        let chairGroup = try XCTUnwrap(areaGroups.first { $0.all.contains { $0.id == "leg_raise_captains_chair" } })
+        let kneeGroup = try XCTUnwrap(areaGroups.first { $0.all.contains { $0.id == "leg_raise_hanging_knee" } })
+        XCTAssertEqual(chairGroup.canonical.id, "leg_raise_captains_chair")
+        XCTAssertEqual(kneeGroup.canonical.id, "leg_raise_hanging_knee")
+        XCTAssertNotEqual(chairGroup.id, kneeGroup.id)
+        XCTAssertEqual(policy.programmingGroupID(for: chairGroup.canonical), policy.programmingGroupID(for: kneeGroup.canonical))
 
         let fromMachine = ExerciseGrouping.sameAreaAlternatives(for: machine, in: ExerciseLibrary.all, excluding: [machine.id])
         XCTAssertTrue(fromMachine.contains { $0.id == "leg_raise_lying" })

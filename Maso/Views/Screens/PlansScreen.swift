@@ -1198,15 +1198,27 @@ private struct EditStepView: View {
     @Environment(DataStore.self) private var data
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @State private var equipmentListOpen = false
+    @State private var variantListOpen = false
     private var uniform: Bool { data.settings.forcesUniformSetParameters }
+    private var currentExercise: Exercise { data.exById[step.exerciseId] ?? exercise }
 
     var body: some View {
         Form {
+            ExerciseFamilySetupSection(
+                exercise: currentExercise,
+                library: data.userLibrary,
+                equipmentOverride: step.equipmentOverride,
+                equipmentListOpen: $equipmentListOpen,
+                variantListOpen: $variantListOpen,
+                onEquipment: { chosen, override in applyFamilySetup(chosen: chosen, override: override) },
+                onVariant: { chosen in applyFamilySetup(chosen: chosen, override: nil) }
+            )
             paramSection
         }
         .scrollContentBackground(.hidden)
         .background(MasoColor.background)
-        .navigationTitle(exercise.displayName)
+        .navigationTitle(ExerciseFamilyIndex.cardTitle(for: currentExercise))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .tint(MasoColor.text)
@@ -1219,8 +1231,30 @@ private struct EditStepView: View {
             Button("Remove", role: .destructive) { onDelete(); dismiss() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("“\(exercise.displayName)” will be removed from this workout. Past records are kept.")
+            Text("“\(currentExercise.displayName)” will be removed from this workout. Past records are kept.")
         }
+    }
+
+    private func applyFamilySetup(chosen: Exercise, override: String?) {
+        let current = currentExercise
+        let sameLoad = ExerciseFamilyIndex.loadKey(for: current, override: step.equipmentOverride)
+            == ExerciseFamilyIndex.loadKey(for: chosen, override: override)
+        var next = uniform ? step.forcingUniformParameters() : step
+        next.exerciseId = chosen.id
+        next.equipmentOverride = override
+        if !sameLoad {
+            var probe = PlanStep(id: next.id, exerciseId: chosen.id, sets: next.sets, reps: next.reps)
+            probe.equipmentOverride = override
+            next.weight = data.suggestingMissingParameters(for: probe).weight
+            next.setWeights = nil
+            next.confirmParameter("weight")
+        }
+        if uniform {
+            next.setReps = nil
+            next.setWeights = nil
+            next.setDurations = nil
+        }
+        step = next
     }
 
     private func edit(_ field: String, _ change: (inout PlanStep) -> Void) {
@@ -1239,16 +1273,16 @@ private struct EditStepView: View {
         VStack(spacing: 12) {
             NativeIntegerParameterRow(title: "Sets", value: Binding(get: { step.sets }, set: { value in edit("sets") { $0.sets = value } }), range: 1...10, isSuggested: step.isSuggested("sets"))
             Divider()
-            if exercise.category == .strength {
+            if currentExercise.category == .strength || ExerciseWeightReference.expectsLoad(currentExercise, override: step.equipmentOverride) {
                 NativeIntegerParameterRow(title: "Reps", value: Binding(
                     get: { uniform ? (step.repsForSet(1) ?? 0) : (step.reps ?? 0) },
                     set: { value in edit("reps") { $0.reps = value } }
                 ), range: 0...50, isSuggested: step.isSuggested("reps"))
                 Divider()
-                NativeWeightParameterRow(title: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", kilograms: Binding(
+                NativeWeightParameterRow(title: ExerciseWeightReference.perDumbbell(currentExercise, override: step.equipmentOverride) ? "Weight per dumbbell" : "Weight", kilograms: Binding(
                     get: { uniform ? (step.weightForSet(1) ?? 0) : (step.weight ?? 0) },
                     set: { value in edit("weight") { $0.weight = value } }
-                ), isSuggested: step.isSuggested("weight"), isUnknown: (uniform ? step.weightForSet(1) : step.weight) == nil, allowsCalibration: ExerciseWeightReference.expectsLoad(exercise))
+                ), isSuggested: step.isSuggested("weight"), isUnknown: (uniform ? step.weightForSet(1) : step.weight) == nil, allowsCalibration: ExerciseWeightReference.expectsLoad(currentExercise, override: step.equipmentOverride))
                 CrossExerciseSuggestionBasis(suggestion: step.parameterSuggestions?["weight"])
             } else {
                 NativeIntegerParameterRow(title: "Duration", value: Binding(

@@ -612,6 +612,10 @@
 "Detail" = "Detail";
 "Muscle" = "Muscle";
 "Equipment" = "Equipment";
+"Default" = "Default";
+"Default (%@)" = "Default (%@)";
+"Available for this exercise" = "Available for this exercise";
+"Other equipment" = "Other equipment";
 "Variation" = "Variation";
 "None" = "None";
 "Optional" = "Optional";
