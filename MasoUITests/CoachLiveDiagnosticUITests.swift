@@ -544,3 +544,530 @@ final class CoachImageRouterUITests: XCTestCase {
         XCTAssertEqual(Int(count.label), before + 1, "Reopening the same result edits its meal, not a duplicate")
     }
 }
+
+@MainActor
+final class CoachSaveAndPlaylistUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func launch(_ scene: String) -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.launchEnvironment = ["MASO_EXERCISE_UI_TEST_SCENE": scene, "MASO_SHOWCASE_SEED": "1"]
+        app.launchArguments = ["-maso.selectedLanguage", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en"]
+        app.launch()
+        return app
+    }
+
+    func testSavePopoverFollowsButtonAndCancelDoesNotSave() throws {
+        let app = launch("coach-save")
+        let savedCount = app.staticTexts["routine.test.saved-count"]
+        XCTAssertTrue(savedCount.waitForExistence(timeout: 15))
+        let initialCount = try XCTUnwrap(Int(savedCount.label))
+        XCTAssertGreaterThan(initialCount, 0)
+
+        let save = app.buttons.matching(NSPredicate(format: "label == %@", "Save")).firstMatch
+        let cancel = app.buttons["routine.save.cancel"]
+        let add = app.buttons["routine.save.add"]
+        checkPopover(on: save, app: app, add: add, cancel: cancel, name: "card-portrait")
+        XCTAssertEqual(Int(savedCount.label), initialCount)
+
+        tapCenter(of: save, in: app)
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            savedCount.label == String(initialCount + 1)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed)
+        XCTAssertFalse(add.exists)
+    }
+
+    func testBatchSavePopoverAfterScrollingAndOnIPadAfterRotation() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch("coach-save")
+        let savedCount = app.staticTexts["routine.test.saved-count"]
+        XCTAssertTrue(savedCount.waitForExistence(timeout: 15))
+        let initialCount = savedCount.label
+        let batch = app.buttons["coach.save-batch"]
+        let add = app.buttons["routine.save.add"]
+        let cancel = app.buttons["routine.save.cancel"]
+        app.swipeUp()
+        checkPopover(on: batch, app: app, add: add, cancel: cancel, name: "batch-scrolled")
+        if app.frame.width >= 600 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                app.frame.width > app.frame.height
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
+            checkPopover(on: batch, app: app, add: add, cancel: cancel, name: "batch-landscape")
+        }
+        XCTAssertEqual(savedCount.label, initialCount)
+    }
+
+    private func checkPopover(on button: XCUIElement, app: XCUIApplication, add: XCUIElement,
+                              cancel: XCUIElement, name: String) {
+        for _ in 0..<5 where !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.isHittable, app.debugDescription)
+        let anchor = button.frame
+        tapCenter(of: button, in: app)
+        XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "routine.save.add").count, 1)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = name; image.lifetime = .keepAlways; self.add(image)
+        let choices = app.scrollViews.containing(.button, identifier: "routine.save.add").firstMatch
+        XCTAssertTrue(choices.exists, app.debugDescription)
+        let bounds = choices.frame
+        let distance = hypot(max(anchor.minX - bounds.maxX, bounds.minX - anchor.maxX, 0),
+                             max(anchor.minY - bounds.maxY, bounds.minY - anchor.maxY, 0))
+        XCTAssertLessThan(distance, 64, "Save anchor \(anchor), popover bounds \(bounds)")
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 5))
+    }
+
+    private func tapCenter(of button: XCUIElement, in app: XCUIApplication) {
+        let frame = button.frame
+        let origin = app.frame.origin
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y)).tap()
+    }
+
+    func testPlaylistPreservesCompletedSetsWhenReopened() {
+        let app = launch("stable-player")
+        let record = app.buttons["workout.primary"]
+        let playlist = app.buttons["workout.playlist.toggle"]
+        let progress = app.descendants(matching: .any)["workout.queue.progress.queue-step-0"].firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["workout.camera.assist"].exists)
+        playlist.tap()
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(progress.value as? String, "0/3")
+        playlist.tap()
+        XCTAssertTrue(record.isHittable)
+        record.tap()
+        playlist.tap()
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertEqual(progress.value as? String, "1/3")
+        playlist.tap()
+        playlist.tap()
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertEqual(progress.value as? String, "1/3")
+    }
+}
+
+
+@MainActor
+final class TrainingAssistPreviewUITests: XCTestCase {
+    func testCompactPreviewCountsWithoutRecordingAndCanBeClosed() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.terminate()
+        app.launchEnvironment = ["MASO_SHOWCASE_SEED": "1"]
+        app.launchArguments = ["--maso-training-assist-preview", "-maso.selectedLanguage", "zh-Hans",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans"]
+        app.launch()
+        let entrance = app.buttons["workout.camera.assist"]
+        if !entrance.waitForExistence(timeout: 5) {
+            if app.buttons["home.settings"].exists {
+                app.terminate()
+                app.launch()
+            } else {
+                let open = app.buttons["exercise.ui-test.open"]
+                if open.isHittable { open.tap() }
+            }
+        }
+        XCTAssertTrue(entrance.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(entrance.label, "AI 训练辅助")
+        let heartRate = app.descendants(matching: .any)["workout.heart-rate"].firstMatch
+        let heartWarning = app.descendants(matching: .any)["workout.heart.warning"].firstMatch
+        let heartElement = heartRate.waitForExistence(timeout: 5) ? heartRate : heartWarning
+        XCTAssertTrue(heartElement.exists, app.debugDescription)
+        XCTAssertLessThan(entrance.frame.midX, heartElement.frame.midX)
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = "01-camera-off-glass"; before.lifetime = .keepAlways; add(before)
+
+        entrance.tap()
+        let recordButton = app.buttons["workout.camera.record"]
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(recordButton.label, "开始录像")
+        XCTAssertEqual(recordButton.value as? String, "未录像")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+
+        // Legacy blocking black two-row assistant box must remain removed.
+        XCTAssertFalse(app.descendants(matching: .any)["workout.camera.assist.capability"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["workout.camera.recordingStatus"].exists)
+
+        // Three-segment top bar alignment: leading Close (✕), center HUD, trailing [Record | Flip], no overlap.
+        let hud = app.descendants(matching: .any)["workout.camera.hud"].firstMatch
+        let flipButton = app.buttons["workout.camera.flip"]
+        let closeAssistButton = app.buttons["workout.camera.closeAssist"]
+        XCTAssertTrue(hud.waitForExistence(timeout: 5))
+        XCTAssertTrue(flipButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(closeAssistButton.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(closeAssistButton.frame.maxX + 8, hud.frame.minX)
+        XCTAssertLessThanOrEqual(hud.frame.maxX + 8, recordButton.frame.minX)
+        XCTAssertLessThanOrEqual(recordButton.frame.maxX, flipButton.frame.minX)
+        XCTAssertLessThan(recordButton.frame.midX, flipButton.frame.midX)
+        XCTAssertEqual(recordButton.frame.midY, flipButton.frame.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(closeAssistButton.frame.width, 43)
+        XCTAssertGreaterThanOrEqual(recordButton.frame.width, 43)
+        XCTAssertGreaterThanOrEqual(flipButton.frame.width, 43)
+
+        // Live rep counting continues without recording.
+        let reps = app.descendants(matching: .any)["workout.camera.reps"].firstMatch
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (reps.value as? String)?.hasPrefix("1/") == true
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [counted], timeout: 8), .completed, app.debugDescription)
+        XCTAssertEqual(recordButton.value as? String, "未录像")
+
+        // Bottom clear-glass card restores exercise demo, mute toggle, native twin circular Switch (⇄) + Playlist (≡), and original parameter chip.
+        XCTAssertTrue(app.buttons["workout.camera.coach.mute"].exists)
+        let variantsButton = app.buttons["workout.variants"]
+        let playlistButton = app.buttons["workout.camera.playlist"]
+        XCTAssertTrue(variantsButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(playlistButton.waitForExistence(timeout: 5))
+        XCTAssertLessThan(variantsButton.frame.midX, playlistButton.frame.midX)
+        XCTAssertEqual(variantsButton.frame.width, playlistButton.frame.width, accuracy: 2)
+        XCTAssertEqual(variantsButton.frame.height, playlistButton.frame.height, accuracy: 2)
+        XCTAssertEqual(variantsButton.frame.midY, playlistButton.frame.midY, accuracy: 2)
+
+        // Original parameter entry exists independently of Playlist.
+        let paramChip = app.buttons["workout.camera.parameters"]
+        XCTAssertTrue(paramChip.exists)
+        XCTAssertGreaterThan(paramChip.frame.minY, playlistButton.frame.maxY - 6)
+
+        let redesigned = XCTAttachment(screenshot: app.screenshot())
+        redesigned.name = "02-camera-on-redesigned"; redesigned.lifetime = .keepAlways; add(redesigned)
+
+        // Tap Playlist (≡) -> native modal sheet with close button; closing returns to camera-on card without interrupting progress.
+        XCTAssertTrue(playlistButton.isHittable)
+        tapVisibleCenter(playlistButton, in: app)
+        let closeList = app.buttons["workout.camera.playlist.close"]
+        XCTAssertTrue(closeList.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["workout.playlist.list"].firstMatch.waitForExistence(timeout: 5))
+        let playlistSheetShot = XCTAttachment(screenshot: app.screenshot())
+        playlistSheetShot.name = "03-camera-on-playlist-sheet"; playlistSheetShot.lifetime = .keepAlways; add(playlistSheetShot)
+
+        tapVisibleCenter(closeList, in: app)
+        XCTAssertTrue(closeList.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 5))
+        XCTAssertEqual(recordButton.value as? String, "未录像")
+        XCTAssertTrue((reps.value as? String)?.hasPrefix("1/") == true)
+
+        // Tap top-right Close (✕) -> smoothly returns to camera-off training screen.
+        tapVisibleCenter(closeAssistButton, in: app)
+        XCTAssertTrue(entrance.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(recordButton.exists)
+    }
+
+    func testRecordingTopBarShiftsHUDLeftWithoutOverlap() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.terminate()
+        app.launchEnvironment = [
+            "MASO_SHOWCASE_SEED": "1",
+            "MASO_PREVIEW_RECORDING_SECONDS": "754",
+            "MASO_PREVIEW_ELAPSED_SECONDS": "754",
+            "MASO_PREVIEW_TARGET_REPS": "15",
+        ]
+        app.launchArguments = [
+            "--maso-training-assist-preview",
+            "-maso.selectedLanguage", "zh-Hans",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans",
+        ]
+        app.launch()
+
+        let entrance = app.buttons["workout.camera.assist"]
+        if !entrance.waitForExistence(timeout: 5) {
+            if app.buttons["home.settings"].exists {
+                app.terminate()
+                app.launch()
+            } else {
+                let open = app.buttons["exercise.ui-test.open"]
+                if open.isHittable { open.tap() }
+            }
+        }
+        XCTAssertTrue(entrance.waitForExistence(timeout: 10), app.debugDescription)
+        entrance.tap()
+
+        let closeAssist = app.buttons["workout.camera.closeAssist"]
+        let hud = app.descendants(matching: .any)["workout.camera.hud"].firstMatch
+        let recordButton = app.buttons["workout.camera.record"]
+        let flipButton = app.buttons["workout.camera.flip"]
+        XCTAssertTrue(closeAssist.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(hud.waitForExistence(timeout: 5))
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(flipButton.waitForExistence(timeout: 5))
+
+        // Wait for fixture rep count ("1/15") so HUD shows full two-digit elapsed + rep counter ("12:34 · 1/15").
+        let reps = app.descendants(matching: .any)["workout.camera.reps"].firstMatch
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (reps.value as? String) == "1/15"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [counted], timeout: 8), .completed, app.debugDescription)
+
+        // Idle state: centered HUD, symmetric 3-segment top bar, zero overlap.
+        XCTAssertEqual(recordButton.value as? String, "未录像")
+        let idleClose = closeAssist.frame
+        let idleHUD = hud.frame
+        let idleRecord = recordButton.frame
+        let idleFlip = flipButton.frame
+        XCTAssertLessThanOrEqual(idleClose.maxX + 8, idleHUD.minX, "Idle left gap: close=\(idleClose), hud=\(idleHUD)")
+        XCTAssertLessThanOrEqual(idleHUD.maxX + 8, idleRecord.minX, "Idle right gap: hud=\(idleHUD), record=\(idleRecord)")
+        XCTAssertLessThanOrEqual(idleRecord.maxX, idleFlip.minX, "Idle trailing gap: record=\(idleRecord), flip=\(idleFlip)")
+        XCTAssertEqual(idleHUD.midX, app.frame.midX, accuracy: 4, "Idle HUD should be centered: hud=\(idleHUD), app=\(app.frame)")
+        XCTAssertGreaterThanOrEqual(idleClose.width, 43)
+        XCTAssertGreaterThanOrEqual(idleRecord.width, 43)
+        XCTAssertGreaterThanOrEqual(idleFlip.width, 43)
+
+        let idleShot = XCTAttachment(screenshot: app.screenshot())
+        idleShot.name = "01-idle-top-bar"
+        idleShot.lifetime = .keepAlways
+        add(idleShot)
+
+        // Start simulated recording -> red timer capsule expands ("12:34"+) and HUD shifts smoothly left.
+        XCTAssertTrue(recordButton.isEnabled)
+        tapVisibleCenter(recordButton, in: app)
+        let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (recordButton.value as? String) == "正在录像"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 5), .completed, app.debugDescription)
+
+        // Allow .snappy top-bar transition to settle before capturing frame & screenshot.
+        let shifted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            recordButton.frame.width > idleRecord.width + 20
+                && hud.frame.midX < idleHUD.midX - 10
+                && hud.frame.maxX + 8 <= recordButton.frame.minX
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [shifted], timeout: 5), .completed,
+                       "HUD failed to shift cleanly: close=\(closeAssist.frame), hud=\(hud.frame), record=\(recordButton.frame), flip=\(flipButton.frame)")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+
+        let recClose = closeAssist.frame
+        let recHUD = hud.frame
+        let recRecord = recordButton.frame
+        let recFlip = flipButton.frame
+        XCTAssertGreaterThan(recRecord.width, idleRecord.width + 20, "Record capsule did not expand: \(recRecord)")
+        XCTAssertLessThan(recHUD.midX, idleHUD.midX - 10, "HUD did not shift left: idle=\(idleHUD), rec=\(recHUD)")
+        XCTAssertLessThanOrEqual(recClose.maxX + 8, recHUD.minX, "Recording left gap failed: close=\(recClose), hud=\(recHUD)")
+        XCTAssertLessThanOrEqual(recHUD.maxX + 8, recRecord.minX, "Recording right gap failed: hud=\(recHUD), record=\(recRecord)")
+        XCTAssertLessThanOrEqual(recRecord.maxX, recFlip.minX, "Recording trailing gap failed: record=\(recRecord), flip=\(recFlip)")
+        XCTAssertEqual(recRecord.midY, recFlip.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(recClose.width, 43)
+        XCTAssertGreaterThanOrEqual(recClose.height, 43)
+        XCTAssertGreaterThanOrEqual(recRecord.height, 43)
+        XCTAssertGreaterThanOrEqual(recFlip.width, 43)
+        XCTAssertGreaterThanOrEqual(recFlip.height, 43)
+        XCTAssertFalse(flipButton.isEnabled)
+
+        let recordingShot = XCTAttachment(screenshot: app.screenshot())
+        recordingShot.name = "02-recording-top-bar-shifted"
+        recordingShot.lifetime = .keepAlways
+        add(recordingShot)
+
+        // Stop simulated recording -> red capsule collapses and HUD returns to center.
+        tapVisibleCenter(recordButton, in: app)
+        let stopped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (recordButton.value as? String) == "未录像"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 5), .completed, app.debugDescription)
+        let recentered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(hud.frame.midX - idleHUD.midX) <= 3
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [recentered], timeout: 5), .completed,
+                       "HUD did not return to center: idle=\(idleHUD), restored=\(hud.frame)")
+    }
+
+    func testAssistEntryExpandsBrieflyThenCollapsesToCircularIconAndStaysCollapsed() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.terminate()
+        app.launchEnvironment = [
+            "MASO_SHOWCASE_SEED": "1",
+            "MASO_ASSIST_ENTRY_USED_SESSIONS": "0",
+            "MASO_ASSIST_ENTRY_LABEL_DURATION": "6.0",
+        ]
+        app.launchArguments = [
+            "--maso-training-assist-preview",
+            "-maso.selectedLanguage", "zh-Hans",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans",
+        ]
+        app.launch()
+
+        let entrance = app.buttons["workout.camera.assist"]
+        if !entrance.waitForExistence(timeout: 5) {
+            if app.buttons["home.settings"].exists {
+                app.terminate()
+                app.launch()
+            } else {
+                let open = app.buttons["exercise.ui-test.open"]
+                if open.isHittable { open.tap() }
+            }
+        }
+        XCTAssertTrue(entrance.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(entrance.label, "AI 训练辅助")
+
+        let expandedFrame = entrance.frame
+        XCTAssertGreaterThan(expandedFrame.width, 90, "Expected expanded labeled capsule on intro, got \(expandedFrame)")
+        XCTAssertEqual(expandedFrame.height, 48, accuracy: 3, "Expected 48pt height matching heart rate button, got \(expandedFrame)")
+
+        let expandedShot = XCTAttachment(screenshot: app.screenshot())
+        expandedShot.name = "01-assist-expanded-intro"
+        expandedShot.lifetime = .keepAlways
+        add(expandedShot)
+        XCTAssertGreaterThan(entrance.frame.width, 90, "Button collapsed before expanded screenshot finished: \(entrance.frame)")
+
+        let heartRate = app.descendants(matching: .any)["workout.heart-rate"].firstMatch
+        let heartWarning = app.descendants(matching: .any)["workout.heart.warning"].firstMatch
+        let heartElement = heartRate.waitForExistence(timeout: 2) ? heartRate : heartWarning
+        XCTAssertTrue(heartElement.exists, app.debugDescription)
+        XCTAssertLessThan(expandedFrame.maxX, heartElement.frame.minX)
+
+        // Wait for the intro timer to auto-collapse the button into a 48x48 circular icon.
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            entrance.exists && entrance.frame.width <= 52
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 10), .completed,
+                       "Assist entry did not auto-collapse from \(expandedFrame); current=\(entrance.frame)")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+
+        let collapsedFrame = entrance.frame
+        XCTAssertEqual(collapsedFrame.width, 48, accuracy: 3, "Collapsed width should be ~48pt circle: \(collapsedFrame)")
+        XCTAssertEqual(collapsedFrame.height, 48, accuracy: 3, "Collapsed height should stay 48pt: \(collapsedFrame)")
+        XCTAssertEqual(collapsedFrame.width, collapsedFrame.height, accuracy: 2.5, "Collapsed button should be circular: \(collapsedFrame)")
+        XCTAssertGreaterThan(expandedFrame.width, collapsedFrame.width + 40,
+                             "Expanded width (\(expandedFrame.width)) must be clearly wider than collapsed (\(collapsedFrame.width))")
+        XCTAssertEqual(entrance.label, "AI 训练辅助", "Accessibility label must stay intact after collapse")
+        XCTAssertTrue(entrance.isHittable)
+
+        let collapsedShot = XCTAttachment(screenshot: app.screenshot())
+        collapsedShot.name = "02-assist-collapsed-icon-only"
+        collapsedShot.lifetime = .keepAlways
+        add(collapsedShot)
+
+        // Tapping the collapsed 48x48 icon opens camera assist cleanly; closing returns to icon-only (never re-expands).
+        tapVisibleCenter(entrance, in: app)
+        let closeAssist = app.buttons["workout.camera.closeAssist"]
+        XCTAssertTrue(closeAssist.waitForExistence(timeout: 8), app.debugDescription)
+        tapVisibleCenter(closeAssist, in: app)
+        XCTAssertTrue(entrance.waitForExistence(timeout: 5), app.debugDescription)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(entrance.frame.width, 48, accuracy: 3,
+                       "Returning from camera assist must keep icon-only state: \(entrance.frame)")
+    }
+
+    func testSwipeUpOnCameraSheetDoesNotCloseAssistOrStopRecording() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.terminate()
+        app.launchEnvironment = [
+            "MASO_SHOWCASE_SEED": "1",
+            "MASO_PREVIEW_RECORDING_SECONDS": "754",
+            "MASO_PREVIEW_ELAPSED_SECONDS": "754",
+            "MASO_PREVIEW_TARGET_REPS": "15",
+        ]
+        app.launchArguments = [
+            "--maso-training-assist-preview",
+            "-maso.selectedLanguage", "zh-Hans",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans",
+        ]
+        app.launch()
+
+        let entrance = app.buttons["workout.camera.assist"]
+        if !entrance.waitForExistence(timeout: 5) {
+            if app.buttons["home.settings"].exists {
+                app.terminate()
+                app.launch()
+            } else {
+                let open = app.buttons["exercise.ui-test.open"]
+                if open.isHittable { open.tap() }
+            }
+        }
+        XCTAssertTrue(entrance.waitForExistence(timeout: 10), app.debugDescription)
+        entrance.tap()
+
+        let closeAssist = app.buttons["workout.camera.closeAssist"]
+        let hud = app.descendants(matching: .any)["workout.camera.hud"].firstMatch
+        let recordButton = app.buttons["workout.camera.record"]
+        let flipButton = app.buttons["workout.camera.flip"]
+        let cameraCard = app.descendants(matching: .any)["workout.camera.card"].firstMatch
+        let sheetHandle = app.descendants(matching: .any)["workout.camera.card.handle"].firstMatch
+        let reps = app.descendants(matching: .any)["workout.camera.reps"].firstMatch
+        let playlistButton = app.buttons["workout.camera.playlist"]
+
+        XCTAssertTrue(closeAssist.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(hud.waitForExistence(timeout: 5))
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(flipButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(cameraCard.waitForExistence(timeout: 5), app.debugDescription)
+
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (reps.value as? String) == "1/15"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [counted], timeout: 8), .completed, app.debugDescription)
+
+        // Start simulated recording and confirm active recording state.
+        tapVisibleCenter(recordButton, in: app)
+        let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (recordButton.value as? String) == "正在录像"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 5), .completed, app.debugDescription)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+
+        let beforeCardFrame = cameraCard.frame
+
+        // Swipe up aggressively on the bottom training card and on its top handle.
+        cameraCard.swipeUp()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        if sheetHandle.exists {
+            sheetHandle.swipeUp()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+
+        // Hard assertions: AI Assist stays active, card did not move/dismiss, recording & reps stay intact.
+        XCTAssertTrue(closeAssist.exists, "Swipe up must not close AI Assist: \(app.debugDescription)")
+        XCTAssertTrue(hud.exists, "Camera top HUD must remain visible after swipe up")
+        XCTAssertTrue(cameraCard.exists, "Bottom camera card must remain visible after swipe up")
+        XCTAssertFalse(entrance.exists, "Must not fall back to camera-off player after swipe up")
+        XCTAssertEqual(recordButton.value as? String, "正在录像", "Swipe up must not stop recording")
+        XCTAssertFalse(flipButton.isEnabled, "Flip must remain disabled while recording continues")
+        XCTAssertEqual(reps.value as? String, "1/15", "Live rep count must be preserved after swipe up")
+        XCTAssertEqual(cameraCard.frame.minY, beforeCardFrame.minY, accuracy: 2,
+                       "Camera card frame should not shift upward: before=\(beforeCardFrame), after=\(cameraCard.frame)")
+
+        let afterSwipeShot = XCTAttachment(screenshot: app.screenshot())
+        afterSwipeShot.name = "01-after-swipe-up-still-recording"
+        afterSwipeShot.lifetime = .keepAlways
+        add(afterSwipeShot)
+
+        // Explicit Playlist (≡) button still opens and closes the native sheet without interrupting recording or reps.
+        XCTAssertTrue(playlistButton.waitForExistence(timeout: 5))
+        tapVisibleCenter(playlistButton, in: app)
+        let closeList = app.buttons["workout.camera.playlist.close"]
+        XCTAssertTrue(closeList.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["workout.playlist.list"].firstMatch.waitForExistence(timeout: 5))
+        tapVisibleCenter(closeList, in: app)
+        XCTAssertTrue(closeList.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(closeAssist.exists)
+        XCTAssertEqual(recordButton.value as? String, "正在录像")
+        XCTAssertEqual(reps.value as? String, "1/15")
+
+        // Explicit top-left Close (✕) still exits AI Assist cleanly back to camera-off player.
+        tapVisibleCenter(closeAssist, in: app)
+        XCTAssertTrue(entrance.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(recordButton.exists)
+    }
+
+    private func tapVisibleCenter(_ element: XCUIElement, in app: XCUIApplication) {
+        let frame = element.frame
+        XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
+    }
+}

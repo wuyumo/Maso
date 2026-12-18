@@ -86,6 +86,9 @@ targets:
     entitlements:
       path: Maso/Maso.entitlements
       properties:
+        com.apple.developer.associated-domains:
+          - applinks:masso-activation.vercel.app
+          - applinks:masso-plan-share.vercel.app
         # HealthKit — 让 Maso 把训练数据写到 Apple Fitness / Health
         com.apple.developer.healthkit: true
         com.apple.security.application-groups:

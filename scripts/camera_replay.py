@@ -105,7 +105,8 @@ def main():
         ("enum CoachingRepAnnouncer {", "struct CoachingInstalledVoice:"),
         ("struct CoachingVoiceCoach:", "enum CoachingExportOrientation {"),
         ("enum CoachingJoint:", "enum CoachingPoseProjector {"),
-        ("enum CoachingRestSignal:", "enum CoachingTimelapseExporter {"),
+        ("enum CoachingRestSignal:", "struct CoachingPace:"),
+        ("struct CoachingAutoCompletePolicy:", "enum CoachingTimelapseExporter {"),
     ]
     source = "".join(logic[logic.index(start):logic.index(end)] for start, end in sections)
     start = camera.index("static func joints(from")

@@ -241,10 +241,20 @@ struct ExerciseLibraryUITestHost: View {
         if ["short-player", "long-player", "stable-player"].contains(scene), let exercise = data.exById[ProcessInfo.processInfo.environment["MASO_MARKETING_EXERCISE_ID"] ?? (ProcessInfo.processInfo.environment["MASO_MARKETING_PLAYER"] == "1" ? "barbell_row" : "bench_press_barbell")] {
             var firstClockRead = true
             let heartFixture = ProcessInfo.processInfo.environment["MASO_WORKOUT_HEART_FIXTURE"] == "1"
+            let previewElapsedOffset = Double(ProcessInfo.processInfo.environment["MASO_PREVIEW_ELAPSED_SECONDS"] ?? "")
+            let previewTargetReps = Int(ProcessInfo.processInfo.environment["MASO_PREVIEW_TARGET_REPS"] ?? "")
             let player = TrainingSessionStore(completionSound: {}, clock: {
                 let date = Date()
                 defer { firstClockRead = false }
-                return heartFixture && firstClockRead ? date.addingTimeInterval(-60) : date
+                if firstClockRead {
+                    if let offset = previewElapsedOffset, offset > 0 {
+                        return date.addingTimeInterval(-offset)
+                    }
+                    if heartFixture {
+                        return date.addingTimeInterval(-60)
+                    }
+                }
+                return date
             })
             var exercises = scene == "stable-player" ? [exercise, data.exById["incline_bench_press_barbell"]!] :
                 (scene == "long-player" ? Array(data.exercises.prefix(12)) : [exercise])
@@ -252,7 +262,7 @@ struct ExerciseLibraryUITestHost: View {
                 exercises = [data.exById["incline_bench_press_barbell"]!, data.exById["overhead_extension_dumbbell_two_hand"]!]
             }
             var plan = Plan(id: "ui-short", name: "Playlist", steps: exercises.enumerated().map { index, ex in
-                PlanStep(id: "queue-step-\(index)", exerciseId: ex.id, sets: scene == "stable-player" ? 3 : 2, reps: 8, weight: ProcessInfo.processInfo.environment["MASO_TEST_EMPTY_WEIGHT"] == "1" ? nil : (ProcessInfo.processInfo.environment["MASO_MARKETING_PLAYER"] == "1" ? 50 : 60), duration: nil)
+                PlanStep(id: "queue-step-\(index)", exerciseId: ex.id, sets: scene == "stable-player" ? 3 : 2, reps: previewTargetReps ?? 8, weight: ProcessInfo.processInfo.environment["MASO_TEST_EMPTY_WEIGHT"] == "1" ? nil : (ProcessInfo.processInfo.environment["MASO_MARKETING_PLAYER"] == "1" ? 50 : 60), duration: nil)
             }, createdAt: Date(), updatedAt: Date())
             if ProcessInfo.processInfo.environment["MASO_PREVIEW_FIVE_EXERCISES"] == "1" {
                 plan = Self.previewFiveExercisePlan(now: Date())

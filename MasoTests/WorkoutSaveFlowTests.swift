@@ -13,6 +13,19 @@ final class WorkoutSaveFlowTests: XCTestCase {
         settings.appStoreCountry = "USA"
         return DataStore(exercises: [], plans: plans, sets: [], settings: settings)
     }
+    func testAnotherCardCannotReplaceOrCancelPendingConfirmation() {
+        let data = store([plan("existing")])
+        let flow = WorkoutSaveFlow()
+        flow.request([plan("A")], anchorID: "first", data: data) { XCTFail() }
+        flow.request([plan("B")], anchorID: "second", data: data) { XCTFail() }
+        flow.cancel(anchorID: "second")
+        XCTAssertEqual(flow.candidate?.first?.id, "A")
+        flow.cancel(anchorID: "first")
+        XCTAssertNil(flow.candidate)
+        XCTAssertNil(flow.confirmationAnchorID)
+        XCTAssertEqual(data.plans.count, 1)
+    }
+
     func testSourceAnchorOnlyBelongsToItsPendingRequest() {
         let data = store([plan("existing")])
         let flow = WorkoutSaveFlow()

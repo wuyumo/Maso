@@ -96,7 +96,6 @@ struct CoachScreen: View {
     @State private var confirmNewConversation = false
     /// 生成卡 tap → 详情 (browse 态: Save toggle + Start).
     @State private var detailPlan: CoachWorkoutDetail? = nil
-    @State private var saveAfterDetail: Plan? = nil
 
     // ── composer ──
     @State private var composerText = ""
@@ -344,24 +343,18 @@ struct CoachScreen: View {
         }
         // ── sheet 层 (子 sheet 各挂各自 presenter 的内容树, 一次只会开一个) ──
         .navigationDestination(item: $detailPlan) { route in
-            // 生成卡详情 — browse 态: Save = 书签 toggle (不关页面, CTA 随 savedOverride 实时翻);
-            // Start 先返回再启动 (player 是 RootView 的 fullScreenCover).
+            let anchor = "detail-" + route.plan.id
             PlanDetailSheet(
                 initialPlan: route.plan,
                 onStart: { p in detailPlan = nil; DispatchQueue.main.async { onStart(p) } },
                 onAddToSaved: { p in
                     guard !data.isCoachPlanSaved(p) else { return }
-                    saveAfterDetail = p
-                    detailPlan = nil
+                    requestReplaceAll([p], anchorID: anchor)
                 },
                 savedOverride: data.isCoachPlanSaved(route.plan),
                 usesParentNavigation: true
             )
-        }
-        .onChange(of: detailPlan) { _, plan in
-            guard plan == nil, let saved = saveAfterDetail else { return }
-            saveAfterDetail = nil
-            DispatchQueue.main.async { requestReplaceAll([saved]) }
+            .environment(\.coachSaveAnchor, saveAnchor(anchor))
         }
         .sheet(item: $photoRequest) { request in
             PhotoPicker(image: photoBinding(for: request.slot), source: request.source)
@@ -406,7 +399,6 @@ struct CoachScreen: View {
                 .presentationDragIndicator(.visible)
         }
         .aiUpgradeReminder(aiUpgradePrompt)
-        .workoutSaveConfirmation(flow: workoutSaveFlow) { paywallPresented = true }
         .confirmationDialog("Start a new conversation?", isPresented: $confirmNewConversation, titleVisibility: .visible) {
             Button(NSLocalizedString("New conversation", comment: ""), role: .destructive) {
                 // QA修复②配套: 缓冲的深链请求属于旧对话, 先清 — 否则 reset 把 isGenerating 翻 false
@@ -771,6 +763,7 @@ struct CoachScreen: View {
                         Task { await ExerciseDemoService.shared.prefetch(plan.steps.map(\.exerciseId), priority: true) }
                     }
                 }, equalHeight: true, scalesDuringScroll: false) { i, plan, cardHeight in
+                    let anchor = "card-\(msg.id)-\(i)-\(plan.id)"
                     let previousPlans = msg.previousPlans ?? []
                     let previousPlan = previousPlans.first(where: {
                         $0.name.caseInsensitiveCompare(plan.name) == .orderedSame
@@ -783,7 +776,7 @@ struct CoachScreen: View {
                         onStart: { composerFocused = false; onStart(plan) },
                         onShowDetail: { detailPlan = CoachWorkoutDetail(plan: plan) },
                         prominentStart: false,
-                        addAction: msg.isSingleWorkout ? nil : { requestReplaceAll([plan]) },
+                        addAction: msg.isSingleWorkout ? nil : { requestReplaceAll([plan], anchorID: anchor) },
                         addActionTitle: data.isCoachPlanSaved(plan) ? "Saved" : "Save",
                         compactLayout: true,
                         savedOverride: data.isCoachPlanSaved(plan),
@@ -793,6 +786,7 @@ struct CoachScreen: View {
                             ? { name in beginTargetedSwap(name) } : nil,
                         fixedHeight: cardHeight
                     )
+                    .environment(\.coachSaveAnchor, saveAnchor(anchor))
                 }
                 .padding(.horizontal, -MasoMetrics.pagePaddingHorizontal)
                 .accessibilityIdentifier("coach.planCarousel")
@@ -805,7 +799,7 @@ struct CoachScreen: View {
                         AddToPlansButton(isSaved: saved,
                                          titleOverride: saved ? "Saved" : "Save all plans",
                                          action: { requestReplaceAll(plans, anchorID: msg.id) })
-                        .workoutSaveConfirmation(flow: workoutSaveFlow, anchorID: msg.id) { paywallPresented = true }
+                        .environment(\.coachSaveAnchor, saveAnchor(msg.id))
                         .accessibilityIdentifier("coach.save-batch")
                         .disabled(saved)
 
@@ -1619,7 +1613,12 @@ struct CoachScreen: View {
     }
 
     /// 保存一整批 coach routines；已有 routines 时先让用户选择替换或追加.
-    private func requestReplaceAll(_ plans: [Plan], anchorID: String? = nil) {
+    private func saveAnchor(_ id: String) -> CoachSaveAnchor {
+        CoachSaveAnchor(flow: workoutSaveFlow, id: id) { paywallPresented = true }
+    }
+
+    private func requestReplaceAll(_ plans: [Plan], anchorID: String) {
+        composerFocused = false
         workoutSaveFlow.request(plans, anchorID: anchorID, data: data) { paywallPresented = true }
     }
 

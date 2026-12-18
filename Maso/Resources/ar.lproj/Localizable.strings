@@ -2607,3 +2607,41 @@
 "Assess my physique" = "تقييم بنية الجسم";
 
 "Clear template" = "مسح القالب";
+
+/* Workout video and camera guidance */
+"Record video" = "تسجيل فيديو";
+"Starting recording…" = "جارٍ بدء التسجيل…";
+"Not enough space to record" = "لا توجد مساحة كافية للتسجيل";
+"Recording unavailable" = "التسجيل غير متاح";
+"Recording interrupted" = "انقطع التسجيل";
+"Face the camera with your shoulders visible" = "واجه الكاميرا وأظهر كتفيك";
+"Step back to show your hips and knees" = "تراجع حتى يظهر الوركان والركبتان";
+"Show your shoulder, elbow and wrist" = "أظهر الكتف والمرفق والمعصم";
+"Show your shoulders and wrists" = "أظهر الكتفين والمعصمين";
+"Slow down" = "تمهّل";
+"Close exercise list" = "إغلاق قائمة التمارين";
+"Resume recording" = "استئناف التسجيل";
+"Recording video" = "جارٍ تسجيل الفيديو";
+"AI Training Assist" = "مساعد التدريب بالذكاء الاصطناعي";
+"AI Assist" = "مساعد التدريب";
+"Not recording" = "لا يوجد تسجيل";
+"Start recording" = "بدء التسجيل";
+"Cancel recording" = "إلغاء التسجيل";
+"Finishing recording…" = "جارٍ إنهاء التسجيل…";
+"Turn off AI Assist" = "إيقاف مساعد التدريب";
+"Starting AI Assist…" = "جارٍ بدء مساعد التدريب…";
+"Live camera preview" = "معاينة مباشرة للكاميرا";
+"Live rep counting" = "عدّ التكرارات مباشرة";
+"Live reps · Pace reminders" = "عدّ التكرارات · تذكيرات بالوتيرة";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "يقدّم مساعد التدريب بالذكاء الاصطناعي ملاحظات مباشرة عبر الكاميرا. يُحفظ الفيديو على هذا الـ iPhone فقط عند الضغط على «بدء التسجيل». يمكنك كتم الإرشادات الصوتية من شاشة الكاميرا.";
+
+"Activate Masso Pro?" = "هل تريد تفعيل Masso Pro؟";
+
+"Enter activation code" = "إدخال رمز التفعيل";
+"Activation code" = "رمز التفعيل";
+
+"Record" = "تسجيل";
+"Flip camera" = "تبديل الكاميرا";
+"Stop recording" = "إيقاف التسجيل";
+"Mute coach" = "كتم صوت المدرب";
+"Unmute coach" = "تشغيل صوت المدرب";

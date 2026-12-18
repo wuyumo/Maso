@@ -165,15 +165,9 @@ struct MuscleStatusOverviewCard: View {
                                             .multilineTextAlignment(.leading)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
-                                    .foregroundStyle(Color.blue)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    // 次级钮玻璃 (映射表②); 形状保持圆角矩形 — 多行文案撑不成胶囊.
-                                    .glassButtonBackground(tint: Color.blue.opacity(0.25),
-                                                           fallback: Color.blue.opacity(0.16),
-                                                           in: RoundedRectangle(cornerRadius: 10))
+                                    .foregroundStyle(MasoColor.accent)
                                 }
-                                .buttonStyle(.plain)
+                                .muscleStatusCompactUnlockGlassButtonStyle()
                                 shareButton
                             }
 
@@ -325,4 +319,37 @@ struct MuscleWalkthroughHeader: View {
         .onDisappear { isMounted = false }
     }
 
+}
+
+private extension View {
+    /// Compact Muscle Status overview variant: Masso green-themed Liquid Glass on iOS 26+, `.ultraThinMaterial` + soft accent tint on iOS 18.
+    func muscleStatusCompactUnlockGlassButtonStyle() -> some View {
+        self.buttonStyle(MuscleStatusCompactUnlockGlassButtonStyle())
+    }
+}
+
+private struct MuscleStatusCompactUnlockGlassButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let label = configuration.label
+            .foregroundStyle(MasoColor.accent)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+        if #available(iOS 26.0, *) {
+            label
+                .glassEffect(.regular.tint(MasoColor.accent.opacity(0.25)).interactive(), in: shape)
+                .contentShape(shape)
+        } else {
+            label
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(MasoColor.accent.opacity(0.16))
+                    }
+                }
+                .contentShape(shape)
+                .opacity(configuration.isPressed ? 0.72 : 1)
+                .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+        }
+    }
 }

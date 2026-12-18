@@ -11,7 +11,7 @@ import HealthKit
         data.settings.coachIntroTipPending = false
         data.settings.coachBodyPhotoTipSeen = true
         data.settings.firstHomeMuscleIntroPending = false
-        data.settings.debugProUnlock = true
+        data.settings.debugProUnlock = ProcessInfo.processInfo.environment["MASO_TEST_FREE_USER"] != "1"
         if ProcessInfo.processInfo.environment["MASO_MARKETING_MUSCLE"] == "1" {
             let isMorning = ProcessInfo.processInfo.environment["MASO_MARKETING_MORNING"] == "1"
             let workoutDate = Date().addingTimeInterval(ProcessInfo.processInfo.environment["MASO_MARKETING_GYM"] == "1" ? -72 * 3600 : (isMorning ? -26 * 3600 : -3600))

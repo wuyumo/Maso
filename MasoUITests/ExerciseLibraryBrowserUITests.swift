@@ -2512,3 +2512,44 @@ final class CatalogIdentityAuditUITests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class PolarDeepLinkUITests: XCTestCase {
+    func testHTTPSActivationCanBeCanceledFromStartupAndForeground() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.launchEnvironment = ["MASO_SHOWCASE_SEED": "1"]
+        app.launchArguments = ["--activation-link-fixture", "-maso.selectedLanguage", "en", "-AppleLanguages", "(en)"]
+        app.launch()
+        let prompt = app.alerts["Activate Masso Pro?"]
+        for (index, character) in ["a", "b"].enumerated() {
+            if index == 1 { app.open(try XCTUnwrap(URL(string: "maso://activation-fixture"))) }
+            XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+            XCTAssertFalse(prompt.staticTexts[String(repeating: character, count: 64)].exists)
+            prompt.buttons["Cancel"].tap()
+            XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.alerts["Masso Pro"].exists)
+        }
+        app.terminate()
+    }
+
+    func testLegacyActivationCanBeCanceledOnColdAndWarmOpen() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.launchEnvironment = ["MASO_SHOWCASE_SEED": "1"]
+        app.launchArguments = ["-maso.selectedLanguage", "en", "-AppleLanguages", "(en)"]
+        app.launch()
+        app.terminate()
+
+        let prompt = app.alerts["Activate Masso Pro?"]
+        let outcome = app.alerts["Masso Pro"]
+        for key in ["fixture-cold", "fixture-warm"] {
+            let url = try XCTUnwrap(URL(string: "maso://activate?key=\(key)"))
+            app.open(url)
+            XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+            XCTAssertTrue(prompt.buttons["Continue"].exists)
+            XCTAssertFalse(prompt.staticTexts[key].exists)
+            prompt.buttons["Cancel"].tap()
+            XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(outcome.exists)
+        }
+    }
+}

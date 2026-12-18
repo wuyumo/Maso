@@ -2607,3 +2607,41 @@
 "Assess my physique" = "Körperbau einschätzen";
 
 "Clear template" = "Vorlage löschen";
+
+/* Workout video and camera guidance */
+"Record video" = "Video aufnehmen";
+"Starting recording…" = "Aufnahme startet…";
+"Not enough space to record" = "Zu wenig Speicherplatz für die Aufnahme";
+"Recording unavailable" = "Aufnahme nicht verfügbar";
+"Recording interrupted" = "Aufnahme unterbrochen";
+"Face the camera with your shoulders visible" = "Schau zur Kamera und zeige deine Schultern";
+"Step back to show your hips and knees" = "Geh zurück, bis Hüfte und Knie sichtbar sind";
+"Show your shoulder, elbow and wrist" = "Zeige Schulter, Ellbogen und Handgelenk";
+"Show your shoulders and wrists" = "Zeige Schultern und Handgelenke";
+"Slow down" = "Langsamer";
+"Close exercise list" = "Übungsliste schließen";
+"Resume recording" = "Aufnahme fortsetzen";
+"Recording video" = "Videoaufnahme läuft";
+"AI Training Assist" = "KI-Trainingshilfe";
+"AI Assist" = "KI-Hilfe";
+"Not recording" = "Keine Aufnahme";
+"Start recording" = "Aufnahme starten";
+"Cancel recording" = "Aufnahme abbrechen";
+"Finishing recording…" = "Aufnahme wird beendet …";
+"Turn off AI Assist" = "KI-Trainingshilfe ausschalten";
+"Starting AI Assist…" = "KI-Hilfe wird gestartet …";
+"Live camera preview" = "Live-Kameravorschau";
+"Live rep counting" = "Live-Wiederholungen";
+"Live reps · Pace reminders" = "Live-Wiederholungen · Tempo-Hinweise";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "Die KI-Trainingshilfe gibt über die Kamera direkt Rückmeldung. Videos werden erst nach dem Antippen von „Aufnahme starten“ auf diesem iPhone gespeichert. Sprachhinweise lassen sich in der Kameraansicht stummschalten.";
+
+"Activate Masso Pro?" = "Masso Pro aktivieren?";
+
+"Enter activation code" = "Aktivierungscode eingeben";
+"Activation code" = "Aktivierungscode";
+
+"Record" = "Aufnahme";
+"Flip camera" = "Kamera wechseln";
+"Stop recording" = "Aufnahme stoppen";
+"Mute coach" = "Coach stummschalten";
+"Unmute coach" = "Coach-Ton einschalten";

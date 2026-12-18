@@ -124,20 +124,411 @@ struct WatchCommand: Codable {
     var value: Double? = nil
 }
 
-/// Pinned training footer. The list, heart rate, and More controls stay inside
-/// the safe area instead of scrolling away with the exercise content.
+/// Semantic RGB tokens for Masso Watch actions.
+/// Keeps primary forward actions (Masso green) strictly separated from reversible
+/// undo actions (white glass) and destructive actions (system red).
+struct WatchSemanticRGB: Equatable {
+    var red: Double
+    var green: Double
+    var blue: Double
+}
+
+enum WatchActionPalette {
+    /// Masso primary brand green (#1ED760) — forward progression (Log set / Skip rest).
+    static let primaryAccent = WatchSemanticRGB(red: 30 / 255, green: 215 / 255, blue: 96 / 255)
+    /// White tint — restrained reversible glass/surface for Undo Log Set.
+    static let undoTint = WatchSemanticRGB(red: 1.0, green: 1.0, blue: 1.0)
+    /// White foreground — label and icon on OLED black and tinted glass.
+    static let undoForeground = WatchSemanticRGB(red: 1.0, green: 1.0, blue: 1.0)
+    /// Tinted capsule fill opacity on pre-watchOS 26 fallback.
+    static let undoSurfaceOpacity: Double = 0.20
+    /// Tinted Liquid Glass opacity on watchOS 26+.
+    static let undoGlassTintOpacity: Double = 0.24
+    /// Subtle border opacity for crisp OLED separation.
+    static let undoBorderOpacity: Double = 0.42
+}
+
+/// Screen-size tier across all supported Apple Watch case sizes.
+enum WatchSizeTier: String, Equatable, CaseIterable {
+    case compact   // 40mm (162×197), 41mm (176×215)
+    case standard  // 42mm S10–12 (187×223), 44mm (184×224), 45mm (198×242)
+    case large     // 46mm S10–12 (208×248), 49mm Ultra 1–4 (205×251 / 211×257)
+}
+
+/// Adaptive layout specification for MasoWatch screens across 40mm–49mm Ultra.
+/// Uses bezel- and status-clock-aware top/bottom insets instead of watchOS's oversized
+/// default navigation-bar safe area (~40–54pt top + ~28–38pt bottom), eliminating dead
+/// black bands on 40mm/41mm while scaling typography, controls, and spacing cleanly.
+struct WatchLayoutMetrics: Equatable {
+    var tier: WatchSizeTier
+    var screenWidth: CGFloat
+    var screenHeight: CGFloat
+    var topInset: CGFloat
+    var bottomInset: CGFloat
+    var horizontalInset: CGFloat
+    var usableHeight: CGFloat
+
+    // Header typography & line budget
+    var titleFont: CGFloat
+    var titleLineHeight: CGFloat
+    var titleLines: Int
+    var metaFont: CGFloat
+    var metaLineHeight: CGFloat
+    var nextFont: CGFloat
+    var nextLineHeight: CGFloat
+    var nextInline: Bool
+    var headerSpacing: CGFloat
+
+    // Middle parameter pill / countdown
+    var parameterHeight: CGFloat
+    var parameterCornerRadius: CGFloat
+    var parameterDigitFont: CGFloat
+    var parameterUnitFont: CGFloat
+    var countdownDigitFont: CGFloat
+
+    // Primary CTA
+    var primaryHeight: CGFloat
+    var primaryVisualHeight: CGFloat
+    var primaryFont: CGFloat
+
+    // Bottom utility bar
+    var footerHeight: CGFloat
+    var footerIconFont: CGFloat
+    var heartFont: CGFloat
+    var heartIconFont: CGFloat
+
+    // Vertical section breathing room
+    var sectionSpacing: CGFloat
+    var footerSpacing: CGFloat
+
+    // Undo overlay metrics (anchored in the same lower CTA zone as Log set)
+    var undoRingSize: CGFloat
+    var undoRingLineWidth: CGFloat
+    var undoCountdownFont: CGFloat
+    var undoButtonHeight: CGFloat
+    var undoButtonFont: CGFloat
+
+    // Idle & Done scaling
+    var heroMarkSize: CGFloat
+    var heroTitleFont: CGFloat
+    var heroBodyFont: CGFloat
+
+    var fits: Bool
+    var headerBudget: CGFloat
+
+    /// Worst-case vertical stack height (when title uses all allowed `titleLines`).
+    func requiredHeight(showsNext: Bool) -> CGFloat {
+        let titleBlock = titleLineHeight * CGFloat(titleLines)
+        let nextBlock: CGFloat = (showsNext && !nextInline) ? (headerSpacing + nextLineHeight) : 0
+        let headerBlock = titleBlock + headerSpacing + metaLineHeight + nextBlock
+        return headerBlock + sectionSpacing + parameterHeight + sectionSpacing + primaryHeight + footerSpacing + footerHeight
+    }
+
+    static func tier(for screenSize: CGSize) -> WatchSizeTier {
+        if screenSize.width <= 180 || screenSize.height <= 216 {
+            return .compact
+        }
+        if screenSize.width <= 200 && screenSize.height <= 244 {
+            return .standard
+        }
+        return .large
+    }
+
+    /// Top inset clears the system status-bar clock in the top-right corner with a clean 4–6pt
+    /// gap without reserving watchOS's extra ~18–22pt empty navigation title band.
+    static func clockClearanceTopInset(for screenSize: CGSize) -> CGFloat {
+        guard screenSize.height >= 180 else { return 0 }
+        let base = 26 + (screenSize.height - 197) * 0.217
+        // Modern Series 10–12 42mm (187×223) has wider corner radius than 44mm SE (184×224),
+        // placing the clock ~1–2pt lower.
+        let wideCornerBump: CGFloat = (screenSize.width >= 186 && screenSize.height <= 226) ? 1 : 0
+        return min(40, max(25, (base + wideCornerBump).rounded()))
+    }
+
+    /// Bottom inset keeps the horizontally-inset bottom utility icons safely inside the curved bezel.
+    static func bezelBottomInset(for screenSize: CGSize, tier: WatchSizeTier) -> CGFloat {
+        guard screenSize.height >= 180 else { return 0 }
+        switch tier {
+        case .compact:
+            return screenSize.height <= 202 ? 6 : 7
+        case .standard:
+            return 8
+        case .large:
+            return screenSize.height <= 249 ? 9 : 10
+        }
+    }
+
+    static func horizontalInset(for screenSize: CGSize, tier: WatchSizeTier) -> CGFloat {
+        switch tier {
+        case .compact:
+            return screenSize.width <= 168 ? 10 : 11
+        case .standard:
+            return screenSize.width >= 195 ? 13 : 12
+        case .large:
+            return 14
+        }
+    }
+
+    static func resolve(screenSize: CGSize, showsNext: Bool) -> WatchLayoutMetrics {
+        let tier = Self.tier(for: screenSize)
+        let topInset = clockClearanceTopInset(for: screenSize)
+        let bottomInset = bezelBottomInset(for: screenSize, tier: tier)
+        let hInset = horizontalInset(for: screenSize, tier: tier)
+        let usableHeight = max(0, screenSize.height - topInset - bottomInset)
+        return resolveForUsableArea(
+            screenSize: screenSize,
+            tier: tier,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            horizontalInset: hInset,
+            usableHeight: usableHeight,
+            showsNext: showsNext
+        )
+    }
+
+    static func resolve(on screen: WatchPlayerLayout.Screen, showsNext: Bool) -> WatchLayoutMetrics {
+        resolve(screenSize: CGSize(width: screen.width, height: screen.height), showsNext: showsNext)
+    }
+
+    /// Resolves adaptive metrics inside a given usable height (used by both full-bleed
+    /// watch screens and constrained-height unit tests).
+    static func resolveForUsableArea(
+        screenSize: CGSize,
+        tier: WatchSizeTier,
+        topInset: CGFloat,
+        bottomInset: CGFloat,
+        horizontalInset: CGFloat,
+        usableHeight: CGFloat,
+        showsNext: Bool
+    ) -> WatchLayoutMetrics {
+        let isTiny = screenSize.width <= 168 || usableHeight <= 170
+        let isMidStandard = tier == .standard && usableHeight < 192
+
+        var titleFont: CGFloat
+        var titleLineHeight: CGFloat
+        var titleLines: Int
+        var metaFont: CGFloat
+        var metaLineHeight: CGFloat
+        var nextFont: CGFloat
+        var nextLineHeight: CGFloat
+        var headerSpacing: CGFloat
+        var parameterHeight: CGFloat
+        var parameterCornerRadius: CGFloat
+        var parameterDigitFont: CGFloat
+        var parameterUnitFont: CGFloat
+        var countdownDigitFont: CGFloat
+        var primaryHeight: CGFloat
+        var primaryVisualHeight: CGFloat
+        var primaryFont: CGFloat
+        var footerHeight: CGFloat
+        var footerIconFont: CGFloat
+        var heartFont: CGFloat
+        var heartIconFont: CGFloat
+        var sectionSpacing: CGFloat
+        var footerSpacing: CGFloat
+        var undoRingSize: CGFloat
+        var undoRingLineWidth: CGFloat
+        var undoCountdownFont: CGFloat
+        var undoButtonHeight: CGFloat
+        var undoButtonFont: CGFloat
+        var heroMarkSize: CGFloat
+        var heroTitleFont: CGFloat
+        var heroBodyFont: CGFloat
+
+        switch tier {
+        case .compact:
+            titleFont = isTiny ? 14.5 : 15
+            titleLineHeight = isTiny ? 18 : 17
+            titleLines = (isTiny && showsNext) ? 1 : 2
+            metaFont = 11.5
+            metaLineHeight = isTiny ? 14 : 13.5
+            nextFont = 11
+            nextLineHeight = 13
+            headerSpacing = 2
+            parameterHeight = isTiny ? 34 : 35
+            parameterCornerRadius = 11
+            parameterDigitFont = isTiny ? 18 : 19
+            parameterUnitFont = 11
+            countdownDigitFont = isTiny ? 28 : 30
+            primaryHeight = 44
+            primaryVisualHeight = isTiny ? 38 : 39
+            primaryFont = 14
+            footerHeight = 30
+            footerIconFont = 15
+            heartFont = 11
+            heartIconFont = 9.5
+            sectionSpacing = isTiny ? 3 : 2.5
+            footerSpacing = 0
+            undoRingSize = isTiny ? 54 : 60
+            undoRingLineWidth = 3.5
+            undoCountdownFont = isTiny ? 24 : 26
+            undoButtonHeight = 44
+            undoButtonFont = isTiny ? 12.5 : 13
+            heroMarkSize = isTiny ? 32 : 36
+            heroTitleFont = 14
+            heroBodyFont = 12
+        case .standard:
+            titleFont = isMidStandard ? 15 : 15.5
+            titleLineHeight = isMidStandard ? 17.5 : 18.5
+            titleLines = 2
+            metaFont = 12
+            metaLineHeight = isMidStandard ? 14 : 15
+            nextFont = 11.5
+            nextLineHeight = isMidStandard ? 13.5 : 14
+            headerSpacing = 2
+            parameterHeight = isMidStandard ? 36 : 40
+            parameterCornerRadius = 12
+            parameterDigitFont = isMidStandard ? 20 : 21
+            parameterUnitFont = 11.5
+            countdownDigitFont = isMidStandard ? 32 : 35
+            primaryHeight = isMidStandard ? 44 : 46
+            primaryVisualHeight = isMidStandard ? 40 : 42
+            primaryFont = 14.5
+            footerHeight = isMidStandard ? 30 : 32
+            footerIconFont = 16
+            heartFont = 11.5
+            heartIconFont = 10
+            sectionSpacing = isMidStandard ? 3 : 4
+            footerSpacing = isMidStandard ? 0 : 1
+            undoRingSize = isMidStandard ? 64 : 68
+            undoRingLineWidth = 4
+            undoCountdownFont = 28
+            undoButtonHeight = 48
+            undoButtonFont = 14
+            heroMarkSize = 38
+            heroTitleFont = 15
+            heroBodyFont = 12.5
+        case .large:
+            titleFont = 16.5
+            titleLineHeight = 19
+            titleLines = 2
+            metaFont = 12.5
+            metaLineHeight = 15
+            nextFont = 12
+            nextLineHeight = 14
+            headerSpacing = 2
+            parameterHeight = 42
+            parameterCornerRadius = 13
+            parameterDigitFont = 23
+            parameterUnitFont = 12
+            countdownDigitFont = 38
+            primaryHeight = 46
+            primaryVisualHeight = 42
+            primaryFont = 15.5
+            footerHeight = 32
+            footerIconFont = 17
+            heartFont = 12
+            heartIconFont = 10.5
+            sectionSpacing = 4
+            footerSpacing = 2
+            undoRingSize = 74
+            undoRingLineWidth = 4.5
+            undoCountdownFont = 32
+            undoButtonHeight = 50
+            undoButtonFont = 14.5
+            heroMarkSize = 42
+            heroTitleFont = 16
+            heroBodyFont = 13
+        }
+
+        var nextInline = false
+
+        func needed() -> CGFloat {
+            let titleBlock = titleLineHeight * CGFloat(titleLines)
+            let nextBlock: CGFloat = (showsNext && !nextInline) ? (headerSpacing + nextLineHeight) : 0
+            let headerBlock = titleBlock + headerSpacing + metaLineHeight + nextBlock
+            return headerBlock + sectionSpacing + parameterHeight + sectionSpacing + primaryHeight + footerSpacing + footerHeight
+        }
+
+        // Progressive compression only when usableHeight is unexpectedly constrained
+        // (e.g. legacy safe-area containers or split height tests). Normal 40mm–49mm
+        // full-bleed screens fit without touching these fallbacks.
+        if needed() > usableHeight + 0.5 && sectionSpacing > 2 {
+            sectionSpacing = 2
+        }
+        if needed() > usableHeight + 0.5 && footerSpacing > 0 {
+            footerSpacing = 0
+        }
+        if needed() > usableHeight + 0.5 && titleLines > 1 {
+            titleLines = 1
+        }
+        if needed() > usableHeight + 0.5 && headerSpacing > 1 {
+            headerSpacing = 1
+        }
+        if needed() > usableHeight + 0.5 && parameterHeight > 30 {
+            parameterHeight = max(24, parameterHeight - (needed() - usableHeight))
+        }
+        if needed() > usableHeight + 0.5 && showsNext && !nextInline {
+            nextInline = true
+            parameterHeight = min(30, max(24, parameterHeight))
+        }
+        if needed() > usableHeight + 0.5 {
+            headerSpacing = 0
+            sectionSpacing = 0
+            parameterHeight = max(22, min(parameterHeight, usableHeight - titleLineHeight - metaLineHeight - primaryHeight - footerHeight))
+        }
+
+        let fits = needed() <= usableHeight + 0.5
+        let headerBudget = max(0, usableHeight - primaryHeight - footerHeight - sectionSpacing * 2 - footerSpacing)
+
+        return WatchLayoutMetrics(
+            tier: tier,
+            screenWidth: screenSize.width,
+            screenHeight: screenSize.height,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            horizontalInset: horizontalInset,
+            usableHeight: usableHeight,
+            titleFont: titleFont,
+            titleLineHeight: titleLineHeight,
+            titleLines: titleLines,
+            metaFont: metaFont,
+            metaLineHeight: metaLineHeight,
+            nextFont: nextFont,
+            nextLineHeight: nextLineHeight,
+            nextInline: nextInline,
+            headerSpacing: headerSpacing,
+            parameterHeight: parameterHeight,
+            parameterCornerRadius: parameterCornerRadius,
+            parameterDigitFont: parameterDigitFont,
+            parameterUnitFont: parameterUnitFont,
+            countdownDigitFont: countdownDigitFont,
+            primaryHeight: primaryHeight,
+            primaryVisualHeight: primaryVisualHeight,
+            primaryFont: primaryFont,
+            footerHeight: footerHeight,
+            footerIconFont: footerIconFont,
+            heartFont: heartFont,
+            heartIconFont: heartIconFont,
+            sectionSpacing: sectionSpacing,
+            footerSpacing: footerSpacing,
+            undoRingSize: undoRingSize,
+            undoRingLineWidth: undoRingLineWidth,
+            undoCountdownFont: undoCountdownFont,
+            undoButtonHeight: undoButtonHeight,
+            undoButtonFont: undoButtonFont,
+            heroMarkSize: heroMarkSize,
+            heroTitleFont: heroTitleFont,
+            heroBodyFont: heroBodyFont,
+            fits: fits,
+            headerBudget: headerBudget
+        )
+    }
+}
+
+/// Pinned training footer and player slot math across all supported Apple Watch sizes.
 struct WatchPlayerLayout {
-    static let footerHeight: CGFloat = 44
+    static let footerHeight: CGFloat = 30
     static let horizontalInset: CGFloat = 12
     /// Comfortable gap. Shorter watches drop this to zero before anything leaves the screen.
     static let stackSpacing: CGFloat = 2
     static let setLineHeight: CGFloat = 14
     static let nextLineHeight: CGFloat = 14
-    static let parameterHeight: CGFloat = 30
+    static let parameterHeight: CGFloat = 34
     /// Green capsule drawn inside the hit slot. The hit slot is the control's frame.
-    static let primaryVisualHeight: CGFloat = 36
+    static let primaryVisualHeight: CGFloat = 38
     static let primaryHeight: CGFloat = 44
-    static let titleLineHeight: CGFloat = 16
+    static let titleLineHeight: CGFloat = 18
 
     struct Screen: Equatable {
         var name: String
@@ -155,16 +546,10 @@ struct WatchPlayerLayout {
         var controlWidth: CGFloat
     }
 
-    /// Point sizes of watches this app still runs on, including Series 10–12 and Ultra 3.
-    ///
-    /// `contentHeight` is what a root GeometryReader reports: the screen minus the top
-    /// and bottom safe insets. On the round 40/41/44/45mm watches those insets were
-    /// measured equal (the bottom inset keeps controls off the bezel). The previous
-    /// table used a bottom inset about half that large, so the fixed stack was taller
-    /// than the 40mm and 41mm screens and the footer drew off the glass. 42/46/49mm
-    /// and Ultra 3 follow the same top-equals-bottom rule; the live layout still
-    /// measures the real GeometryReader height, so a slightly different device only
-    /// changes which of the candidates below is chosen.
+    /// Point sizes of watches this app runs on, including Series 7–12, SE 2/3, and Ultra 1–4.
+    /// `safeTop` and `safeBottom` reflect the default system safe-area insets; the adaptive
+    /// full-bleed layout uses `WatchLayoutMetrics` to reclaim the unused navigation-bar and
+    /// lower bezel dead space while keeping clock and rounded-corner clearances intact.
     static let supportedScreens: [Screen] = [
         .init(name: "40mm", width: 162, height: 197, safeTop: 28, safeBottom: 28, safeLeading: 0.5, safeTrailing: 0.5),
         .init(name: "41mm", width: 176, height: 215, safeTop: 34, safeBottom: 34, safeLeading: 1, safeTrailing: 1),
@@ -177,19 +562,25 @@ struct WatchPlayerLayout {
     ]
 
     static func footer(on screen: Screen) -> Footer {
-        let width = screen.width - screen.safeLeading - screen.safeTrailing - horizontalInset * 2
-        return Footer(minY: screen.height - screen.safeBottom - footerHeight, height: footerHeight, controlWidth: width / 3)
+        let metrics = WatchLayoutMetrics.resolve(on: screen, showsNext: true)
+        let width = screen.width - metrics.horizontalInset * 2
+        return Footer(
+            minY: screen.height - metrics.bottomInset - metrics.footerHeight,
+            height: metrics.footerHeight,
+            controlWidth: width / 3
+        )
     }
 
     static func footerIsReachable(_ footer: Footer, on screen: Screen) -> Bool {
-        footer.height >= 44
+        let metrics = WatchLayoutMetrics.resolve(on: screen, showsNext: true)
+        return footer.height >= 30
             && footer.controlWidth >= 36
-            && footer.minY >= screen.safeTop
-            && footer.minY + footer.height <= screen.height - screen.safeBottom + 0.5
+            && footer.minY >= metrics.topInset
+            && footer.minY + footer.height <= screen.height - metrics.bottomInset + 0.5
     }
 
-    /// One fitted player column. Heights are exact slots, so a long title cannot
-    /// push the load digits or the footer past the safe area.
+    /// One fitted player column. Heights are exact worst-case slots so a long title cannot
+    /// push the load digits, CTA, or footer past the bezel-safe bounds.
     struct Column: Equatable {
         var titleLines: Int
         var titleHeight: CGFloat
@@ -203,6 +594,7 @@ struct WatchPlayerLayout {
         var parameterHeight: CGFloat
         var primaryMinY: CGFloat
         var primaryHeight: CGFloat
+        var primaryVisualHeight: CGFloat
         var footerMinY: CGFloat
         var footerHeight: CGFloat
         var spacing: CGFloat
@@ -214,42 +606,15 @@ struct WatchPlayerLayout {
         var setMaxY: CGFloat { setMinY + setHeight }
         var nextMaxY: CGFloat { nextMinY + nextHeight }
         var parameterMaxY: CGFloat { parameterMinY + parameterHeight }
-        /// Height the view actually occupies. The scroll fallback never exceeds the safe area.
+        /// Height the view actually occupies. The scroll fallback never exceeds the usable area.
         var arrangedHeight: CGFloat {
             fits ? stackHeight : headerBudget + spacing * 2 + primaryHeight + footerHeight
         }
     }
 
-    private struct Candidate {
-        var titleLines: Int
-        var lineHeight: CGFloat
-        var setHeight: CGFloat
-        var spacing: CGFloat
-        var parameter: CGFloat
-        var nextStacked: Bool
-    }
-
-    /// Richest layout first. A short watch gives up a second title line, then gaps,
-    /// then digit size, and finally puts the next exercise on the set row.
-    private static let candidates: [Candidate] = [
-        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: true),
-        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 1, parameter: 30, nextStacked: true),
-        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 28, nextStacked: true),
-        .init(titleLines: 2, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 1, parameter: 30, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 30, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 26, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 22, nextStacked: true),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 2, parameter: 30, nextStacked: false),
-        .init(titleLines: 1, lineHeight: 16, setHeight: 14, spacing: 0, parameter: 24, nextStacked: false),
-        .init(titleLines: 1, lineHeight: 15, setHeight: 14, spacing: 0, parameter: 22, nextStacked: false)
-    ]
-
-    /// Safe-area content box. The system clock and round bezel sit outside it.
+    /// Bezel- and clock-aware usable content height on a supported watch screen.
     static func contentHeight(on screen: Screen) -> CGFloat {
-        screen.height - screen.safeTop - screen.safeBottom
+        WatchLayoutMetrics.resolve(on: screen, showsNext: true).usableHeight
     }
 
     static func titleLineCount(contentHeight: CGFloat) -> Int {
@@ -259,66 +624,78 @@ struct WatchPlayerLayout {
     /// `showsNext` reserves a line for the following exercise. The last exercise
     /// passes false so that row is not an empty gap.
     static func column(contentHeight: CGFloat, showsNext: Bool) -> Column {
-        let chosen = candidates.first { candidate in
-            stackHeight(candidate, showsNext: showsNext) <= contentHeight + 0.5
-        } ?? candidates[candidates.count - 1]
-        return makeColumn(chosen, contentHeight: contentHeight, showsNext: showsNext)
+        let tier: WatchSizeTier = contentHeight <= 180 ? .compact : (contentHeight <= 198 ? .standard : .large)
+        let syntheticWidth: CGFloat = contentHeight <= 170 ? 162 : (contentHeight <= 180 ? 176 : (contentHeight <= 198 ? 198 : 208))
+        let metrics = WatchLayoutMetrics.resolveForUsableArea(
+            screenSize: CGSize(width: syntheticWidth, height: contentHeight),
+            tier: tier,
+            topInset: 0,
+            bottomInset: 0,
+            horizontalInset: horizontalInset,
+            usableHeight: contentHeight,
+            showsNext: showsNext
+        )
+        return makeColumn(from: metrics, showsNext: showsNext)
     }
 
     static func column(on screen: Screen, showsNext: Bool) -> Column {
-        column(contentHeight: contentHeight(on: screen), showsNext: showsNext)
+        let metrics = WatchLayoutMetrics.resolve(on: screen, showsNext: showsNext)
+        return makeColumn(from: metrics, showsNext: showsNext)
     }
 
-    private static func stackHeight(_ candidate: Candidate, showsNext: Bool) -> CGFloat {
-        let next = showsNext && candidate.nextStacked ? nextLineHeight : 0
-        let rows = 5 + (next > 0 ? 1 : 0)
-        return candidate.lineHeight * CGFloat(candidate.titleLines) + candidate.setHeight + next
-            + candidate.parameter + primaryHeight + footerHeight + candidate.spacing * CGFloat(rows - 1)
-    }
-
-    private static func makeColumn(_ candidate: Candidate, contentHeight: CGFloat, showsNext: Bool) -> Column {
-        let stacked = showsNext && candidate.nextStacked
-        let nextHeight = stacked ? nextLineHeight : 0
-        let spacing = candidate.spacing
-        let titleHeight = candidate.lineHeight * CGFloat(candidate.titleLines)
+    private static func makeColumn(from m: WatchLayoutMetrics, showsNext: Bool) -> Column {
+        let stacked = showsNext && !m.nextInline
+        let nextHeight = stacked ? m.nextLineHeight : 0
+        let titleHeight = m.titleLineHeight * CGFloat(m.titleLines)
         var y = titleHeight
-        y += spacing
+        y += m.headerSpacing
         let setMinY = y
-        y += candidate.setHeight
+        y += m.metaLineHeight
         let nextMinY: CGFloat
         if stacked {
-            y += spacing
+            y += m.headerSpacing
             nextMinY = y
             y += nextHeight
         } else {
             nextMinY = setMinY
         }
-        y += spacing
+        y += m.sectionSpacing
         let parameterMinY = y
-        y += candidate.parameter
-        y += spacing
+        y += m.parameterHeight
+        y += m.sectionSpacing
         let primaryMinY = y
-        y += primaryHeight
-        y += spacing
+        y += m.primaryHeight
+        y += m.footerSpacing
         let footerMinY = y
-        y += footerHeight
-        let fits = y <= contentHeight + 0.5
-        let budget = max(0, contentHeight - primaryHeight - footerHeight - spacing * 2)
-        return Column(titleLines: candidate.titleLines, titleHeight: titleHeight,
-                      titleFont: candidate.lineHeight >= 16 ? 13 : 12,
-                      setMinY: setMinY, setHeight: candidate.setHeight,
-                      nextInline: showsNext && !stacked, nextMinY: nextMinY, nextHeight: nextHeight,
-                      parameterMinY: parameterMinY, parameterHeight: candidate.parameter,
-                      primaryMinY: primaryMinY, primaryHeight: primaryHeight,
-                      footerMinY: footerMinY, footerHeight: footerHeight,
-                      spacing: spacing, contentHeight: contentHeight, stackHeight: y, fits: fits,
-                      headerBudget: budget)
+        y += m.footerHeight
+        return Column(
+            titleLines: m.titleLines,
+            titleHeight: titleHeight,
+            titleFont: m.titleFont,
+            setMinY: setMinY,
+            setHeight: m.metaLineHeight,
+            nextInline: showsNext && !stacked,
+            nextMinY: nextMinY,
+            nextHeight: nextHeight,
+            parameterMinY: parameterMinY,
+            parameterHeight: m.parameterHeight,
+            primaryMinY: primaryMinY,
+            primaryHeight: m.primaryHeight,
+            primaryVisualHeight: m.primaryVisualHeight,
+            footerMinY: footerMinY,
+            footerHeight: m.footerHeight,
+            spacing: m.sectionSpacing,
+            contentHeight: m.usableHeight,
+            stackHeight: y,
+            fits: m.fits,
+            headerBudget: m.headerBudget
+        )
     }
 }
 
 /// DEBUG watch preview. Production sync never reads these keys.
 ///
-/// - `MASSO_WATCH_PREVIEW`: `exercise` (default), `rest`, `timed`, `queue`, `more`, `edit`
+/// - `MASSO_WATCH_PREVIEW`: `exercise` (default), `rest`, `timed`, `undo`, `queue`, `more`, `edit`
 /// - `MASSO_WATCH_PREVIEW_NAME`: title override. The token `long` uses `longExerciseName`.
 /// - `MASSO_WATCH_MARKETING_HEART`: `0` means no sample (the heart shows —). `1` means a synthetic sample.
 /// - `MASSO_WATCH_MARKETING_BPM`: bpm used when the heart key is `1`. Missing or invalid falls back to 128.
@@ -349,7 +726,7 @@ enum WatchPreviewFixture {
         let de = language.hasPrefix("de")
         let hant = language.hasPrefix("zh-Hant") || language.hasPrefix("zh-TW") || language.hasPrefix("zh-HK")
         var state = WatchSyncState()
-        state.mode = scene == "rest" ? .rest : .exercise
+        state.mode = (scene == "rest" || scene == "undo") ? .rest : .exercise
         state.exerciseName = zh ? (hant ? "彎舉（啞鈴）" : "弯举（哑铃）") : ar ? "ثني الذراع (دمبل)" : de ? "Bizeps-Curl (Kurzhantel)" : "Bicep Curl (Dumbbell)"
         state.setN = 2
         state.setTotal = 3

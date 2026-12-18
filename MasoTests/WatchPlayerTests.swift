@@ -114,6 +114,10 @@ final class WatchPlayerTests: XCTestCase {
 
         let rest = WatchPreviewFixture.snapshot(environment: ["MASSO_WATCH_PREVIEW": "rest"], language: "en", now: now)
         XCTAssertEqual(rest?.state.mode, .rest)
+        let undo = WatchPreviewFixture.snapshot(environment: ["MASSO_WATCH_PREVIEW": "undo"], language: "en", now: now)
+        XCTAssertEqual(undo?.scene, "undo")
+        XCTAssertEqual(undo?.state.mode, .rest)
+        XCTAssertEqual(undo?.state.canUndo, true)
         let queue = WatchPreviewFixture.snapshot(environment: ["MASSO_WATCH_PREVIEW": "queue"], language: "en", now: now)
         XCTAssertEqual(queue?.scene, "queue")
         XCTAssertEqual(queue?.state.mode, .exercise)
@@ -126,10 +130,83 @@ final class WatchPlayerTests: XCTestCase {
         XCTAssertEqual(marketed?.state.exerciseName, "Chest Press (Machine)")
     }
 
-    /// Point slots, not a rendered watch. Safe-area content on 40mm is 141pt; the old
-    /// fixed stack was 155pt and the footer drew off the glass. Every supported height
-    /// keeps the load, the action, and the footer inside the safe area, with the next
-    /// exercise on its own line when it fits and on the set row when it does not.
+    func testUndoButtonUsesWhiteSecondaryNotPrimaryBrandGreenOrPureRed() {
+        let primary = WatchActionPalette.primaryAccent
+        let undoTint = WatchActionPalette.undoTint
+        let undoFG = WatchActionPalette.undoForeground
+        let pureRed = WatchSemanticRGB(red: 1.0, green: 0.0, blue: 0.0)
+
+        // Never reuse Masso brand green (#1ED760) for reversible Undo.
+        XCTAssertNotEqual(undoTint, primary)
+        XCTAssertNotEqual(undoFG, primary)
+        // Never use pure destructive red (reserved for End/Discard workout).
+        XCTAssertNotEqual(undoTint, pureRed)
+        XCTAssertNotEqual(undoFG, pureRed)
+        // Achromatic white: channels match and sit at full white, so the capsule stays secondary on OLED black.
+        XCTAssertEqual(undoTint.red, undoTint.green, accuracy: 0.02)
+        XCTAssertEqual(undoTint.green, undoTint.blue, accuracy: 0.02)
+        XCTAssertGreaterThan(undoTint.red, 0.92)
+        XCTAssertEqual(undoFG.red, undoFG.green, accuracy: 0.02)
+        XCTAssertEqual(undoFG.green, undoFG.blue, accuracy: 0.02)
+        XCTAssertGreaterThan(undoFG.red, 0.92)
+        XCTAssertLessThan(WatchActionPalette.undoSurfaceOpacity, 0.35)
+        XCTAssertGreaterThan(WatchActionPalette.undoGlassTintOpacity, 0.1)
+    }
+
+    func testWatchLayoutMetricsAdaptsAcrossAllWatchTiersAndReclaimsCompactDeadSpace() throws {
+        let s40 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "40mm" })
+        let s41 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "41mm" })
+        let s42 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "42mm" })
+        let s45 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "45mm" })
+        let s46 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "46mm" })
+        let s49 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "49mm-ultra3" })
+
+        let m40 = WatchLayoutMetrics.resolve(on: s40, showsNext: true)
+        let m41 = WatchLayoutMetrics.resolve(on: s41, showsNext: true)
+        let m42 = WatchLayoutMetrics.resolve(on: s42, showsNext: true)
+        let m45 = WatchLayoutMetrics.resolve(on: s45, showsNext: true)
+        let m46 = WatchLayoutMetrics.resolve(on: s46, showsNext: true)
+        let m49 = WatchLayoutMetrics.resolve(on: s49, showsNext: true)
+
+        XCTAssertEqual(m40.tier, .compact)
+        XCTAssertEqual(m41.tier, .compact)
+        XCTAssertEqual(m42.tier, .standard)
+        XCTAssertEqual(m45.tier, .standard)
+        XCTAssertEqual(m46.tier, .large)
+        XCTAssertEqual(m49.tier, .large)
+
+        // 40mm and 41mm reclaim dead vertical space vs legacy safeTop+safeBottom insets.
+        XCTAssertGreaterThan(m40.usableHeight, s40.height - s40.safeTop - s40.safeBottom + 20)
+        XCTAssertGreaterThan(m41.usableHeight, s41.height - s41.safeTop - s41.safeBottom + 25)
+        // Top inset still clears system clock; bottom inset keeps bezel margin.
+        XCTAssertGreaterThanOrEqual(m40.topInset, 24)
+        XCTAssertGreaterThanOrEqual(m41.topInset, 28)
+        XCTAssertGreaterThanOrEqual(m46.topInset, 35)
+        XCTAssertGreaterThanOrEqual(m40.bottomInset, 6)
+        XCTAssertGreaterThanOrEqual(m46.bottomInset, 9)
+
+        // Even 40mm & 41mm get a dedicated Next row and generous parameter tap height.
+        XCTAssertFalse(m40.nextInline)
+        XCTAssertFalse(m41.nextInline)
+        XCTAssertEqual(m41.titleLines, 2)
+        XCTAssertGreaterThanOrEqual(m40.parameterHeight, 34)
+        XCTAssertGreaterThanOrEqual(m41.parameterHeight, 35)
+
+        // Monotonic scaling from compact -> standard -> large.
+        XCTAssertLessThanOrEqual(m40.titleFont, m42.titleFont)
+        XCTAssertLessThanOrEqual(m42.titleFont, m46.titleFont)
+        XCTAssertLessThanOrEqual(m40.parameterHeight, m45.parameterHeight)
+        XCTAssertLessThanOrEqual(m45.parameterHeight, m46.parameterHeight)
+        XCTAssertLessThanOrEqual(m40.undoButtonHeight, m42.undoButtonHeight)
+        XCTAssertLessThanOrEqual(m42.undoButtonHeight, m46.undoButtonHeight)
+        XCTAssertLessThanOrEqual(m40.undoRingSize, m46.undoRingSize)
+        XCTAssertGreaterThanOrEqual(m40.undoButtonHeight, 44)
+        XCTAssertTrue(m49.fits)
+    }
+
+    /// Point slots across every supported Apple Watch size. Reclaiming dead nav/bezel voids
+    /// allows every watch (40mm through 49mm Ultra 3) to keep load, primary CTA, dedicated
+    /// Next row, and bottom utility bar comfortably on screen with zero overlap.
     func testSetAndLoadStayAboveThePrimaryOnEveryWatch() throws {
         XCTAssertFalse(WatchPlayerLayout.supportedScreens.isEmpty)
         for screen in WatchPlayerLayout.supportedScreens {
@@ -139,19 +216,20 @@ final class WatchPlayerTests: XCTestCase {
                 XCTAssertLessThanOrEqual(page.arrangedHeight, page.contentHeight + 0.5, screen.name)
                 XCTAssertLessThanOrEqual(page.setMaxY, page.parameterMinY, screen.name)
                 XCTAssertLessThanOrEqual(page.parameterMaxY, page.primaryMinY, screen.name)
-                XCTAssertGreaterThanOrEqual(page.parameterHeight, 22, screen.name)
-                XCTAssertEqual(page.primaryHeight, 44, screen.name)
-                XCTAssertEqual(WatchPlayerLayout.primaryVisualHeight, 36, screen.name)
-                XCTAssertLessThan(WatchPlayerLayout.primaryVisualHeight, page.primaryHeight, screen.name)
-                XCTAssertEqual(page.footerHeight, WatchPlayerLayout.footerHeight, screen.name)
+                XCTAssertGreaterThanOrEqual(page.parameterHeight, 34, screen.name)
+                XCTAssertGreaterThanOrEqual(page.primaryHeight, 44, screen.name)
+                XCTAssertLessThan(page.primaryVisualHeight, page.primaryHeight, screen.name)
+                XCTAssertGreaterThanOrEqual(page.footerHeight, 30, screen.name)
                 XCTAssertLessThanOrEqual(page.footerMinY + page.footerHeight, page.contentHeight + 0.5, screen.name)
-                if showsNext && page.nextHeight > 0 {
+                if showsNext {
                     XCTAssertFalse(page.nextInline, screen.name)
+                    XCTAssertGreaterThan(page.nextHeight, 0, screen.name)
                     XCTAssertLessThanOrEqual(page.setMaxY, page.nextMinY, screen.name)
                     XCTAssertLessThanOrEqual(page.nextMaxY, page.parameterMinY, screen.name)
                 }
             }
         }
+        // Constrained fallback heights (e.g. legacy 141pt safe-area container up to Ultra).
         for height in stride(from: 141, through: 220, by: 1) {
             let page = WatchPlayerLayout.column(contentHeight: CGFloat(height), showsNext: true)
             XCTAssertTrue(page.fits, "content \(height)")
@@ -159,10 +237,15 @@ final class WatchPlayerTests: XCTestCase {
             XCTAssertLessThanOrEqual(page.parameterMaxY, page.primaryMinY)
             XCTAssertLessThanOrEqual(page.footerMinY + page.footerHeight, CGFloat(height) + 0.5)
         }
-        let small = WatchPlayerLayout.column(contentHeight: 141, showsNext: true)
-        XCTAssertEqual(small.titleLines, 1)
-        XCTAssertTrue(small.nextInline)
-        XCTAssertEqual(small.nextHeight, 0)
+        let tinyConstrained = WatchPlayerLayout.column(contentHeight: 141, showsNext: true)
+        XCTAssertEqual(tinyConstrained.titleLines, 1)
+        XCTAssertTrue(tinyConstrained.nextInline)
+        XCTAssertEqual(tinyConstrained.nextHeight, 0)
+        let compact41 = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "41mm" })
+        let page41 = WatchPlayerLayout.column(on: compact41, showsNext: true)
+        XCTAssertEqual(page41.titleLines, 2)
+        XCTAssertGreaterThan(page41.nextHeight, 0)
+        XCTAssertFalse(page41.nextInline)
         let wide = try XCTUnwrap(WatchPlayerLayout.supportedScreens.first { $0.name == "46mm" })
         let widePage = WatchPlayerLayout.column(on: wide, showsNext: true)
         XCTAssertEqual(widePage.titleLines, 2)
@@ -227,7 +310,7 @@ final class WatchPlayerTests: XCTestCase {
         for screen in WatchPlayerLayout.supportedScreens {
             let footer = WatchPlayerLayout.footer(on: screen)
             XCTAssertTrue(WatchPlayerLayout.footerIsReachable(footer, on: screen), screen.name)
-            XCTAssertGreaterThanOrEqual(footer.height, 44, screen.name)
+            XCTAssertGreaterThanOrEqual(footer.height, 30, screen.name)
             XCTAssertGreaterThanOrEqual(footer.controlWidth, 36, screen.name)
         }
     }

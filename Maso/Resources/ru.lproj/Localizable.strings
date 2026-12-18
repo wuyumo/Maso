@@ -2607,3 +2607,41 @@
 "Assess my physique" = "Оценить телосложение";
 
 "Clear template" = "Очистить шаблон";
+
+/* Workout video and camera guidance */
+"Record video" = "Записать видео";
+"Starting recording…" = "Начало записи…";
+"Not enough space to record" = "Недостаточно места для записи";
+"Recording unavailable" = "Запись недоступна";
+"Recording interrupted" = "Запись прервана";
+"Face the camera with your shoulders visible" = "Повернитесь к камере, чтобы были видны плечи";
+"Step back to show your hips and knees" = "Отойдите, чтобы были видны бёдра и колени";
+"Show your shoulder, elbow and wrist" = "Покажите плечо, локоть и запястье";
+"Show your shoulders and wrists" = "Покажите плечи и запястья";
+"Slow down" = "Медленнее";
+"Close exercise list" = "Закрыть список упражнений";
+"Resume recording" = "Продолжить запись";
+"Recording video" = "Идёт запись видео";
+"AI Training Assist" = "ИИ-помощник для тренировок";
+"AI Assist" = "ИИ-помощник";
+"Not recording" = "Запись выключена";
+"Start recording" = "Начать запись";
+"Cancel recording" = "Отменить запись";
+"Finishing recording…" = "Завершение записи…";
+"Turn off AI Assist" = "Выключить ИИ-помощника";
+"Starting AI Assist…" = "Запуск ИИ-помощника…";
+"Live camera preview" = "Просмотр с камеры";
+"Live rep counting" = "Подсчёт повторений вживую";
+"Live reps · Pace reminders" = "Подсчёт повторений · Советы по темпу";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "ИИ-помощник для тренировок даёт подсказки в реальном времени через камеру. Видео сохраняется на этом iPhone только после нажатия «Начать запись». Голосовые подсказки можно отключить на экране камеры.";
+
+"Activate Masso Pro?" = "Активировать Masso Pro?";
+
+"Enter activation code" = "Ввести код активации";
+"Activation code" = "Код активации";
+
+"Record" = "Запись";
+"Flip camera" = "Переключить камеру";
+"Stop recording" = "Остановить запись";
+"Mute coach" = "Выключить голос тренера";
+"Unmute coach" = "Включить голос тренера";

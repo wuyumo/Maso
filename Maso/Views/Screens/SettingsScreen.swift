@@ -23,6 +23,10 @@ struct SettingsScreen: View {
     @State private var workoutImportFailed = false
     @State private var libraryAddRequested = false
     @State private var showPaywall: Bool = false
+    @State private var showPolarCode = false
+    @State private var polarCode = ""
+    @State private var validatingPolarCode = false
+    @State private var polarCodeMessage: String?
     @State private var showReferralCode = false
     @State private var showLanguagePicker: Bool = false
     /// 训练偏好独立编辑 sheet (owner 拍板: Settings 不再内嵌 6 行, 只留入口).
@@ -97,16 +101,6 @@ struct SettingsScreen: View {
                         get: { data.settings.showCalendarRecovery ?? false },
                         set: { data.settings.showCalendarRecovery = $0; data.save() }
                     )).toggleStyle(.switch).tint(MasoColor.toggleAccent)
-                    Toggle("Camera coaching", isOn: Binding(
-                        get: { data.settings.isCameraCoachingEnabled },
-                        set: { on in
-                            data.settings.cameraCoachingEnabled = on
-                            data.save()
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .tint(MasoColor.toggleAccent)
-                    .accessibilityIdentifier("settings.cameraCoaching")
                     let coachLanguage = languageManager.effectiveLanguage.rawValue
                     let coachVoices = CoachingCoachSpeech.installed(languageCode: coachLanguage)
                     if !coachVoices.isEmpty {
@@ -136,7 +130,7 @@ struct SettingsScreen: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("After a recorded workout, the calendar shows a shorter green bar for two rest days. This is a time-based guide, not a muscle recovery measurement.")
-                        Text("Camera coaching shows the camera behind the current set, with short setup cues and a light pose outline. Video stays on this iPhone. The coach speaks from the speaker, and you can mute it on the camera screen.")
+                        Text("AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view.")
                     }
                 }
 
@@ -551,6 +545,21 @@ struct SettingsScreen: View {
             PaywallScreen()
             .presentationDragIndicator(.visible)
         }
+        .alert("Enter activation code", isPresented: $showPolarCode) {
+            SecureField("Activation code", text: $polarCode)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Continue") { validatePolarCode() }
+            Button("Cancel", role: .cancel) { polarCode = "" }
+        }
+        .alert("Masso Pro", isPresented: Binding(
+            get: { polarCodeMessage != nil },
+            set: { if !$0 { polarCodeMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: polarCodeMessage ?? "")
+        }
         .sheet(isPresented: $showReferralCode) { ReferralCodeSheet() }
         .sheet(isPresented: $showLanguagePicker) {
             LanguagePickerSheet(manager: languageManager)
@@ -634,6 +643,25 @@ struct SettingsScreen: View {
             Button("Restore Purchases") { Task { await subscriptions.restore() } }
             Button("Referral code") { showReferralCode = true }
                 .accessibilityIdentifier("settings.referral")
+        }
+        Button("Enter activation code") { showPolarCode = true }
+            .disabled(validatingPolarCode)
+    }
+
+    private func validatePolarCode() {
+        let key = polarCode
+        polarCode = ""
+        guard !validatingPolarCode, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        validatingPolarCode = true
+        Task {
+            defer { validatingPolarCode = false }
+            do {
+                polarCodeMessage = try await data.activatePolar(key: key)
+                    ? NSLocalizedString("You're Pro now — thanks for supporting Masso.", comment: "Pro activation success")
+                    : NSLocalizedString("That code isn't active yet. Check the email from your purchase, or try again in a moment.", comment: "Pro activation not active")
+            } catch {
+                polarCodeMessage = NSLocalizedString("Couldn't verify your code — check your connection and try again.", comment: "Pro activation network error")
+            }
         }
     }
 

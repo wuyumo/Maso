@@ -2607,3 +2607,41 @@
 "Assess my physique" = "体型を評価";
 
 "Clear template" = "テンプレートを消去";
+
+/* Workout video and camera guidance */
+"Record video" = "動画を撮影";
+"Starting recording…" = "録画を開始中…";
+"Not enough space to record" = "録画に必要な空き容量がありません";
+"Recording unavailable" = "録画できません";
+"Recording interrupted" = "録画が中断されました";
+"Face the camera with your shoulders visible" = "カメラに向かい、両肩を映してください";
+"Step back to show your hips and knees" = "後ろに下がって腰と膝を映してください";
+"Show your shoulder, elbow and wrist" = "肩、肘、手首を映してください";
+"Show your shoulders and wrists" = "両肩と手首を映してください";
+"Slow down" = "もう少しゆっくり";
+"Close exercise list" = "種目リストを閉じる";
+"Resume recording" = "録画を再開";
+"Recording video" = "動画撮影中";
+"AI Training Assist" = "AIトレーニング補助";
+"AI Assist" = "AI補助";
+"Not recording" = "録画していません";
+"Start recording" = "録画を開始";
+"Cancel recording" = "録画をキャンセル";
+"Finishing recording…" = "録画を終了中…";
+"Turn off AI Assist" = "AIトレーニング補助をオフ";
+"Starting AI Assist…" = "AI補助を起動中…";
+"Live camera preview" = "カメラのライブプレビュー";
+"Live rep counting" = "回数のリアルタイム計測";
+"Live reps · Pace reminders" = "リアルタイム計測 · ペース通知";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "AIトレーニング補助はカメラを使ってリアルタイムでフィードバックします。「録画を開始」をタップしたときだけ動画がこのiPhoneに保存されます。カメラ画面で音声案内を消音できます。";
+
+"Activate Masso Pro?" = "Masso Proを有効にしますか？";
+
+"Enter activation code" = "有効化コードを入力";
+"Activation code" = "有効化コード";
+
+"Record" = "録画";
+"Flip camera" = "カメラを切り替え";
+"Stop recording" = "録画を停止";
+"Mute coach" = "音声ガイドを消音";
+"Unmute coach" = "音声ガイドをオン";

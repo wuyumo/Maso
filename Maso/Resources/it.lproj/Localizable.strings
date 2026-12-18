@@ -2607,3 +2607,41 @@
 "Assess my physique" = "Valuta il mio fisico";
 
 "Clear template" = "Cancella modello";
+
+/* Workout video and camera guidance */
+"Record video" = "Registra video";
+"Starting recording…" = "Avvio registrazione…";
+"Not enough space to record" = "Spazio insufficiente per registrare";
+"Recording unavailable" = "Registrazione non disponibile";
+"Recording interrupted" = "Registrazione interrotta";
+"Face the camera with your shoulders visible" = "Guarda la fotocamera e mostra le spalle";
+"Step back to show your hips and knees" = "Indietreggia per mostrare anche e ginocchia";
+"Show your shoulder, elbow and wrist" = "Mostra spalla, gomito e polso";
+"Show your shoulders and wrists" = "Mostra spalle e polsi";
+"Slow down" = "Rallenta";
+"Close exercise list" = "Chiudi elenco esercizi";
+"Resume recording" = "Riprendi registrazione";
+"Recording video" = "Registrazione video in corso";
+"AI Training Assist" = "Assistenza allenamento IA";
+"AI Assist" = "Assistenza IA";
+"Not recording" = "Nessuna registrazione";
+"Start recording" = "Avvia registrazione";
+"Cancel recording" = "Annulla registrazione";
+"Finishing recording…" = "Chiusura registrazione…";
+"Turn off AI Assist" = "Disattiva assistenza IA";
+"Starting AI Assist…" = "Avvio assistenza IA…";
+"Live camera preview" = "Anteprima in diretta";
+"Live rep counting" = "Ripetizioni in diretta";
+"Live reps · Pace reminders" = "Ripetizioni in diretta · Avvisi sul ritmo";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "L’assistenza allenamento IA offre indicazioni in diretta tramite la fotocamera. Il video viene salvato su questo iPhone solo quando tocchi «Avvia registrazione». Puoi disattivare le indicazioni vocali nella vista fotocamera.";
+
+"Activate Masso Pro?" = "Attivare Masso Pro?";
+
+"Enter activation code" = "Inserisci codice di attivazione";
+"Activation code" = "Codice di attivazione";
+
+"Record" = "Registra";
+"Flip camera" = "Cambia fotocamera";
+"Stop recording" = "Interrompi registrazione";
+"Mute coach" = "Silenzia coach";
+"Unmute coach" = "Attiva voce coach";

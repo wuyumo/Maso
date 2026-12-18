@@ -41,6 +41,7 @@ struct PlanStep: Identifiable, Hashable, Codable, Sendable {
     var parameterSuggestions: [String: ExerciseParameterSuggestion]? = nil
     var prescribedRepRange: ClosedRange<Int>? = nil
     var targetRIR: ClosedRange<Int>? = nil
+    var targetRepSeconds: Double? = nil
 
     /// An explicit change to the rep target takes precedence over the generated range.
     var repRange: ClosedRange<Int>? {

@@ -5,7 +5,23 @@ import WatchKit
 // 只有 4 个状态页: idle / exercise / rest / done, 全部由 WatchBridge.state 驱动.
 
 enum WatchTheme {
-    static let accent = Color(red: 30 / 255, green: 215 / 255, blue: 96 / 255)   // #1ED760
+    static let accent = Color(
+        red: WatchActionPalette.primaryAccent.red,
+        green: WatchActionPalette.primaryAccent.green,
+        blue: WatchActionPalette.primaryAccent.blue
+    )   // #1ED760 — forward primary CTA
+    static let undoTint = Color(
+        red: WatchActionPalette.undoTint.red,
+        green: WatchActionPalette.undoTint.green,
+        blue: WatchActionPalette.undoTint.blue
+    )   // white — reversible undo glass tint
+    static let undoForeground = Color(
+        red: WatchActionPalette.undoForeground.red,
+        green: WatchActionPalette.undoForeground.green,
+        blue: WatchActionPalette.undoForeground.blue
+    )   // white — label and icon on OLED black
+    static let undoSurface = undoTint.opacity(WatchActionPalette.undoSurfaceOpacity)
+    static let undoBorder = undoTint.opacity(WatchActionPalette.undoBorderOpacity)
     static let dim = Color.white.opacity(0.55)
     static let faint = Color.white.opacity(0.35)
 }
@@ -14,15 +30,19 @@ struct WatchRootView: View {
     @Environment(WatchBridge.self) private var bridge
 
     var body: some View {
-        Group {
+        ZStack {
             if bridge.showUndo, bridge.state.canUndo == true, let deadline = bridge.undoDeadline {
                 WatchUndoView(deadline: deadline)
-            } else { switch bridge.state.mode {
-            case .idle: WatchIdleView()
-            case .exercise, .rest: WatchPlayerView()
-            case .done: WatchDoneView(state: bridge.state)
-            } }
+                    .transition(.opacity)
+            } else {
+                switch bridge.state.mode {
+                case .idle: WatchIdleView().transition(.opacity)
+                case .exercise, .rest: WatchPlayerView().transition(.opacity)
+                case .done: WatchDoneView(state: bridge.state).transition(.opacity)
+                }
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: bridge.showUndo)
         .onChange(of: bridge.state.mode, initial: true) { old, new in
             #if DEBUG
             if ProcessInfo.processInfo.environment["MASSO_WATCH_PREVIEW"] != nil { return }
@@ -47,26 +67,136 @@ struct WatchRootView: View {
     }
 }
 
-
 private struct WatchUndoView: View {
     @Environment(WatchBridge.self) private var bridge
     let deadline: Date
+    private static let windowDuration: TimeInterval = 3
+
+    #if DEBUG
+    private var isPreviewUndo: Bool {
+        ProcessInfo.processInfo.environment["MASSO_WATCH_PREVIEW"] == "undo"
+    }
+    #endif
+
     var body: some View {
-        WatchFitsOrScrolls {
-        VStack(spacing: 8) {
-            TimelineView(.periodic(from: .now, by: 0.2)) { context in
-                Text("\(max(0, Int(ceil(deadline.timeIntervalSince(context.date)))))")
-                    .font(.title2.bold().monospacedDigit())
-                    .accessibilityIdentifier("watch.undo.countdown")
-            }
-            Button { bridge.command(.undo) } label: {
-                Text("Set logged · Undo").font(.caption.weight(.semibold))
-                    .lineLimit(2).minimumScaleFactor(0.7)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-            }.buttonStyle(.borderedProminent).tint(WatchTheme.accent).foregroundStyle(.black)
+        GeometryReader { geometry in
+            let metrics = WatchLayoutMetrics.resolve(screenSize: geometry.size, showsNext: false)
+            VStack(spacing: 0) {
+                // Anchored context header matching WatchPlayerView top zone
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: metrics.metaFont, weight: .semibold))
+                        .foregroundStyle(WatchTheme.accent)
+                    if !bridge.state.exerciseName.isEmpty {
+                        Text(bridge.state.exerciseName)
+                            .font(.system(size: metrics.metaFont, weight: .medium))
+                            .foregroundStyle(WatchTheme.dim)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Spacer(minLength: metrics.sectionSpacing)
+
+                TimelineView(.periodic(from: .now, by: 0.1)) { context in
+                    let remaining = remainingSeconds(at: context.date)
+                    let progress = min(1, max(0, remaining / Self.windowDuration))
+                    ZStack {
+                        Circle()
+                            .stroke(Color.white.opacity(0.12), lineWidth: metrics.undoRingLineWidth)
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(
+                                WatchTheme.undoForeground,
+                                style: StrokeStyle(lineWidth: metrics.undoRingLineWidth, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                        Text("\(max(0, Int(ceil(remaining))))")
+                            .font(.system(size: metrics.undoCountdownFont, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .contentTransition(.numericText(countsDown: true))
+                            .accessibilityIdentifier("watch.undo.countdown")
+                    }
+                    .frame(width: metrics.undoRingSize, height: metrics.undoRingSize)
+                }
+
+                Spacer(minLength: metrics.sectionSpacing)
+
+                Button { bridge.command(.undo) } label: {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: metrics.undoButtonFont, weight: .semibold))
+                            Text("Set logged · Undo")
+                                .font(.system(size: metrics.undoButtonFont, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: max(11, metrics.undoButtonFont - 1), weight: .semibold))
+                            Text("Set logged · Undo")
+                                .font(.system(size: max(11, metrics.undoButtonFont - 1), weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.76)
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: max(11, metrics.undoButtonFont - 1), weight: .semibold))
+                            Text("Set logged · Undo")
+                                .font(.system(size: max(11, metrics.undoButtonFont - 1), weight: .semibold))
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.75)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .foregroundStyle(WatchTheme.undoForeground)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: metrics.undoButtonHeight, maxHeight: metrics.undoButtonHeight)
+                    .modifier(WatchUndoButtonSurface())
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+                .accessibilityIdentifier("watch.undo.button")
                 .disabled(bridge.sending)
-        }.padding(.horizontal, 6)
+            }
+            .padding(.top, metrics.topInset)
+            .padding(.bottom, metrics.bottomInset + 4)
+            .padding(.horizontal, metrics.horizontalInset)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+        }
+        .ignoresSafeArea()
+    }
+
+    private func remainingSeconds(at date: Date) -> TimeInterval {
+        #if DEBUG
+        if isPreviewUndo { return 2.2 }
+        #endif
+        return max(0, deadline.timeIntervalSince(date))
+    }
+}
+
+private struct WatchUndoButtonSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 26.0, *) {
+            content
+                .glassEffect(
+                    .regular.tint(WatchTheme.undoTint.opacity(WatchActionPalette.undoGlassTintOpacity)).interactive(),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(WatchTheme.undoBorder, lineWidth: 0.8)
+                )
+        } else {
+            content
+                .background(Capsule().fill(WatchTheme.undoSurface))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(WatchTheme.undoBorder, lineWidth: 1)
+                )
         }
     }
 }
@@ -75,28 +205,35 @@ private struct WatchUndoView: View {
 
 struct WatchIdleView: View {
     var body: some View {
-        WatchFitsOrScrolls {
-        VStack(spacing: 8) {
-            WatchBrandMark(color: WatchTheme.accent)
-                .frame(width: 34, height: 34)
-            Text(verbatim: "MASSO")
-                .font(.system(size: 14, weight: .heavy))
-                .tracking(2)
-            Text("Start a workout on your iPhone")
-                .font(.system(size: 12))
-                .foregroundStyle(WatchTheme.dim)
-                .multilineTextAlignment(.center)
-            Text("It will appear here automatically")
-                .font(.system(size: 11))
-                .foregroundStyle(WatchTheme.faint)
-                .multilineTextAlignment(.center)
+        GeometryReader { geometry in
+            let metrics = WatchLayoutMetrics.resolve(screenSize: geometry.size, showsNext: false)
+            WatchFitsOrScrolls {
+                VStack(spacing: metrics.tier == .compact ? 6 : 8) {
+                    WatchBrandMark(color: WatchTheme.accent)
+                        .frame(width: metrics.heroMarkSize, height: metrics.heroMarkSize)
+                    Text(verbatim: "MASSO")
+                        .font(.system(size: metrics.heroTitleFont, weight: .heavy))
+                        .tracking(2)
+                    Text("Start a workout on your iPhone")
+                        .font(.system(size: metrics.heroBodyFont))
+                        .foregroundStyle(WatchTheme.dim)
+                        .multilineTextAlignment(.center)
+                    Text("It will appear here automatically")
+                        .font(.system(size: max(10.5, metrics.heroBodyFont - 1)))
+                        .foregroundStyle(WatchTheme.faint)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, metrics.topInset)
+                .padding(.bottom, metrics.bottomInset)
+                .padding(.horizontal, metrics.horizontalInset)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
         }
-        .padding(.horizontal, 8)
-        }
+        .ignoresSafeArea()
     }
 }
 
-// MARK: - Small-watch-first player
+// MARK: - Adaptive watch player
 
 private enum WatchPage: String, Identifiable { case queue, more, reps, weight, rest
     var id: String { rawValue }
@@ -111,13 +248,15 @@ struct WatchPlayerView: View {
     var body: some View {
         GeometryReader { geometry in
             let nextName = state.displayedNextExercise
-            let page = WatchPlayerLayout.column(
-                contentHeight: geometry.size.height,
-                showsNext: state.mode == .exercise && nextName != nil)
-            playerColumn(page, nextName: nextName)
-                .padding(.horizontal, WatchPlayerLayout.horizontalInset)
+            let showsNext = state.mode == .exercise && nextName != nil
+            let metrics = WatchLayoutMetrics.resolve(screenSize: geometry.size, showsNext: showsNext)
+            playerColumn(metrics, nextName: nextName)
+                .padding(.top, metrics.topInset)
+                .padding(.bottom, metrics.bottomInset)
+                .padding(.horizontal, metrics.horizontalInset)
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
+        .ignoresSafeArea()
         .onAppear {
             #if DEBUG
             switch ProcessInfo.processInfo.environment["MASSO_WATCH_PREVIEW"] {
@@ -142,107 +281,129 @@ struct WatchPlayerView: View {
         } message: { Text(bridge.message ?? "") }
     }
 
-    @ViewBuilder private func playerColumn(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
-        if page.fits {
-            VStack(spacing: page.spacing) {
-                header(page, nextName: nextName)
-                pinnedControls(page)
+    @ViewBuilder private func playerColumn(_ metrics: WatchLayoutMetrics, nextName: String?) -> some View {
+        if metrics.fits {
+            VStack(spacing: 0) {
+                header(metrics, nextName: nextName)
+                Spacer(minLength: metrics.sectionSpacing)
+                parameterOrCountdown(metrics)
+                Spacer(minLength: metrics.sectionSpacing)
+                pinnedPrimary(metrics)
+                Spacer(minLength: metrics.footerSpacing)
+                    .frame(maxHeight: metrics.footerSpacing + 4)
+                bottomControls(metrics)
             }
         } else {
-            // Shorter than the smallest supported watch: scroll the header, keep the actions on screen.
-            VStack(spacing: page.spacing) {
-                ScrollView { header(page, nextName: nextName) }
-                    .scrollIndicators(.hidden)
-                    .frame(height: page.headerBudget)
-                pinnedControls(page)
+            // Shorter than the smallest supported watch: scroll the top content, keep CTA and utility bar pinned.
+            VStack(spacing: metrics.sectionSpacing) {
+                ScrollView {
+                    VStack(spacing: metrics.headerSpacing) {
+                        header(metrics, nextName: nextName)
+                        parameterOrCountdown(metrics)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .frame(height: metrics.headerBudget)
+                pinnedPrimary(metrics)
+                bottomControls(metrics)
             }
         }
     }
-    @ViewBuilder private func pinnedControls(_ page: WatchPlayerLayout.Column) -> some View {
-        pinnedPrimary
-            .frame(height: page.primaryHeight)
-            .layoutPriority(1)
-        bottomControls
-            .frame(height: page.footerHeight)
-            .layoutPriority(1)
-    }
-    private func header(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
-        VStack(spacing: page.spacing) {
+
+    private func header(_ metrics: WatchLayoutMetrics, nextName: String?) -> some View {
+        VStack(alignment: .leading, spacing: metrics.headerSpacing) {
             if state.mode == .rest {
                 Button { self.page = .rest } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Text("Rest")
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: max(9, metrics.metaFont - 2), weight: .semibold))
                     }
-                    .font(.system(size: page.titleFont, weight: .semibold))
+                    .font(.system(size: metrics.titleFont, weight: .semibold))
                     .foregroundStyle(WatchTheme.accent)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .lineLimit(1).minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, minHeight: page.titleHeight, maxHeight: page.titleHeight, alignment: .topLeading)
-                .clipped()
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(state.exerciseName)
-                    .font(.system(size: page.titleFont, weight: .semibold))
-                    .lineLimit(page.titleLines).minimumScaleFactor(0.65)
-                    .frame(maxWidth: .infinity, minHeight: page.titleHeight, maxHeight: page.titleHeight, alignment: .topLeading)
-                    .clipped()
+                    .font(.system(size: metrics.titleFont, weight: .semibold))
+                    .lineLimit(metrics.titleLines)
+                    .minimumScaleFactor(0.72)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            metaLine(page, nextName: nextName)
-            if page.nextHeight > 0, let nextName {
-                nextExerciseText(nextName)
-                    .frame(maxWidth: .infinity, minHeight: page.nextHeight, maxHeight: page.nextHeight, alignment: .leading)
-                    .clipped()
+            metaLine(metrics, nextName: nextName)
+            if state.mode == .exercise, !metrics.nextInline, let nextName {
+                nextExerciseText(nextName, metrics: metrics)
+                    .frame(maxWidth: .infinity, minHeight: metrics.nextLineHeight, alignment: .leading)
             }
-            Group {
-                if state.mode != .rest && state.manualConfirm {
-                    HStack(spacing: 0) {
-                        if state.expectsWeight == true {
-                            parameter(state.weightUnit == "lb" ? "lb" : "kg", value: weightText, page: .weight, rowHeight: page.parameterHeight)
-                                .layoutPriority(1)
-                            Divider().frame(height: min(16, page.parameterHeight - 4))
-                        }
-                        parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps, rowHeight: page.parameterHeight)
-                            .layoutPriority(1)
-                    }.background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                } else {
-                    WatchCountdown(state: state, big: false, digitSize: min(22, max(16, page.parameterHeight - 2)))
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: page.parameterHeight)
-            .clipped()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func metaLine(_ page: WatchPlayerLayout.Column, nextName: String?) -> some View {
+
+    private func parameterOrCountdown(_ metrics: WatchLayoutMetrics) -> some View {
+        Group {
+            if state.mode != .rest && state.manualConfirm {
+                HStack(spacing: 0) {
+                    if state.expectsWeight == true {
+                        parameter(state.weightUnit == "lb" ? "lb" : "kg", value: weightText, page: .weight, metrics: metrics)
+                            .layoutPriority(1)
+                        Divider()
+                            .frame(height: min(18, metrics.parameterHeight - 12))
+                    }
+                    parameter("Reps", value: state.reps.map { String($0) } ?? "—", page: .reps, metrics: metrics)
+                        .layoutPriority(1)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: metrics.parameterCornerRadius, style: .continuous)
+                        .fill(Color.white.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: metrics.parameterCornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                )
+                .frame(height: metrics.parameterHeight)
+            } else {
+                WatchCountdown(state: state, big: true, digitSize: metrics.countdownDigitFont)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: max(metrics.parameterHeight, metrics.countdownDigitFont + 6))
+            }
+        }
+        .clipped()
+    }
+
+    private func metaLine(_ metrics: WatchLayoutMetrics, nextName: String?) -> some View {
         HStack(spacing: 6) {
             if state.mode == .rest {
                 Text(restDetail(nextName))
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.72)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("watch.player.next")
             } else {
                 Text(String(format: NSLocalizedString("SET %d/%d", comment: ""), state.setN, state.setTotal))
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .lineLimit(1).minimumScaleFactor(0.75)
                     .layoutPriority(1)
-                if page.nextInline, let nextName {
-                    nextExerciseText(nextName)
+                if metrics.nextInline, let nextName {
+                    nextExerciseText(nextName, metrics: metrics)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .layoutPriority(-1)
                 }
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: metrics.metaFont, weight: .medium))
         .foregroundStyle(WatchTheme.dim)
-        .frame(maxWidth: .infinity, minHeight: page.setHeight, maxHeight: page.setHeight, alignment: .leading)
-        .clipped()
+        .frame(maxWidth: .infinity, minHeight: metrics.metaLineHeight, alignment: .leading)
     }
-    private func nextExerciseText(_ name: String) -> some View {
+
+    private func nextExerciseText(_ name: String, metrics: WatchLayoutMetrics) -> some View {
         Text(String(format: NSLocalizedString("Next: %@", comment: "watch next exercise"), name))
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: metrics.nextFont, weight: .medium))
             .foregroundStyle(WatchTheme.dim)
-            .lineLimit(1).minimumScaleFactor(0.6)
+            .lineLimit(1).minimumScaleFactor(0.68)
             .accessibilityIdentifier("watch.player.next")
     }
     private func restDetail(_ nextName: String?) -> String {
@@ -265,81 +426,85 @@ struct WatchPlayerView: View {
         let work = state.reps.map { PrescribedParameters.repsPhrase(String($0), languageCode: language) }
         return PrescribedParameters.text(weight: weight, work: work, sets: state.setTotal > 0 ? state.setTotal : nil, languageCode: language)
     }
-    @ViewBuilder private var pinnedPrimary: some View {
-        if state.mode == .rest {
-            primary("Skip rest", symbol: "forward.end.fill") { bridge.command(.advance) }
-        } else if state.manualConfirm {
-            primary("Log set", symbol: "checkmark") { bridge.command(.advance) }
-        } else {
-            primary(state.paused ? "Resume" : "Pause", symbol: state.paused ? "play.fill" : "pause.fill") {
-                bridge.command(.togglePlay)
+    @ViewBuilder private func pinnedPrimary(_ metrics: WatchLayoutMetrics) -> some View {
+        Group {
+            if state.mode == .rest {
+                primary("Skip rest", symbol: "forward.end.fill", metrics: metrics) { bridge.command(.advance) }
+            } else if state.manualConfirm {
+                primary("Log set", symbol: "checkmark", metrics: metrics) { bridge.command(.advance) }
+            } else {
+                primary(state.paused ? "Resume" : "Pause", symbol: state.paused ? "play.fill" : "pause.fill", metrics: metrics) {
+                    bridge.command(.togglePlay)
+                }
             }
         }
+        .layoutPriority(1)
     }
 
-    private var bottomControls: some View {
+    private func bottomControls(_ metrics: WatchLayoutMetrics) -> some View {
         HStack(spacing: 0) {
             Button { page = .queue } label: {
-                Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "list.bullet").font(.system(size: metrics.footerIconFont, weight: .semibold))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("This Workout"))
             .accessibilityIdentifier("watch.player.queue")
-            heart
+            heart(metrics)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("watch.player.heart")
             Button { page = .more } label: {
-                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "ellipsis").font(.system(size: metrics.footerIconFont, weight: .semibold))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("More"))
             .accessibilityIdentifier("watch.player.more")
         }
-        .font(.system(size: 12))
+        .font(.system(size: metrics.heartFont))
         .buttonStyle(.plain)
         .foregroundStyle(WatchTheme.dim)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
+        .frame(height: metrics.footerHeight)
+        .layoutPriority(1)
     }
 
-    private var heart: some View {
+    private func heart(_ metrics: WatchLayoutMetrics) -> some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             let workout = WatchWorkoutManager.shared
             let fresh = workout.heartRateDate.map { context.date.timeIntervalSince($0) <= 20 } ?? false
             HStack(spacing: 3) {
-                Image(systemName: "heart.fill").foregroundStyle(.red).font(.system(size: 9))
+                Image(systemName: "heart.fill").foregroundStyle(.red).font(.system(size: metrics.heartIconFont))
                 Text(fresh && workout.heartRate > 0 ? String(workout.heartRate) : "—").monospacedDigit()
-            }.font(.system(size: 10))
+            }.font(.system(size: metrics.heartFont, weight: .medium))
         }
     }
-    private func parameter(_ label: String, value: String, page: WatchPage, rowHeight: CGFloat) -> some View {
-        let digits = min(20, max(15, rowHeight - 6))
+    private func parameter(_ label: String, value: String, page: WatchPage, metrics: WatchLayoutMetrics) -> some View {
+        let digits = min(metrics.parameterDigitFont, max(15, metrics.parameterHeight - 10))
         return Button { self.page = page } label: {
             HStack(spacing: 4) {
                 Text(value).font(.system(size: digits, weight: .semibold).monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Text(LocalizedStringKey(label)).font(.system(size: 11)).foregroundStyle(WatchTheme.dim)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                Text(LocalizedStringKey(label)).font(.system(size: metrics.parameterUnitFont)).foregroundStyle(WatchTheme.dim)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.buttonStyle(.plain)
             .accessibilityIdentifier(page == .reps ? "watch.player.reps" : "watch.player.weight")
     }
-    private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        // An explicit capsule keeps a full pill. glassProminent's own height pushed the
-        // load digits under the button on the 40mm and 46mm captures.
+    private func primary(_ title: String, symbol: String, metrics: WatchLayoutMetrics, action: @escaping () -> Void) -> some View {
+        // An explicit capsule keeps a full pill and deterministic vertical budget across all watch sizes.
         Button(action: action) {
-            Label(LocalizedStringKey(title), systemImage: symbol).font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.55)
+            Label(LocalizedStringKey(title), systemImage: symbol).font(.system(size: metrics.primaryFont, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.6)
                 .frame(maxWidth: .infinity)
-                .frame(height: WatchPlayerLayout.primaryVisualHeight)
+                .frame(height: metrics.primaryVisualHeight)
                 .background(Capsule().fill(WatchTheme.accent))
                 .clipped()
         }
         .buttonStyle(.plain)
         .foregroundStyle(.black)
-        .frame(maxWidth: .infinity, minHeight: WatchPlayerLayout.primaryHeight, maxHeight: WatchPlayerLayout.primaryHeight)
+        .frame(maxWidth: .infinity, minHeight: metrics.primaryHeight, maxHeight: metrics.primaryHeight)
         .contentShape(Rectangle())
         .accessibilityIdentifier("watch.player.primary")
         .disabled(bridge.sending)
@@ -362,7 +527,12 @@ struct WatchPlayerView: View {
     private var more: some View {
         List {
             Button(LocalizedStringKey(state.paused ? "Resume" : "Pause")) { bridge.command(.togglePlay) { ok in if ok { page = nil } } }
-            Button("Undo last action") { bridge.command(.undo) { ok in if ok { page = nil } } }.disabled(state.canUndo != true)
+            Button {
+                bridge.command(.undo) { ok in if ok { page = nil } }
+            } label: {
+                Label("Undo last action", systemImage: "arrow.uturn.backward")
+                    .foregroundStyle(state.canUndo == true ? WatchTheme.undoForeground : WatchTheme.dim)
+            }.disabled(state.canUndo != true)
             if state.mode == .exercise && !state.manualConfirm {
                 Button("Skip") { bridge.command(.advance) { ok in if ok { page = nil } } }
             }
@@ -422,24 +592,32 @@ struct WatchDoneView: View {
     @Environment(WatchBridge.self) private var bridge
 
     var body: some View {
-        WatchFitsOrScrolls {
-        VStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(WatchTheme.accent)
-            Text("Workout complete")
-                .font(.system(size: 15, weight: .bold))
-            Text(String(format: NSLocalizedString("%d sets", comment: ""), state.doneSets))
-                .font(.system(size: 13).monospacedDigit())
-                .foregroundStyle(WatchTheme.dim)
-            if WatchWorkoutManager.shared.activeCalories > 0 {
-                Text(verbatim: "\(WatchWorkoutManager.shared.activeCalories) kcal")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(WatchTheme.faint)
+        GeometryReader { geometry in
+            let metrics = WatchLayoutMetrics.resolve(screenSize: geometry.size, showsNext: false)
+            WatchFitsOrScrolls {
+                VStack(spacing: metrics.tier == .compact ? 6 : 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: metrics.heroMarkSize))
+                        .foregroundStyle(WatchTheme.accent)
+                    Text("Workout complete")
+                        .font(.system(size: metrics.heroTitleFont, weight: .bold))
+                        .multilineTextAlignment(.center)
+                    Text(String(format: NSLocalizedString("%d sets", comment: ""), state.doneSets))
+                        .font(.system(size: metrics.heroBodyFont + 0.5).monospacedDigit())
+                        .foregroundStyle(WatchTheme.dim)
+                    if WatchWorkoutManager.shared.activeCalories > 0 {
+                        Text(verbatim: "\(WatchWorkoutManager.shared.activeCalories) kcal")
+                            .font(.system(size: metrics.heroBodyFont).monospacedDigit())
+                            .foregroundStyle(WatchTheme.faint)
+                    }
+                }
+                .padding(.top, metrics.topInset)
+                .padding(.bottom, metrics.bottomInset)
+                .padding(.horizontal, metrics.horizontalInset)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
         }
-        .padding(.horizontal, 8)
-        }
+        .ignoresSafeArea()
     }
 }
 

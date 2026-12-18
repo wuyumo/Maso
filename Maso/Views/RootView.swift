@@ -201,6 +201,9 @@ struct RootView: View {
     /// Polar 激活结果提示 (maso://activate?key= 深链回跳后弹).
     @State private var activateMessage: String? = nil
     @State private var activateShown: Bool = false
+    @State private var pendingPolarActivation: PolarEntitlement.Activation?
+    @State private var polarActivationPromptShown = false
+    @State private var polarActivationInProgress = false
     @State private var muscleStatusGapMuscles: [MuscleGroup] = []
     @State private var muscleStatusStartGapWorkout: (() -> Void)?
 
@@ -295,16 +298,32 @@ struct RootView: View {
         }
     }
 
-    /// maso://activate?key=<license> 深链 — Polar 结账成功回跳自动激活.
-    /// 返回 true = 已消费掉 (是 activate 链接), 调用方就别再当 plan import 处理.
-    private func handleActivateURL(_ url: URL) -> Bool {
-        guard url.scheme == PlanShareCodec.urlScheme, url.host == "activate" else { return false }
-        let key = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "key" })?.value ?? ""
-        guard !key.isEmpty else { return true }
+    private func presentPendingPolarActivation() {
+        guard launchReady, let key = router.pendingPolarActivation else { return }
+        router.pendingPolarActivation = nil
+        // Legacy checkout links can request activation, but cannot select or transmit a license silently.
+        guard pendingPolarActivation == nil, !polarActivationInProgress, !activateShown else { return }
+        pendingPolarActivation = key
+        if paywallPresented {
+            paywallPresented = false
+        } else if welcomePaywallPresented {
+            welcomePaywallPresented = false
+        } else {
+            polarActivationPromptShown = true
+        }
+    }
+
+    private func activatePolarLicense(_ activation: PolarEntitlement.Activation) {
+        pendingPolarActivation = nil
+        polarActivationInProgress = true
         Task {
+            defer { polarActivationInProgress = false }
             do {
-                let ok = try await data.activatePolar(key: key)
+                let ok: Bool
+                switch activation {
+                case let .legacyKey(key): ok = try await data.activatePolar(key: key)
+                case let .ticket(ticket): ok = try await data.activatePolar(ticket: ticket)
+                }
                 activateMessage = ok
                     ? NSLocalizedString("You're Pro now — thanks for supporting Masso.", comment: "Pro activation success")
                     : NSLocalizedString("That code isn't active yet. Check the email from your purchase, or try again in a moment.", comment: "Pro activation not active")
@@ -312,14 +331,8 @@ struct RootView: View {
             } catch {
                 activateMessage = NSLocalizedString("Couldn't verify your code — check your connection and try again.", comment: "Pro activation network error")
             }
-            // 深链结账回跳时 paywall sheet 通常还开着 (用户点 Continue 去 Safari 付款,
-            // sheet 没关). iOS 不会在已有 sheet 之上弹 alert → 成功提示会被吞. 先关 sheet,
-            // 等 dismiss 动画落定 (~0.4s) 再弹, 否则刚付完钱的人看不到任何确认.
-            if paywallPresented { paywallPresented = false }
-            try? await Task.sleep(nanoseconds: 400_000_000)
             activateShown = true
         }
-        return true
     }
 
     #if DEBUG
@@ -514,21 +527,32 @@ struct RootView: View {
             }
             if phase == .active { openHomeQuickActionIfReady() }
         }
+        .alert("Activate Masso Pro?", isPresented: $polarActivationPromptShown, presenting: pendingPolarActivation) { activation in
+            Button("Continue") { activatePolarLicense(activation) }
+            Button("Cancel", role: .cancel) { pendingPolarActivation = nil }
+        }
+        .alert(isPresented: $activateShown) { activationAlert }
+        .onChange(of: router.pendingPolarActivation, initial: true) { _, _ in presentPendingPolarActivation() }
         .onChange(of: router.pendingWidgetDestination, initial: true) { _, _ in openWidgetDestinationIfReady() }
         .onChange(of: router.pendingWidgetDay, initial: true) { _, _ in openWidgetDestinationIfReady() }
         .onChange(of: data.settings.onboardingCompleted) { _, _ in openWidgetDestinationIfReady(); openHomeQuickActionIfReady() }
-        .onChange(of: launchReady, initial: true) { _, _ in presentWelcomePaywallIfNeeded(); openHomeQuickActionIfReady() }
+        .onChange(of: launchReady, initial: true) { _, _ in
+            presentPendingPolarActivation()
+            presentWelcomePaywallIfNeeded()
+            openHomeQuickActionIfReady()
+        }
         .onChange(of: subscriptions.hasCheckedEntitlements) { _, _ in presentWelcomePaywallIfNeeded() }
         .fullScreenCover(isPresented: $welcomePaywallPresented, onDismiss: {
             data.settings.hasSeenWelcomePaywall = true
             data.save()
+            if pendingPolarActivation != nil { polarActivationPromptShown = true }
         }) {
             PaywallScreen(source: "first_launch", context: .welcome)
         }
     }
 
     private func presentWelcomePaywallIfNeeded() {
-        guard launchReady, subscriptions.hasCheckedEntitlements,
+        guard launchReady, subscriptions.hasCheckedEntitlements, pendingPolarActivation == nil,
               ProcessInfo.processInfo.environment["MASO_SHOWCASE_SEED"] != "1" else { return }
         if WelcomePaywallPolicy.shouldPresent(hasSeen: data.settings.hasSeenWelcomePaywall,
                                               onboardingCompleted: data.settings.onboardingCompleted,
@@ -555,8 +579,7 @@ struct RootView: View {
             if let url = activity.webpageURL { receiveSharedPlan(url) }
         }
         .onOpenURL { url in
-            if url.scheme == "maso", url.host == "widget" { return }
-            if handleActivateURL(url) { return }
+            if url.scheme == "maso", url.host == "widget" || url.host == "activate" { return }
             if let plan = PlanShareCodec.decodePlan(from: url) {
                 importedPlan = plan
             } else if url.scheme == PlanShareCodec.urlScheme {
@@ -673,7 +696,9 @@ struct RootView: View {
             .sheet(item: $widgetMealToRecord, onDismiss: { openWidgetDestinationIfReady(); openHomeQuickActionIfReady() }) { meal in
                 MealEditorSheet(meal: meal, image: nil)
             }
-            .sheet(isPresented: $paywallPresented) {
+            .sheet(isPresented: $paywallPresented, onDismiss: {
+                if pendingPolarActivation != nil { polarActivationPromptShown = true }
+            }) {
                 PaywallScreen()
                 .presentationDragIndicator(.visible)
             }
@@ -714,8 +739,7 @@ struct RootView: View {
                 if let url = activity.webpageURL { receiveSharedPlan(url) }
             }
             .onOpenURL { url in
-                if url.scheme == "maso", url.host == "widget" { return }
-                if handleActivateURL(url) { return }
+                if url.scheme == "maso", url.host == "widget" || url.host == "activate" { return }
                 if let plan = PlanShareCodec.decodePlan(from: url) {
                     importedPlan = plan
                 } else if url.scheme == PlanShareCodec.urlScheme {
@@ -744,8 +768,6 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
             }
             .alert(isPresented: $importFailed) { invalidRoutineLinkAlert }
-            // Polar 激活结果 (maso://activate 深链回跳后).
-            .alert(isPresented: $activateShown) { activationAlert }
             // Creation uses a local draft; only Save adds it to the library.
             .sheet(item: $newPlanForEdit, onDismiss: {
                 isCreatingPlan = false

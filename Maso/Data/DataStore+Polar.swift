@@ -29,19 +29,39 @@ extension DataStore {
     }
 
     /// 用一个 key 走 Worker 校验并落地状态. 返回是否 active (给 UI 反馈).
-    /// active → 存 key + 状态 + 到期 + 校验时间; not active → 清 active (但保留 key 供显示).
+    /// Only a validated active replacement may change the stored entitlement.
     /// 网络/配置失败 → 抛错 (caller 决定文案), 不动已有状态.
     @discardableResult
-    func activatePolar(key: String) async throws -> Bool {
+    func activatePolar(
+        key: String,
+        validate: (String) async throws -> PolarEntitlement.Result = PolarEntitlement.validate(key:)
+    ) async throws -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let result = try await PolarEntitlement.validate(key: trimmed)
-        settings.polarLicenseKey = trimmed
-        settings.polarProActive = result.active
-        settings.polarExpiresAt = result.expiresAt
+        let previous = settings.polarLicenseKey
+        let result = try await validate(trimmed)
+        guard result.active, settings.polarLicenseKey == previous else { return false }
+        applyPolarLicense(trimmed, expiresAt: result.expiresAt)
+        return true
+    }
+
+    func activatePolar(
+        ticket: String,
+        redeem: (String) async throws -> (key: String, expiresAt: Date?)? = PolarEntitlement.redeem(ticket:)
+    ) async throws -> Bool {
+        let previous = settings.polarLicenseKey
+        guard let license = try await redeem(ticket),
+              settings.polarLicenseKey == previous else { return false }
+        applyPolarLicense(license.key, expiresAt: license.expiresAt)
+        return true
+    }
+
+    private func applyPolarLicense(_ key: String, expiresAt: Date?) {
+        settings.polarLicenseKey = key
+        settings.polarProActive = true
+        settings.polarExpiresAt = expiresAt
         settings.polarValidatedAt = Date()
         save()
-        return result.active
     }
 
     /// 重校验已存的 key (启动 / 回前台). 无 key 直接返回.
@@ -51,11 +71,13 @@ extension DataStore {
         guard let key = settings.polarLicenseKey, !key.isEmpty else { return }
         do {
             let result = try await PolarEntitlement.validate(key: key)
+            guard settings.polarLicenseKey == key else { return }
             settings.polarProActive = result.active
             settings.polarExpiresAt = result.expiresAt
             settings.polarValidatedAt = Date()
             save()
         } catch {
+            guard settings.polarLicenseKey == key else { return }
             // 网络/服务挂了: 离线宽限窗内保留上次 active; 超窗则不再当 pro.
             if let last = settings.polarValidatedAt,
                Date().timeIntervalSince(last) < PolarEntitlement.offlineGrace {

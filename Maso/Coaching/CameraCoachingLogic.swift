@@ -19,6 +19,28 @@ enum CameraCoachingAuthorization: Equatable, Sendable {
     case unknown, authorized, denied
 }
 
+enum CoachingRecordingState: Equatable {
+    case idle, starting, recording, finishing
+
+    mutating func requestStart() -> Bool {
+        guard self == .idle else { return false }
+        self = .starting
+        return true
+    }
+
+    mutating func confirmStart() -> Bool {
+        guard self == .starting else { return false }
+        self = .recording
+        return true
+    }
+
+    mutating func beginFinishing() -> Bool {
+        guard self == .starting || self == .recording else { return false }
+        self = .finishing
+        return true
+    }
+}
+
 enum CameraCoachingPolicy {
     /// The camera stage stays off until the user opts in and the camera is allowed.
     /// Rest keeps the same stage. A finished session or an inline video does not.
@@ -51,7 +73,8 @@ enum CameraStageSwitch {
     static let transportMorphID = "workout.stage.transport"
 
     static func sessionEnabled(settingsEnabled: Bool, override: Bool?) -> Bool {
-        override ?? settingsEnabled
+        // Older installations may have opted in globally. Consent is now per workout.
+        override == true
     }
 
     /// What the player should show after it is dismissed and opened again from the home bar.
@@ -61,7 +84,7 @@ enum CameraStageSwitch {
         return (cameraEnabled, cameraEnabled && cardMinimized)
     }
 
-    /// The camera card no longer has an expand button. Drag the sheet handle up instead.
+    /// The camera card no longer has an expand button. Use the top-bar close button to leave AI Assist.
     static func showsExpandButton(cameraStageOn: Bool, cardMinimized: Bool) -> Bool {
         _ = (cameraStageOn, cardMinimized)
         return false
@@ -79,12 +102,11 @@ enum CameraStageSwitch {
     static let morphsMinimizedBar = true
     /// Camera-off player and camera card are one sheet identity, not two containers.
     static let usesSharedStageSheet = true
-    /// Glass control on the camera-off heart-rate row. Hidden once the camera stage is on.
-    static let enterCameraSymbol = "camera.fill"
+    /// The assistant entry is available only while the camera stage is off.
+    static let enterCameraSymbol = "person.fill.viewfinder"
     static let enterCameraChevron = "chevron.down"
     static func showsEnterCameraButton(cameraStageOn: Bool) -> Bool {
-        _ = cameraStageOn
-        return false
+        !cameraStageOn
     }
     /// Camera-off sheet: heart rate at the top-right. Camera-on card: top-right of the bottom card.
     static func heartRatePlacement(cameraStageOn: Bool) -> String {
@@ -100,6 +122,167 @@ enum CameraStageSwitch {
     static let cameraOnElapsedTextColorName = "MasoColor.text"
     /// Minimizing must not drop the camera stage. Dropping it flashes the camera-off player.
     static let keepsChromeWhileMinimizing = true
+}
+
+/// Controls the transient intro label expansion of the camera-off top-leading AI Training Assist button.
+/// Users who have used AI Training Assist in fewer than 3 workouts briefly see the labeled capsule for
+/// 3.5 seconds at the start of a workout before it collapses to a 48×48 circular Liquid Glass icon button.
+struct CameraAssistEntryLabelPolicy: Equatable, Sendable {
+    static let usedSessionsDefaultsKey = "maso.cameraAssistUsedSessions"
+    static let introSessionLimit = 3
+    static let introDisplayDuration: TimeInterval = 3.5
+
+    enum Presentation: Equatable, Sendable {
+        case expandedLabel
+        case iconOnly
+    }
+
+    enum DebugOverride: Equatable, Sendable {
+        case none
+        case forceExpanded
+        case forceCollapsed
+        case customDuration(TimeInterval)
+    }
+
+    private(set) var usedSessionsCount: Int
+    private(set) var activeSessionID: String?
+    private(set) var introCompletedForSession = false
+    private(set) var recordedUsageForSession = false
+    private(set) var presentation: Presentation = .iconOnly
+    var debugOverride: DebugOverride
+
+    init(usedSessionsCount: Int = 0, debugOverride: DebugOverride = .none) {
+        self.usedSessionsCount = max(0, usedSessionsCount)
+        self.debugOverride = debugOverride
+    }
+
+    var isExpanded: Bool {
+        presentation == .expandedLabel
+    }
+
+    /// Reads the persisted count of workouts in which the user successfully entered AI Training Assist.
+    static func loadUsedSessionsCount(
+        from defaults: UserDefaults = .standard,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Int {
+        #if DEBUG
+        if let raw = environment["MASO_ASSIST_ENTRY_USED_SESSIONS"],
+           let parsed = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return max(0, parsed)
+        }
+        #endif
+        return max(0, defaults.integer(forKey: usedSessionsDefaultsKey))
+    }
+
+    /// Resolves DEBUG-only UI test overrides; always returns `.none` in Release builds.
+    static func currentDebugOverride(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> DebugOverride {
+        #if DEBUG
+        if let mode = environment["MASO_ASSIST_ENTRY_LABEL_MODE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() {
+            switch mode {
+            case "expanded":
+                return .forceExpanded
+            case "collapsed":
+                return .forceCollapsed
+            default:
+                break
+            }
+        }
+        if let rawDuration = environment["MASO_ASSIST_ENTRY_LABEL_DURATION"],
+           let seconds = Double(rawDuration.trimmingCharacters(in: .whitespacesAndNewlines)),
+           seconds >= 0 {
+            return .customDuration(seconds)
+        }
+        #endif
+        return .none
+    }
+
+    /// Effective auto-collapse delay for the current expanded intro, or `nil` if no timer should run.
+    var autoCollapseDelay: TimeInterval? {
+        guard presentation == .expandedLabel else { return nil }
+        switch debugOverride {
+        case .forceExpanded:
+            return nil
+        case .forceCollapsed:
+            return 0
+        case .customDuration(let seconds):
+            return max(0, seconds)
+        case .none:
+            return Self.introDisplayDuration
+        }
+    }
+
+    /// Synchronizes policy when a workout session starts, changes, or clears.
+    /// Re-syncing the same `sessionID` never re-expands the label mid-workout.
+    @discardableResult
+    mutating func syncSession(id sessionID: String?, cameraStageOn: Bool) -> Presentation {
+        guard let sessionID, !sessionID.isEmpty else {
+            activeSessionID = nil
+            introCompletedForSession = false
+            recordedUsageForSession = false
+            presentation = .iconOnly
+            return presentation
+        }
+        if activeSessionID == sessionID {
+            if cameraStageOn {
+                collapseForUserAction()
+            }
+            return presentation
+        }
+        activeSessionID = sessionID
+        recordedUsageForSession = false
+        switch debugOverride {
+        case .forceExpanded:
+            introCompletedForSession = cameraStageOn
+            presentation = cameraStageOn ? .iconOnly : .expandedLabel
+        case .forceCollapsed:
+            introCompletedForSession = true
+            presentation = .iconOnly
+        case .none, .customDuration:
+            if !cameraStageOn && usedSessionsCount < Self.introSessionLimit {
+                introCompletedForSession = false
+                presentation = .expandedLabel
+            } else {
+                introCompletedForSession = true
+                presentation = .iconOnly
+            }
+        }
+        return presentation
+    }
+
+    /// Invoked when the 3.5s intro timer completes naturally.
+    mutating func handleAutoCollapseTimerFired() {
+        guard debugOverride != .forceExpanded else { return }
+        introCompletedForSession = true
+        presentation = .iconOnly
+    }
+
+    /// Invoked when the user taps the entry button or interacts with workout controls (exercise switch, set completion, playlist).
+    mutating func collapseForUserAction() {
+        introCompletedForSession = true
+        presentation = .iconOnly
+    }
+
+    /// Invoked when exiting camera assist back to the camera-off player in the same workout.
+    mutating func handleCameraExited() {
+        introCompletedForSession = true
+        presentation = .iconOnly
+    }
+
+    /// Records the first successful entry into AI Training Assist for the current workout session.
+    /// Repeated camera enter/exit cycles within the same workout only increment once.
+    @discardableResult
+    mutating func recordCameraAssistEntered(defaults: UserDefaults? = nil) -> Bool {
+        collapseForUserAction()
+        guard activeSessionID != nil, !recordedUsageForSession else { return false }
+        recordedUsageForSession = true
+        usedSessionsCount += 1
+        defaults?.set(usedSessionsCount, forKey: Self.usedSessionsDefaultsKey)
+        return true
+    }
 }
 
 struct CoachingCue: Equatable, Sendable {
@@ -318,6 +501,17 @@ struct CoachingVoiceCoach: Equatable, Sendable {
         return now.timeIntervalSince(lastSpokenAt) >= 1.2
     }
 
+    /// Preserves cooldown and already-encouraged count across tracking flickers, pauses,
+    /// or camera switches so an unchanged odd count cannot immediately re-trigger "nice".
+    mutating func cancelPendingRepPreservingCount(currentCount: Int) {
+        phase = .lockout
+        hadPerson = false
+        announcedLost = false
+        if currentCount >= 1 {
+            lastEncouragedCount = max(lastEncouragedCount ?? 0, currentCount)
+        }
+    }
+
     mutating func utterance(
         previousCount: Int,
         count: Int,
@@ -353,8 +547,9 @@ struct CoachingVoiceCoach: Equatable, Sendable {
             return emit(cue, now: now)
         }
         guard signal == .lockout, phase == .lockout, count >= 1, count == previousCount else { return nil }
+        guard lastEncouragedCount != count else { return nil }
         if let lastCountAt, now.timeIntervalSince(lastCountAt) < Self.countClearance { return nil }
-        let decade = count % 10 == 0 && lastEncouragedCount != count
+        let decade = count % 10 == 0
         let gap = lastEncouragementAt == nil || now.timeIntervalSince(lastEncouragementAt!) >= Self.encouragementGap
         guard decade || gap else { return nil }
         guard let line = emit(Self.encouragement(count: count, languageCode: languageCode), now: now) else { return nil }
@@ -818,7 +1013,7 @@ enum CameraSessionLayout {
         case none
     }
 
-    /// Camera coaching replaces the playback footer with one square card.
+    /// Camera coaching replaces the playback footer with one square clear-glass card.
     static func usesHalfScreenCard(cameraStageOn: Bool) -> Bool { cameraStageOn }
     static func hidesPlaybackFooter(cameraStageOn: Bool) -> Bool { cameraStageOn }
     /// Side of the expanded card: the container width minus the horizontal insets.
@@ -834,13 +1029,59 @@ enum CameraSessionLayout {
     static let horizontalInset: CGFloat = 8
     /// Expanded card only. Matches the side inset so the gap under the card equals the side gaps.
     static let bottomInset: CGFloat = horizontalInset
-    /// Extra space between the workout heart-rate control and the top-trailing corner.
+    /// Corner inset shared by camera-off top controls (`AI Training Assist` & heart rate) and camera card corner buttons.
     static let heartRateCornerInset: CGFloat = 20
+    /// Diameter/height of the camera-off AI Training Assist Liquid Glass control, matching the 48pt heart rate capsule.
+    static let assistEntryButtonSide: CGFloat = 48
     static let compactPrimarySide: CGFloat = 56
     static let compactSpacing: CGFloat = 6
-    /// Same 44pt circle as `CoachingRecordButton`. Glass fills that circle and does not grow it.
+    /// Top bar action button side (≥44pt hit target).
     static let flipButtonSide: CGFloat = 44
     static let recordCircleSide: CGFloat = 44
+    /// Explicit minimum horizontal gap between the camera top-bar HUD capsule and adjacent controls (Close / Record).
+    static let topBarMinimumGap: CGFloat = 10
+
+    struct TopBarHUDPlacement: Equatable {
+        let minX: CGFloat
+        let width: CGFloat
+        var maxX: CGFloat { minX + width }
+        var midX: CGFloat { minX + width / 2 }
+    }
+
+    /// Computes the horizontal frame of the camera top-bar HUD capsule inside `containerWidth`.
+    /// - Idle: prefers the geometric center of `containerWidth`, clamped strictly inside the safe corridor.
+    /// - Recording: shifts smoothly left to the center of the open corridor between Close and the expanded
+    ///   `[Record | Flip]` cluster while preserving at least `minGap` on both sides.
+    static func topBarHUDPlacement(
+        containerWidth: CGFloat,
+        leadingWidth: CGFloat,
+        hudIdealWidth: CGFloat,
+        trailingWidth: CGFloat,
+        isRecording: Bool,
+        minGap: CGFloat = topBarMinimumGap
+    ) -> TopBarHUDPlacement {
+        let safeMinX = leadingWidth + minGap
+        let trailingMinX = containerWidth - trailingWidth
+        let safeMaxX = trailingMinX - minGap
+        let corridorWidth = max(0, safeMaxX - safeMinX)
+        let width = min(max(0, hudIdealWidth), corridorWidth)
+        let corridorCenteredMinX = safeMinX + (corridorWidth - width) / 2
+        guard !isRecording else {
+            return TopBarHUDPlacement(minX: corridorCenteredMinX, width: width)
+        }
+        let centeredMinX = (containerWidth - width) / 2
+        let clampedMinX = min(max(centeredMinX, safeMinX), max(safeMinX, safeMaxX - width))
+        return TopBarHUDPlacement(minX: clampedMinX, width: width)
+    }
+    /// Bottom card restores the exercise demo video and sheet grabber on a pure transparent glass surface.
+    static let cameraCardShowsDemoImage = true
+    static let cameraCardShowsSheetHandle = true
+    /// Top bar uses the 3-segment Liquid Glass layout with no legacy black assistant box.
+    static let topBarHasLegacyAssistantBox = false
+    static let topBarLeadingRole = "close"
+    static let topBarTrailingRoles = ["record", "flip"]
+    /// Camera-on playlist opens in a native `.sheet` instead of replacing the bottom card.
+    static let cameraPlaylistUsesNativeSheet = true
     /// The camera card does not stretch the demo to the full screen width.
     static let cameraDemoFillsWidth = false
     /// In-workout media, including old GIFs, is center-cropped to the square. Detail and lists stay on their own mode.
@@ -853,7 +1094,7 @@ enum CameraSessionLayout {
     static let cameraCardOpacity: Double = 1
     /// The camera-on card uses system Liquid Glass on the card view, not a faded shape.
     static let cameraCardUsesSystemGlass = true
-    /// iOS 26 camera card only. `.clear` is the transmissive system glass; other cards stay `.regular`.
+    /// iOS 26 camera card only. `.clear` is the pure transmissive system glass; other cards stay `.regular`.
     static let cameraCardGlassStyle = "clear"
     /// Pre-iOS 26 camera card only. No extra black scrim.
     static let cameraCardGlassFallback = "ultraThinMaterial"
@@ -905,7 +1146,7 @@ enum CameraSessionLayout {
     }
     /// Gap between the camera-on elapsed time and the live rep count.
     static let topBarReadoutSpacing: CGFloat = 16
-    /// The camera card is only the in-set or rest surface. Playlist stays on the full player.
+    /// Camera-on playlist now opens in a native `.sheet`, never replacing the bottom card body.
     static func playlistFillsCard(cameraStageOn: Bool, playlistExpanded: Bool) -> Bool {
         _ = (cameraStageOn, playlistExpanded)
         return false
@@ -967,18 +1208,21 @@ enum CameraSessionLayout {
     }
     /// Downward travel, in points, that collapses the expanded camera card.
     static let collapseSwipeDistance: CGFloat = 48
-    /// Upward travel, in points, that leaves camera mode. Shorter than the minimize swipe.
-    static let exitCameraSwipeDistance: CGFloat = 32
-    /// The expanded card body takes the same up/down drag as the handle. The playlist keeps its own scroll.
+    /// Swiping up on the camera bottom sheet is disabled so users cannot accidentally exit AI Assist or stop recording.
+    static let cameraCardAllowsSwipeUp = false
+    /// Clamps vertical drag translation on the camera bottom sheet: upward drags produce zero movement.
+    static func cardDragOffset(for verticalTranslation: CGFloat) -> CGFloat {
+        max(0, verticalTranslation)
+    }
+    /// The expanded card body takes downward drag like the handle; upward drag is ignored. The playlist keeps its own scroll.
     static func cardBodyAcceptsDrag(playlistExpanded: Bool) -> Bool { !playlistExpanded }
     static let cardDragIsHandleOnly = false
-    /// Standard sheet grabber on the camera card.
+    /// Standard sheet grabber on the camera card (drag down to minimize).
     static let sheetHandleWidth: CGFloat = 36
     static let sheetHandleHeight: CGFloat = 5
 
     enum HandleDrag: Equatable {
         case collapse
-        case cameraOff
         case springBack
         /// Playlist or YouTube was open. Leave that surface and show the training card.
         case trainingCard
@@ -999,12 +1243,12 @@ enum CameraSessionLayout {
         downwardTravel: CGFloat
     ) -> PullDown {
         guard downwardTravel > 110 else { return .unchanged }
-        if playlistExpanded || youTubeActive || !cameraStageOn { return .trainingCard }
+        if playlistExpanded || youTubeActive { return .trainingCard }
         return .dismissPlayer
     }
 
-    /// Down past the minimize threshold collapses the card. Up past the shorter exit distance leaves camera mode.
-    /// A short release springs back. Playlist scrolling does not count as a card drag.
+    /// Down past the minimize threshold collapses the card. Upward drags are completely ignored so swiping up
+    /// never closes AI Assist or stops recording. Playlist scrolling does not count as a card drag.
     /// A downward swipe while the playlist or YouTube is open leaves that surface for the training card.
     static func handleDragResult(
         downwardTravel: CGFloat,
@@ -1021,9 +1265,6 @@ enum CameraSessionLayout {
             cameraStageOn: true, minimized: false, playlistExpanded: playlistExpanded || youTubeActive,
             downwardTravel: downwardTravel, horizontalTravel: horizontalTravel) {
             return .collapse
-        }
-        if !playlistExpanded && !youTubeActive && downwardTravel <= -exitCameraSwipeDistance && abs(downwardTravel) > abs(horizontalTravel) {
-            return .cameraOff
         }
         return .springBack
     }
@@ -1166,6 +1407,11 @@ enum CoachingPoseFraming {
             (joints[joint]?.confidence ?? 0) >= personConfidence
         }
         if torso.filter(ok).count >= 2 { return true }
+        // A seated close-up often has no hips. Require corroborating upper-body landmarks.
+        if ok(.nose) && (ok(.leftShoulder) || ok(.rightShoulder)) { return true }
+        if [CoachingJoint.leftShoulder, .rightShoulder, .leftElbow, .rightElbow, .nose]
+            .filter({ (joints[$0]?.confidence ?? 0) >= drawConfidence }).count >= 3,
+           torso.prefix(2).contains(where: { (joints[$0]?.confidence ?? 0) >= drawConfidence }) { return true }
         if (ok(.leftHip) && ok(.leftKnee)) || (ok(.rightHip) && ok(.rightKnee)) { return true }
         if (ok(.leftShoulder) && ok(.leftElbow)) || (ok(.rightShoulder) && ok(.rightElbow)) { return true }
         return false
@@ -1242,7 +1488,7 @@ enum CoachingPoseFraming {
         case .press, .curl, .row:
             return ready([.leftShoulder, .leftElbow, .leftWrist]) || ready([.rightShoulder, .rightElbow, .rightWrist])
         case .other:
-            return false
+            return ready([.leftShoulder, .leftWrist]) || ready([.rightShoulder, .rightWrist])
         }
     }
 }
@@ -1250,63 +1496,55 @@ enum CoachingPoseFraming {
 struct CoachingLockedPose: Equatable, Sendable {
     var joints: [CoachingJoint: CoachingJointPoint]
     var personCount: Int
+    var held = false
 }
 
-/// Keeps the last confident person through a flicker. A shape that was never green is not locked.
+/// Frame-local geometry only. A held outline is never a new measurement.
 struct CoachingPersonLock: Equatable, Sendable {
-    /// Long enough that one missed frame is not an exit. A real step out of frame lasts longer.
     static let releaseAfter: TimeInterval = 0.6
     private var heldJoints: [CoachingJoint: CoachingJointPoint] = [:]
-    private var locked = false
     private var absentSince: Date?
 
     mutating func update(bodies: [[CoachingJoint: CoachingJointPoint]], now: Date) -> CoachingLockedPose {
-        let primary = CoachingPoseFraming.primaryJoints(bodies)
-        let current = primary ?? (locked ? Self.weakMatch(bodies, previous: heldJoints) : nil)
-        if let current {
-            if CoachingPoseFraming.certainty(joints: current) == .recognized {
-                heldJoints = current
-                locked = true
-                absentSince = nil
-                return CoachingLockedPose(joints: current, personCount: 1)
+        if heldJoints.isEmpty {
+            let readable = bodies.filter { CoachingPoseFraming.hasReadablePerson($0) }
+            guard let primary = CoachingPoseFraming.primaryJoints(readable) else {
+                return .init(joints: CoachingPoseFraming.primaryJoints(bodies) ?? [:], personCount: 0)
             }
-            if !locked {
-                return CoachingLockedPose(joints: current, personCount: 1)
-            }
-            // A dip still belongs to this person. Count and draw this frame, not the last standing pose.
-            if primary == nil || Self.samePerson(previous: heldJoints, current: current) {
-                absentSince = nil
-                return CoachingLockedPose(joints: current, personCount: 1)
-            }
+            heldJoints = primary
+            return .init(joints: primary, personCount: 1)
         }
-        guard locked else {
-            return CoachingLockedPose(joints: [:], personCount: 0)
+
+        // Compare corresponding anchors before considering size or confidence. Never
+        // hand the lock to a distant bystander just because their pose scores higher.
+        let matches = bodies.compactMap { body -> (Double, [CoachingJoint: CoachingJointPoint])? in
+            let distances = CoachingPoseFraming.torso.compactMap { key -> Double? in
+                guard let a = heldJoints[key], let b = body[key],
+                      min(a.confidence, b.confidence) >= CoachingPoseFraming.drawConfidence else { return nil }
+                return hypot(a.x - b.x, (a.y - b.y) * 0.6)
+            }
+            guard !distances.isEmpty else { return nil }
+            let distance = distances.reduce(0, +) / Double(distances.count)
+            return distance < 0.22 ? (distance, body) : nil
+        }.sorted { $0.0 < $1.0 }
+        if let match = matches.first, matches.count == 1 || matches[1].0 - match.0 > 0.035 {
+            if CoachingPoseFraming.hasReadablePerson(match.1) {
+                heldJoints = match.1
+                absentSince = nil
+                return .init(joints: match.1, personCount: 1)
+            }
+            if absentSince == nil { absentSince = now }
+            if let absentSince, now.timeIntervalSince(absentSince) < Self.releaseAfter {
+                return .init(joints: match.1, personCount: 1, held: true)
+            }
         }
         if absentSince == nil { absentSince = now }
         if let absentSince, now.timeIntervalSince(absentSince) >= Self.releaseAfter {
-            locked = false
             heldJoints = [:]
             self.absentSince = nil
-            return CoachingLockedPose(joints: [:], personCount: 0)
+            return .init(joints: [:], personCount: 0)
         }
-        return CoachingLockedPose(joints: heldJoints, personCount: 1)
-    }
-
-    private static func samePerson(previous: [CoachingJoint: CoachingJointPoint], current: [CoachingJoint: CoachingJointPoint]) -> Bool {
-        let core = CoachingPoseFraming.torso.compactMap { previous[$0] }
-        guard !core.isEmpty else { return false }
-        let px = core.map(\.x).reduce(0, +) / Double(core.count)
-        let py = core.map(\.y).reduce(0, +) / Double(core.count)
-        let live = current.values.filter { $0.confidence > 0 }
-        return live.contains { hypot($0.x - px, $0.y - py) < 0.45 }
-    }
-
-    /// Joints Vision still returned, below the drawable score, but near the locked person.
-    private static func weakMatch(
-        _ bodies: [[CoachingJoint: CoachingJointPoint]],
-        previous: [CoachingJoint: CoachingJointPoint]
-    ) -> [CoachingJoint: CoachingJointPoint]? {
-        bodies.first { samePerson(previous: previous, current: $0) }
+        return .init(joints: heldJoints, personCount: 1, held: true)
     }
 }
 
@@ -1354,6 +1592,8 @@ struct CoachingRepCounter: Sendable {
     private var activeDirection: Double = 0
     private var lockedChannel: MetricChannel?
     private var lockedDirection: Double?
+    private var lockConfirmedReps = 0
+    private var lastCompletedAt: Date?
     private var startValue: Double = 0
     private var extremeValue: Double = 0
     private var peakReturn: Double = 0
@@ -1362,12 +1602,14 @@ struct CoachingRepCounter: Sendable {
 
     private var lastHipSample: (value: Double, time: Date)?
     private var returnFraction: Double {
-        if lastMovement == .press { return activeDirection > 0 ? 0.96 : 0.90 }
+        if lastMovement == .press { return activeDirection > 0 ? 0.84 : 0.82 }
         if lastMovement == .other && activeChannel == .hipY { return 0.90 }
         return 0.70
     }
     private let channelMissingGrace: TimeInterval = 0.5
     private let plateauFinishDelay: TimeInterval = 0.45
+    private let unconfirmedLockIdleTimeout: TimeInterval = 2.5
+    private let confirmedLockIdleTimeout: TimeInterval = 5.0
 
     mutating func reset() {
         count = 0
@@ -1399,6 +1641,8 @@ struct CoachingRepCounter: Sendable {
         activeDirection = 0
         lockedChannel = nil
         lockedDirection = nil
+        lockConfirmedReps = 0
+        lastCompletedAt = nil
         startValue = 0
         extremeValue = 0
         peakReturn = 0
@@ -1410,7 +1654,12 @@ struct CoachingRepCounter: Sendable {
         if resting {
             return CoachingRepObservation(count: count, signal: .seated, phase: .lockout)
         }
-        guard movement.countsCameraReps, frame.personCount == 1 else {
+        guard movement.countsCameraReps,
+              CoachingPoseFraming.canCount(movement, frame, minimumConfidence: minimumConfidence) else {
+            if channelMissingSince == nil { channelMissingSince = now }
+            if let missing = channelMissingSince, now.timeIntervalSince(missing) >= channelMissingGrace {
+                resetTrackingState()
+            }
             return CoachingRepObservation(count: count, signal: .lost, phase: phase)
         }
         if let lastMovement, lastMovement != movement {
@@ -1418,7 +1667,7 @@ struct CoachingRepCounter: Sendable {
         }
         lastMovement = movement
         updateWave(movement: movement, frame: frame, now: now)
-        let seated = isSeated(frame)
+        let seated = (movement == .squat || movement == .lunge || movement == .hinge) && isSeated(frame)
         // A squat or hinge held at the bottom also bends the hips and knees.
         // Only call that seated rest after the lifter has stood back up.
         if seated, phase == .lockout { return CoachingRepObservation(count: count, signal: .seated, phase: phase) }
@@ -1551,6 +1800,21 @@ struct CoachingRepCounter: Sendable {
         channelMissingSince = nil
         guard !candidates.isEmpty else { return }
 
+        // Release a stale channel/direction lock if it stays idle in lockout so a single
+        // false-positive setup rep cannot permanently block the real exercise axis.
+        if let locked = lockedChannel, let completedAt = lastCompletedAt {
+            let idleLimit = lockConfirmedReps >= 2 ? confirmedLockIdleTimeout : unconfirmedLockIdleTimeout
+            if now.timeIntervalSince(completedAt) >= idleLimit {
+                lockedChannel = nil
+                lockedDirection = nil
+                lockConfirmedReps = 0
+                lastCompletedAt = nil
+                if let sample = candidates.first(where: { $0.channel == locked }) {
+                    baselines[locked] = sample.value
+                }
+            }
+        }
+
         // Don't start a second cycle on another joint during the same return.
         // A missing channel still allows another visible joint to take over.
         let hasLock = candidates.contains { $0.channel == lockedChannel && $0.fixedDirection == nil }
@@ -1561,9 +1825,9 @@ struct CoachingRepCounter: Sendable {
                 continue
             }
             // An initial mid-press is not a full cycle. Anchor at the first
-            // flexed or extended endpoint, allowing either starting position.
+            // flexed rack (<= ~104°) or extended lockout (>= ~130°), allowing either starting position.
             if movement == .press, sample.channel == .elbowAngle, lockedChannel == nil,
-               base > 0.35, base < 0.80 {
+               base > 0.58, base < 0.72 {
                 baselines[sample.channel] = sample.value
                 continue
             }
@@ -1576,7 +1840,7 @@ struct CoachingRepCounter: Sendable {
             let delta = sample.value - base
             var expectedDir = sample.fixedDirection ?? (sample.channel == lockedChannel ? lockedDirection : nil)
             if movement == .press, sample.channel == .elbowAngle, expectedDir == nil {
-                expectedDir = base <= 0.35 ? 1 : -1
+                expectedDir = base <= 0.58 ? 1 : -1
             }
             if let dir = expectedDir {
                 if delta * dir < 0 {
@@ -1633,8 +1897,14 @@ struct CoachingRepCounter: Sendable {
            dropFromPeakReturn >= sample.turnaroundTolerance {
             if let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
                 count += 1
-                lockedChannel = sample.channel
-                lockedDirection = dir
+                if lockedChannel == sample.channel && lockedDirection == dir {
+                    lockConfirmedReps += 1
+                } else {
+                    lockedChannel = sample.channel
+                    lockedDirection = dir
+                    lockConfirmedReps = 1
+                }
+                lastCompletedAt = now
             }
             baselines = [sample.channel: peakReturn]
             startValue = peakReturn
@@ -1673,8 +1943,14 @@ struct CoachingRepCounter: Sendable {
     private mutating func completeCycle(channel: MetricChannel, direction: Double, landing: Double, now: Date) {
         if let start = cycleStartedAt, now.timeIntervalSince(start) >= minimumCycle {
             count += 1
-            lockedChannel = channel
-            lockedDirection = direction
+            if lockedChannel == channel && lockedDirection == direction {
+                lockConfirmedReps += 1
+            } else {
+                lockedChannel = channel
+                lockedDirection = direction
+                lockConfirmedReps = 1
+            }
+            lastCompletedAt = now
         }
         activeChannel = nil
         activeDirection = 0
@@ -1914,7 +2190,52 @@ struct CoachingRepCounter: Sendable {
     }
 }
 
-/// Completes a set only after the lifter has actually stopped. Hitting the target is not itself a rest.
+/// Only completed, consecutive cycles can trigger a correction. Keep cooldown across gaps.
+struct CoachingPace: Sendable {
+    private var previous: TimeInterval?
+    private var streak = 0
+    private var lastCue: TimeInterval?
+    private(set) var cueAt: TimeInterval?
+    private(set) var spoken = false
+
+    static func target(tempo: Tempo?, movement: CoachingMovement, prescribed: Double? = nil) -> Double? {
+        guard movement != .other, tempo != .explosive, tempo != .isometric else { return nil }
+        if let prescribed, (0.65...10).contains(prescribed) { return prescribed }
+        switch tempo {
+        case .strength, .hypertrophy: return 2.5
+        default: return nil
+        }
+    }
+
+    mutating func breakSequence() {
+        previous = nil
+        streak = 0
+        cueAt = nil
+    }
+
+    mutating func observe(previousCount: Int, count: Int, at time: TimeInterval, target: Double?) {
+        guard let target, count == previousCount + 1 else { breakSequence(); return }
+        defer { previous = time }
+        guard let previous else { return }
+        let interval = time - previous
+        guard interval >= 0.65, interval < target * 0.7 else { breakSequence(); return }
+        streak += 1
+        if streak >= 3, time - (lastCue ?? -.infinity) >= 25 {
+            lastCue = time
+            cueAt = time
+            spoken = false
+            streak = 0
+        }
+    }
+
+    mutating func takeSpeech(at time: TimeInterval) -> Bool {
+        guard !spoken, let cueAt, (0.6...2.5).contains(time - cueAt) else { return false }
+        spoken = true
+        return true
+    }
+}
+
+/// Completes a set after the lifter stops, even when the target has already been reached.
 struct CoachingAutoCompletePolicy: Sendable {
     var lockoutIdle: TimeInterval = 6
     var lostDuration: TimeInterval = 2

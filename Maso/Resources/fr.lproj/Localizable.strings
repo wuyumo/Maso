@@ -2607,3 +2607,41 @@
 "Assess my physique" = "Évaluer ma silhouette";
 
 "Clear template" = "Effacer le modèle";
+
+/* Workout video and camera guidance */
+"Record video" = "Filmer";
+"Starting recording…" = "Démarrage de la vidéo…";
+"Not enough space to record" = "Espace insuffisant pour filmer";
+"Recording unavailable" = "Enregistrement indisponible";
+"Recording interrupted" = "Enregistrement interrompu";
+"Face the camera with your shoulders visible" = "Placez-vous face à la caméra, épaules visibles";
+"Step back to show your hips and knees" = "Reculez pour montrer vos hanches et vos genoux";
+"Show your shoulder, elbow and wrist" = "Montrez votre épaule, votre coude et votre poignet";
+"Show your shoulders and wrists" = "Montrez vos épaules et vos poignets";
+"Slow down" = "Ralentissez";
+"Close exercise list" = "Fermer la liste des exercices";
+"Resume recording" = "Reprendre la vidéo";
+"Recording video" = "Enregistrement vidéo en cours";
+"AI Training Assist" = "Assistance sportive IA";
+"AI Assist" = "Assistance IA";
+"Not recording" = "Pas d’enregistrement";
+"Start recording" = "Démarrer l’enregistrement";
+"Cancel recording" = "Annuler l’enregistrement";
+"Finishing recording…" = "Fin de l’enregistrement…";
+"Turn off AI Assist" = "Désactiver l’assistance IA";
+"Starting AI Assist…" = "Démarrage de l’assistance IA…";
+"Live camera preview" = "Aperçu caméra en direct";
+"Live rep counting" = "Comptage en direct";
+"Live reps · Pace reminders" = "Comptage en direct · Rappels de rythme";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "L’assistance sportive IA fournit des retours en direct via la caméra. La vidéo est enregistrée sur cet iPhone uniquement si vous touchez « Démarrer l’enregistrement ». Les consignes vocales peuvent être coupées dans la vue caméra.";
+
+"Activate Masso Pro?" = "Activer Masso Pro ?";
+
+"Enter activation code" = "Saisir le code d’activation";
+"Activation code" = "Code d’activation";
+
+"Record" = "Filmer";
+"Flip camera" = "Changer de caméra";
+"Stop recording" = "Arrêter l’enregistrement";
+"Mute coach" = "Couper la voix du coach";
+"Unmute coach" = "Activer la voix du coach";

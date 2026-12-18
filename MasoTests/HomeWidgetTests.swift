@@ -315,3 +315,115 @@ final class HomeWidgetTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class PolarDeepLinkTests: XCTestCase {
+    func testActivationTicketRequiresExactHTTPSRoute() throws {
+        let ticket = String(repeating: "ab", count: 32)
+        let link = "https://masso-activation.vercel.app/pro/activate#ticket=\(ticket)"
+        XCTAssertEqual(PolarEntitlement.activation(from: try XCTUnwrap(URL(string: link))), .ticket(ticket))
+        for invalid in [
+            "https://maso-two.vercel.app/pro/activate#ticket=\(ticket)",
+            "http://masso-activation.vercel.app/pro/activate#ticket=\(ticket)",
+            "https://masso-activation.vercel.app.attacker.invalid/pro/activate#ticket=\(ticket)",
+            "https://masso-activation.vercel.app:443/pro/activate#ticket=\(ticket)",
+            "https://user@masso-activation.vercel.app/pro/activate#ticket=\(ticket)",
+            "https://masso-activation.vercel.app/pro/%61ctivate#ticket=\(ticket)",
+            "https://masso-activation.vercel.app/pro/activate/#ticket=\(ticket)",
+            "https://masso-activation.vercel.app/pro/activate?ticket=\(ticket)",
+            link + "&ticket=" + ticket, link + "%0A", String(link.dropLast())
+        ] {
+            XCTAssertNil(PolarEntitlement.activation(from: try XCTUnwrap(URL(string: invalid))), invalid)
+        }
+    }
+
+    func testTicketRedemptionPreservesPriorLicenseOnExpirationOrFailure() async throws {
+        let data = DataStore.makeMock()
+        data.settings.polarLicenseKey = "fixture-previous"
+        data.settings.polarProActive = true
+        let expiry = Date(timeIntervalSince1970: 42)
+        data.settings.polarExpiresAt = expiry
+        let redeemed = try await data.activatePolar(ticket: "expired") { _ in nil }
+        XCTAssertFalse(redeemed)
+        do {
+            try await data.activatePolar(ticket: "unavailable") { _ in throw PolarError.server }
+            XCTFail("Expected ticket redemption to fail")
+        } catch PolarError.server {}
+        XCTAssertEqual(data.settings.polarLicenseKey, "fixture-previous")
+        XCTAssertEqual(data.settings.polarExpiresAt, expiry)
+        XCTAssertTrue(data.settings.polarProActive == true)
+
+        let replaced = try await data.activatePolar(ticket: "available") { _ in ("fixture-new", nil) }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(data.settings.polarLicenseKey, "fixture-new")
+    }
+
+    func testPlanShareLinksRemainDistinctFromActivation() throws {
+        let plan = Plan(id: "share-check", name: "Workout", steps: [
+            .init(id: "bench", exerciseId: "bench_press_barbell", sets: 3, reps: 8, weight: 42.5)
+        ], createdAt: Date(), updatedAt: Date())
+        let legacy = try XCTUnwrap(PlanShareCodec.shareURL(for: plan))
+        let sharedLink = try XCTUnwrap(PlanShareCodec.appStoreDataLink(for: [plan]))
+        let shared = try XCTUnwrap(URL(string: sharedLink))
+        for url in [legacy, shared] {
+            XCTAssertNil(PolarEntitlement.activationKey(from: url))
+            let decoded = try XCTUnwrap(PlanShareCodec.decodePlan(from: url))
+            XCTAssertEqual(decoded.steps, plan.steps)
+        }
+    }
+
+    func testLegacyCheckoutAcceptsExactlyOneEncodedKey() throws {
+        let url = try XCTUnwrap(URL(string: "maso://activate?key=example%2Bcode"))
+        XCTAssertEqual(PolarEntitlement.activationKey(from: url), "example+code")
+        for link in [
+            "https://activate?key=example", "maso://import?key=example",
+            "maso://user@activate?key=example", "maso://activate:123?key=example",
+            "maso://activate/extra?key=example", "maso://activate?key=example#fragment",
+            "maso://activate?key=first&key=second", "maso://activate?key=example&extra=1",
+            "maso://activate?key", "maso://activate?key=%0A", "maso://activate?key=one%00two"
+        ] {
+            XCTAssertNil(PolarEntitlement.activationKey(from: try XCTUnwrap(URL(string: link))), link)
+        }
+    }
+
+    func testInactiveReplacementLeavesSavedLicenseIntact() async throws {
+        let data = DataStore.makeMock()
+        let previousValidation = Date(timeIntervalSince1970: 10)
+        let previousExpiry = Date(timeIntervalSince1970: 20)
+        data.settings.polarLicenseKey = "previous"
+        data.settings.polarProActive = true
+        data.settings.polarValidatedAt = previousValidation
+        data.settings.polarExpiresAt = previousExpiry
+
+        let activated = try await data.activatePolar(key: "inactive") { key in
+            XCTAssertEqual(key, "inactive")
+            return .init(active: false, status: "inactive", expiresAt: nil)
+        }
+        XCTAssertFalse(activated)
+        XCTAssertEqual(data.settings.polarLicenseKey, "previous")
+        XCTAssertTrue(data.settings.polarProActive == true)
+        XCTAssertEqual(data.settings.polarValidatedAt, previousValidation)
+        XCTAssertEqual(data.settings.polarExpiresAt, previousExpiry)
+    }
+
+    func testReplacementUpdatesOnlyAfterValidationSucceeds() async throws {
+        let data = DataStore.makeMock()
+        data.settings.polarLicenseKey = "previous"
+        data.settings.polarProActive = true
+
+        do {
+            try await data.activatePolar(key: "replacement") { _ in throw PolarError.server }
+            XCTFail("Expected validation to fail")
+        } catch PolarError.server {}
+        XCTAssertEqual(data.settings.polarLicenseKey, "previous")
+        XCTAssertTrue(data.settings.polarProActive == true)
+
+        let expiry = Date(timeIntervalSince1970: 20)
+        let activated = try await data.activatePolar(key: "replacement") { _ in
+            .init(active: true, status: "active", expiresAt: expiry)
+        }
+        XCTAssertTrue(activated)
+        XCTAssertEqual(data.settings.polarLicenseKey, "replacement")
+        XCTAssertEqual(data.settings.polarExpiresAt, expiry)
+    }
+}

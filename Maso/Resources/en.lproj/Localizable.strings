@@ -3182,3 +3182,39 @@
 "Save as time-lapse?" = "Save as time-lapse?";
 "Speed up this clip as a time-lapse, or keep the original speed." = "Speed up this clip as a time-lapse, or keep the original speed.";
 "Preparing time-lapse…" = "Preparing time-lapse…";
+
+/* Workout video and camera guidance */
+"Record video" = "Record video";
+"Starting recording…" = "Starting recording…";
+"Not enough space to record" = "Not enough space to record";
+"Recording unavailable" = "Recording unavailable";
+"Recording interrupted" = "Recording interrupted";
+"Face the camera with your shoulders visible" = "Face the camera with your shoulders visible";
+"Step back to show your hips and knees" = "Step back to show your hips and knees";
+"Show your shoulder, elbow and wrist" = "Show your shoulder, elbow and wrist";
+"Show your shoulders and wrists" = "Show your shoulders and wrists";
+"Slow down" = "Slow down";
+"Close exercise list" = "Close exercise list";
+"Resume recording" = "Resume recording";
+"Recording video" = "Recording video";
+"AI Training Assist" = "AI Training Assist";
+"AI Assist" = "AI Assist";
+"Not recording" = "Not recording";
+"Start recording" = "Start recording";
+"Cancel recording" = "Cancel recording";
+"Finishing recording…" = "Finishing recording…";
+"Turn off AI Assist" = "Turn off AI Assist";
+"Starting AI Assist…" = "Starting AI Assist…";
+"Live camera preview" = "Live camera preview";
+"Live rep counting" = "Live rep counting";
+"Live reps · Pace reminders" = "Live reps · Pace reminders";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view.";
+
+"Activate Masso Pro?" = "Activate Masso Pro?";
+
+"Enter activation code" = "Enter activation code";
+"Activation code" = "Activation code";
+
+"Record" = "Record";
+"Mute coach" = "Mute coach";
+"Unmute coach" = "Unmute coach";

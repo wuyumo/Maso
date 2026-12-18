@@ -9,13 +9,19 @@ final class WorkoutSaveFlow {
     var confirmationAnchorID: String?
 
     func request(_ plans: [Plan], anchorID: String? = nil, data: DataStore, onLimit: () -> Void) {
-        guard !plans.isEmpty, !data.areCoachPlansSaved(plans) else { return }
+        guard candidate == nil, !plans.isEmpty, !data.areCoachPlansSaved(plans) else { return }
         confirmationAnchorID = anchorID
         if data.plans.isEmpty {
             commit(plans, replacing: false, data: data, onLimit: onLimit)
         } else {
             candidate = plans
         }
+    }
+
+    func cancel(anchorID: String) {
+        guard confirmationAnchorID == anchorID else { return }
+        candidate = nil
+        confirmationAnchorID = nil
     }
 
     func commit(_ plans: [Plan], replacing: Bool, data: DataStore, onLimit: () -> Void) {
@@ -39,6 +45,63 @@ final class WorkoutSaveFlow {
         candidate = nil
         confirmationAnchorID = nil
         if !additions.isEmpty { Haptics.tap() }
+    }
+}
+
+// The button owns the presentation even when nested in a carousel or pushed detail.
+struct CoachSaveAnchor {
+    let flow: WorkoutSaveFlow
+    let id: String
+    let onLimit: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var coachSaveAnchor: CoachSaveAnchor? = nil
+}
+
+struct CoachSavePopover: ViewModifier {
+    @Environment(\.coachSaveAnchor) private var anchor
+    @Environment(DataStore.self) private var data
+    @Environment(\.isMeasuringPlanCard) private var isMeasuringPlanCard
+
+    func body(content: Content) -> some View {
+        if let anchor, !isMeasuringPlanCard {
+            let flow = anchor.flow
+            let isPresented = flow.confirmationAnchorID == anchor.id && flow.candidate != nil
+            let presented = Binding(
+                get: { isPresented },
+                set: { if !$0 { flow.cancel(anchorID: anchor.id) } })
+            content.popover(isPresented: presented, attachmentAnchor: .rect(.bounds)) {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        Text("Save to My Routines").font(.headline).accessibilityAddTraits(.isHeader)
+                        Button("Add to existing routines") { confirm(anchor, replacing: false) }
+                            .accessibilityIdentifier("routine.save.add")
+                        Divider()
+                        Button("Replace all routines", role: .destructive) { confirm(anchor, replacing: true) }
+                            .accessibilityIdentifier("routine.save.replace")
+                        Divider()
+                        Button("Cancel", role: .cancel) { presented.wrappedValue = false }
+                            .accessibilityIdentifier("routine.save.cancel")
+                    }
+                    .buttonStyle(.borderless)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding()
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(idealWidth: 290, idealHeight: 220)
+                .presentationCompactAdaptation(.popover)
+            }
+            .onDisappear { flow.cancel(anchorID: anchor.id) }
+        } else {
+            content
+        }
+    }
+
+    private func confirm(_ anchor: CoachSaveAnchor, replacing: Bool) {
+        guard anchor.flow.confirmationAnchorID == anchor.id, let plans = anchor.flow.candidate else { return }
+        anchor.flow.commit(plans, replacing: replacing, data: data, onLimit: anchor.onLimit)
     }
 }
 

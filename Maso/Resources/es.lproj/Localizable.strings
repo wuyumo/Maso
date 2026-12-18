@@ -2607,3 +2607,41 @@
 "Assess my physique" = "Evaluar mi físico";
 
 "Clear template" = "Borrar plantilla";
+
+/* Workout video and camera guidance */
+"Record video" = "Grabar vídeo";
+"Starting recording…" = "Iniciando grabación…";
+"Not enough space to record" = "Espacio insuficiente para grabar";
+"Recording unavailable" = "Grabación no disponible";
+"Recording interrupted" = "Grabación interrumpida";
+"Face the camera with your shoulders visible" = "Mira a la cámara con los hombros visibles";
+"Step back to show your hips and knees" = "Retrocede para mostrar las caderas y las rodillas";
+"Show your shoulder, elbow and wrist" = "Muestra el hombro, el codo y la muñeca";
+"Show your shoulders and wrists" = "Muestra los hombros y las muñecas";
+"Slow down" = "Más despacio";
+"Close exercise list" = "Cerrar lista de ejercicios";
+"Resume recording" = "Reanudar grabación";
+"Recording video" = "Grabando vídeo";
+"AI Training Assist" = "Ayuda de entrenamiento con IA";
+"AI Assist" = "Ayuda IA";
+"Not recording" = "Sin grabar";
+"Start recording" = "Iniciar grabación";
+"Cancel recording" = "Cancelar grabación";
+"Finishing recording…" = "Finalizando grabación…";
+"Turn off AI Assist" = "Desactivar la ayuda de IA";
+"Starting AI Assist…" = "Iniciando ayuda de IA…";
+"Live camera preview" = "Vista de cámara en directo";
+"Live rep counting" = "Repeticiones en directo";
+"Live reps · Pace reminders" = "Repeticiones en directo · Avisos de ritmo";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "La ayuda de entrenamiento con IA da indicaciones en directo mediante la cámara. El vídeo se guarda en este iPhone solo al tocar «Iniciar grabación». Puedes silenciar las indicaciones de voz en la vista de cámara.";
+
+"Activate Masso Pro?" = "¿Activar Masso Pro?";
+
+"Enter activation code" = "Introducir código de activación";
+"Activation code" = "Código de activación";
+
+"Record" = "Grabar";
+"Flip camera" = "Cambiar cámara";
+"Stop recording" = "Detener grabación";
+"Mute coach" = "Silenciar entrenador";
+"Unmute coach" = "Activar voz del entrenador";

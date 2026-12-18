@@ -480,4 +480,39 @@ final class SessionReportUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["workout.primary"].waitForExistence(timeout: 20))
         XCTAssertFalse(app.staticTexts["Workout complete"].exists)
     }
+
+    func testMuscleStatusUnlockProGlassButtonAndPaywallFlow() {
+        let app = XCUIApplication(bundleIdentifier: "com.yumowu.maso")
+        app.terminate()
+        app.launchEnvironment = [
+            "MASO_SHOWCASE_SEED": "1",
+            "MASO_SHOWCASE": "muscle_status",
+            "MASO_MARKETING_MUSCLE": "1",
+            "MASO_MARKETING_GAPS": "1",
+            "MASO_TEST_FREE_USER": "1",
+            "MASO_SCREENSHOT_CAPTURE": "1"
+        ]
+        app.launchArguments = ["-maso.selectedLanguage", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        XCTAssertTrue(app.descendants(matching: .any)["detail.muscleBody3D"].waitForExistence(timeout: 25), app.debugDescription)
+        let unlockButton = app.buttons["muscles.unlockPro"]
+        XCTAssertTrue(unlockButton.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(unlockButton.isHittable)
+        XCTAssertEqual(unlockButton.label, "Unlock per-muscle recovery with Pro")
+        XCTAssertGreaterThanOrEqual(unlockButton.frame.height, 34)
+        XCTAssertGreaterThan(unlockButton.frame.minX, 0)
+        XCTAssertLessThan(unlockButton.frame.maxX, app.frame.width)
+
+        let trainGaps = app.buttons["Train the gaps"]
+        XCTAssertTrue(trainGaps.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertLessThan(unlockButton.frame.maxY, trainGaps.frame.minY)
+
+        Thread.sleep(forTimeInterval: 1.5)
+        keepShot(app, "muscle-status-unlock-pro-glass")
+
+        unlockButton.tap()
+        XCTAssertTrue(app.buttons["paywall.close"].waitForExistence(timeout: 15), app.debugDescription)
+        app.terminate()
+    }
 }

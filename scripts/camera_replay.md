@@ -19,7 +19,7 @@ python3 scripts/camera_replay.py scripts/camera_replay_demo.json \
 - movement 对应计划指定的 squat、lunge、press、curl、hinge、row、other。facing 为 front 或 rear，指镜头。视频按文件显示方向解码。负样本用准备测试的动作类别，reps 留空数组。示例 plank 用 other 测静止误计，线上计时训练另有排除条件。
 - 每 120 ms 取一帧，使用视频时间及 Vision、App 关节映射、人物锁定、计数、语音决策、姿势提示和自动结束规则。记录首次自动结束后继续分析剩余画面。离线结果不测设备吞吐、实时掉帧、扬声器延迟或 SwiftUI 显示。
 - 每次生成独立 .tmp/camera-replay/run-*/report.json。exactCounts 只看每组总数。按时间顺序一对一匹配，默认容差 ±0.5 秒，可用 --tolerance 调整。offsets 为预测减标注，负数表示提前。extra、missed 分别列出多报和漏报时间。precision 和 recall 按全部事件汇总，无分母时为 null。执行成功表示回放完成，准确率需单独查看。
-- events 的 phase 和 signal 记录动作阶段及休息信号变化，speech 是拟播内容，form 是纠正提示编号，autoEnd 是拟结束时间。准确性需结合原片、提示生效区间和独立动作质量标注复核。detected 是 Vision 返回至少一人的帧数，并不证明人物身份和关节准确。
+- events 的 phase 和 signal 记录动作阶段及休息信号变化，speech 是拟播内容，form 是纠正提示编号，autoEnd 是拟结束时间。准确性需结合原片、提示生效区间和独立动作质量标注复核。detected 是 Vision 返回至少一人的帧数，heldFrames 是短暂丢失时保留轮廓且不送入计数器的帧数。
 - 演示样本使用 3 fps 抽帧目测标注，完成时刻为近似值。实拍应另建清单，记录动作、视角、遮挡、速度、负样本和独立复核结果。避免将同一视频的重复回放计作不同样本。
 
 

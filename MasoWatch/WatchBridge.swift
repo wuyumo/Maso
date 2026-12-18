@@ -85,8 +85,13 @@ final class WatchBridge: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         #if DEBUG
-        if ProcessInfo.processInfo.environment["MASSO_WATCH_PREVIEW"] != nil {
-            state = Self.previewState(); return
+        if let preview = ProcessInfo.processInfo.environment["MASSO_WATCH_PREVIEW"] {
+            state = Self.previewState()
+            if preview == "undo" {
+                showUndo = true
+                undoDeadline = Date().addingTimeInterval(3)
+            }
+            return
         }
         #endif
         guard WCSession.isSupported() else { return }

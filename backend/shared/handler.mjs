@@ -11,7 +11,7 @@
 // 职责:
 //   1. POST /v1/chat/completions  → Claude AI 代理 (对外仍是 OpenAI 形状) (把 API key 从 app binary 里挪出来)
 //   2. POST /pro/validate         → Polar license key 校验 (把 Polar org token 藏在这里)
-//   3. GET  /pro/return           → Polar 结账成功后的回跳页: 查出 license key → 深链回 app
+//   3. GET  /pro/return           → Polar 结账成功后的 HTTPS 回跳页
 //   4. GET  /region               → 平台已附带的粗粒度国家码 (不回传、不存储 IP)
 //
 // 部署:
@@ -49,9 +49,16 @@ const FEEDBACK_WORKER_URL = "https://maso-ai.wuyumo.workers.dev/feedback";
 
 const POLAR_VALIDATE = "https://api.polar.sh/v1/license-keys/validate";
 const POLAR_CHECKOUT = "https://api.polar.sh/v1/checkouts/";
-const POLAR_LICENSE_KEYS = "https://api.polar.sh/v1/license-keys";
-// 结账成功后深链回 app 的 scheme (Info.plist CFBundleURLSchemes 里已有 maso).
-const APP_ACTIVATE_SCHEME = "maso://activate";
+const POLAR_CUSTOMER_SESSION = "https://api.polar.sh/v1/customer-sessions/";
+const POLAR_CUSTOMER_LICENSE_KEYS = "https://api.polar.sh/v1/customer-portal/license-keys/";
+const ACTIVATION_HOST = "masso-activation.vercel.app";
+const ACTIVATION_PATH = "/pro/activate";
+const ACTIVATION_URL = `https://${ACTIVATION_HOST}${ACTIVATION_PATH}`;
+const ACTIVATION_CODE = /^[a-f0-9]{64}$/;
+const POLAR_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+const POLAR_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const MINUTE = 60_000;
+const DAY = 1_440 * MINUTE;
 
 // ⚠️ 安全: 不要回 `Access-Control-Allow-Origin: *`.
 // 原生 iOS 请求不带 Origin, 本来就不需要 CORS 头; 而 client token 必然随 binary 分发
@@ -160,7 +167,10 @@ export async function handleRequest(request, env) {
     if (request.method === "POST" && path.endsWith("/pro/validate")) {
       return handleProValidate(request, env);
     }
-    if (request.method === "GET" && path.endsWith("/pro/return")) {
+    if (request.method === "POST" && path === "/pro/redeem") {
+      return handleProRedeem(request, env);
+    }
+    if (request.method === "GET" && path === "/pro/return") {
       return handleProReturn(request, env);
     }
     if (request.method === "GET" && path.endsWith("/region")) {
@@ -518,7 +528,7 @@ async function handleProValidate(request, env) {
   const key = typeof body?.key === "string" ? body.key.trim() : "";
   if (!key) return json({ active: false, error: "missing_key" }, 400);
   // 形状先挡一层: Polar license key 是定长可见字符, 超长/异常字符没必要花一次外呼.
-  if (key.length < 8 || key.length > 128 || !/^[A-Za-z0-9_-]+$/.test(key)) {
+  if (!POLAR_KEY.test(key)) {
     return json({ active: false, status: "invalid" }, 200);
   }
 
@@ -546,93 +556,132 @@ async function handleProValidate(request, env) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 3) Polar 结账成功回跳
-//    Polar checkout 的 success_url 设成:
-//      https://<worker>/pro/return?checkout_id={CHECKOUT_ID}
-//    这里: checkout → customer_id → 该 customer 的 license key → 302 深链回 app.
-//    任一步失败 → 渲染手动兜底页 (提示去邮箱拿激活码手动输入).
-// ─────────────────────────────────────────────────────────────
+// 3) Polar HTTPS return. Only a short-lived one-time ticket reaches the browser.
+function hex(bytes) {
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function digest(value) {
+  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+}
+
 async function handleProReturn(request, env) {
-  const url = new URL(request.url);
-  const checkoutId = url.searchParams.get("checkout_id") || "";
-  if (!checkoutId || !env.POLAR_TOKEN || !env.POLAR_ORG_ID) {
-    return manualFallbackPage();
-  }
-  // 这个端点未认证, 但会拿着 org token 去 Polar 换取 license key:
-  //   ① 校验形状, 不把任意字符串拼进外呼 URL;
-  //   ② 限流, 防止被当成拿 org token 打 Polar 的放大器.
-  if (!/^[A-Za-z0-9_-]{8,128}$/.test(checkoutId)) return manualFallbackPage();
+  const params = [...new URL(request.url).searchParams];
+  const checkoutId = params.length === 1 && params[0][0] === "checkout_id" ? params[0][1] : "";
+  if (!POLAR_ID.test(checkoutId) || !env.FEEDBACK_DB || !env.POLAR_ACTIVATION_TOKEN || !env.POLAR_ORG_ID ||
+      !env.POLAR_ACTIVATION_PRODUCTS) return activationPage();
   if (!await allowRequest(env, request, "pro-return", limitFrom(env, "PRO_RETURN_PER_MINUTE", 20))) {
-    return manualFallbackPage();
+    return activationPage();
   }
 
   try {
-    const auth = { Authorization: `Bearer ${env.POLAR_TOKEN}` };
+    const auth = { Authorization: `Bearer ${env.POLAR_ACTIVATION_TOKEN}` };
+    const response = await fetch(POLAR_CHECKOUT + checkoutId, { headers: auth, redirect: "error" });
+    if (!response.ok) return activationPage();
+    const checkout = await response.json();
+    const product = checkout.product;
+    const customer = checkout.customer_id || checkout.customer?.id;
+    const benefit = env.POLAR_ACTIVATION_PRODUCTS.split(",").map(pair => pair.trim().split(":"))
+      .find(([productID]) => productID === checkout.product_id)?.[1];
+    const now = Date.now();
+    const created = Date.parse(checkout.created_at);
+    const updated = Date.parse(checkout.modified_at);
+    if (checkout.id !== checkoutId || checkout.status !== "succeeded" ||
+        !POLAR_ID.test(customer || "") || product?.id !== checkout.product_id ||
+        product?.organization_id !== env.POLAR_ORG_ID || !POLAR_ID.test(benefit || "") ||
+        !product.benefits?.some(entry => entry.id === benefit && !entry.is_deleted) ||
+        !(created <= now && created > now - DAY && updated >= created && updated <= now && updated > now - 30 * MINUTE)) {
+      return activationPage();
+    }
 
-    // checkout → customer_id
-    const coRes = await fetch(POLAR_CHECKOUT + encodeURIComponent(checkoutId), { headers: auth });
-    if (!coRes.ok) return manualFallbackPage();
-    const co = await coRes.json();
-    const customerId = co.customer_id || co.customer?.id;
-    if (!customerId) return manualFallbackPage();
-
-    // 该 customer 在本 org 下的 license key
-    const lkUrl = `${POLAR_LICENSE_KEYS}?organization_id=${encodeURIComponent(env.POLAR_ORG_ID)}&customer_id=${encodeURIComponent(customerId)}`;
-    const lkRes = await fetch(lkUrl, { headers: auth });
-    if (!lkRes.ok) return manualFallbackPage();
-    const lkList = await lkRes.json();
-    const items = lkList.items || [];
-    const granted = items.find((k) => k.status === "granted") || items[0];
-    const key = granted?.key;
-    if (!key) return manualFallbackPage();
-
-    // 深链回 app, 自动带 key.
-    const deepLink = `${APP_ACTIVATE_SCHEME}?key=${encodeURIComponent(key)}`;
-    return successPage(deepLink);
-  } catch (e) {
-    return manualFallbackPage();
+    const ticket = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const row = await env.FEEDBACK_DB.prepare(
+      "INSERT INTO polar_activation(checkout_hash, ticket_hash, customer_id, benefit_id, expires_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(checkout_hash) DO NOTHING RETURNING expires_at"
+    ).bind(await digest(checkoutId.toLowerCase()), await digest(ticket), customer, benefit, now + 10 * MINUTE).first();
+    return activationPage(row ? ticket : null);
+  } catch {
+    return activationPage();
   }
 }
 
-function pageHeaders() {
-  // 页面里带着 license key 深链: 不能被中间层/浏览器缓存, 也不能通过 Referer 泄漏给第三方.
-  return {
+async function handleProRedeem(request, env) {
+  if (!authorized(request, env)) return json({ active: false }, 401);
+  if (!env.FEEDBACK_DB || !env.POLAR_ACTIVATION_TOKEN || !env.POLAR_ORG_ID) return json({ active: false }, 503);
+  if (!await allowRequest(env, request, "pro-redeem", 20)) return json({ active: false }, 429);
+  try {
+    const { ticket } = await request.json().catch(() => ({})) || {};
+    if (typeof ticket !== "string" || !ACTIVATION_CODE.test(ticket)) return json({ active: false }, 400);
+    const hash = await digest(ticket);
+    const db = env.FEEDBACK_DB;
+    const pending = await db.prepare(
+      "SELECT customer_id, benefit_id FROM polar_activation WHERE ticket_hash = ? AND expires_at > ?"
+    ).bind(hash, Date.now()).first();
+    if (!pending) return json({ active: false }, 410);
+
+    // The organization-wide license listing does not contractually filter by customer.
+    const sessionResponse = await fetch(POLAR_CUSTOMER_SESSION, {
+      method: "POST", redirect: "error",
+      headers: { Authorization: `Bearer ${env.POLAR_ACTIVATION_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ customer_id: pending.customer_id }),
+    });
+    if (!sessionResponse.ok) return json({ active: false }, 503);
+    const session = await sessionResponse.json();
+    if (session.customer_id !== pending.customer_id || typeof session.token !== "string" || !session.token) {
+      return json({ active: false }, 503);
+    }
+    const query = new URLSearchParams({ benefit_id: pending.benefit_id, limit: "100" });
+    const response = await fetch(`${POLAR_CUSTOMER_LICENSE_KEYS}?${query}`, {
+      headers: { Authorization: `Bearer ${session.token}` }, redirect: "error",
+    });
+    if (!response.ok) return json({ active: false }, 503);
+    const { items, pagination } = await response.json();
+    if (pagination?.max_page !== 1) return json({ active: false }, 409);
+    const licenses = items?.filter(key => key.customer_id === pending.customer_id &&
+      key.benefit_id === pending.benefit_id && key.organization_id === env.POLAR_ORG_ID &&
+      key.status === "granted" && (!key.expires_at || Date.parse(key.expires_at) > Date.now()) &&
+      typeof key.key === "string" && POLAR_KEY.test(key.key));
+    if (licenses?.length !== 1) return json({ active: false }, 409);
+    const [license] = licenses;
+    // Atomically consume after upstream validation. Concurrent requests can never return two keys.
+    const consumed = await db.prepare(
+      "UPDATE polar_activation SET ticket_hash = NULL, customer_id = NULL, benefit_id = NULL WHERE ticket_hash = ? AND expires_at > ? RETURNING expires_at"
+    ).bind(hash, Date.now()).first();
+    if (!consumed) return json({ active: false }, 410);
+    return json({ active: true, key: license.key, expiresAt: license.expires_at || null });
+  } catch {
+    return json({ active: false }, 503);
+  }
+}
+
+export async function expirePolarActivations(env) {
+  if (!env.FEEDBACK_DB) return;
+  const now = Date.now();
+  await env.FEEDBACK_DB.batch([
+    env.FEEDBACK_DB.prepare("DELETE FROM polar_activation WHERE expires_at <= ?").bind(now - DAY),
+    env.FEEDBACK_DB.prepare(
+      "UPDATE polar_activation SET ticket_hash = NULL, customer_id = NULL, benefit_id = NULL WHERE expires_at <= ? AND ticket_hash IS NOT NULL"
+    ).bind(now),
+  ]);
+}
+
+function activationPage(ticket) {
+  const link = ticket ? `<a href="${ACTIVATION_URL}#ticket=${ticket}">Open Masso</a>` : "";
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masso Pro activation</title>
+<style>body{font-family:system-ui;background:#121212;color:#fff;margin:0;min-height:100vh;display:grid;place-items:center}
+main{max-width:24rem;padding:2rem}a{color:#6ce794}p{line-height:1.5}</style></head>
+<body><main><h1>Activate Masso Pro</h1>
+${link}
+<p>If Masso doesn’t open or the link has expired, use the activation code from your purchase email in Settings → Enter activation code.</p>
+<p><a href="https://apps.apple.com/app/id6776689750">View Masso on the App Store</a></p>
+</main></body></html>`, { headers: {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-  };
-}
-
-function successPage(deepLink) {
-  const html = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Masso Pro</title>
-<style>body{font-family:-apple-system,system-ui,sans-serif;background:#121212;color:#fff;
-display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;text-align:center}
-.box{padding:32px;max-width:360px}h1{font-size:22px}.btn{display:inline-block;margin-top:20px;
-background:#1ED760;color:#000;font-weight:700;padding:14px 28px;border-radius:999px;text-decoration:none}
-p{color:#b3b3b3;font-size:14px;line-height:1.5}</style>
-<script>setTimeout(function(){location.href=${JSON.stringify(deepLink)}},600);</script></head>
-<body><div class="box"><h1>You're Pro 🎉</h1>
-<p>Thanks for supporting Masso. Tap below to unlock Pro in the app.</p>
-<a class="btn" href="${deepLink}">Open Masso</a></div></body></html>`;
-  return new Response(html, { headers: pageHeaders() });
-}
-
-function manualFallbackPage() {
-  const html = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Masso Pro</title>
-<style>body{font-family:-apple-system,system-ui,sans-serif;background:#121212;color:#fff;
-display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;text-align:center}
-.box{padding:32px;max-width:360px}h1{font-size:22px}p{color:#b3b3b3;font-size:14px;line-height:1.5}</style>
-</head><body><div class="box"><h1>Thank you 🎉</h1>
-<p>Your Masso Pro activation code was sent to your email. Open Masso, go to the Pro screen, tap "Enter code," and paste it in.</p>
-</div></body></html>`;
-  return new Response(html, { headers: pageHeaders() });
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+  } });
 }
 
 function json(obj, status = 200) {

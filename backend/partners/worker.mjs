@@ -37,11 +37,55 @@ export async function storeTransaction(t,env,requireAttribution=false){
  }
  return a;
 }
+const SUPPORT_EMAIL='wuyumoawuyumo+partners@gmail.com';
+const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+export function buildOtpEmail(otp,env={}){
+ const code=String(otp??'').trim();
+ const replyTo=String(env.MAIL_REPLY_TO||SUPPORT_EMAIL).trim()||SUPPORT_EMAIL;
+ const safeCode=escapeHtml(code);
+ const safeSupport=escapeHtml(replyTo);
+ const subject='Masso Partners — sign-in code';
+ const text=[
+  'Masso Partners — Sign-in code',
+  '',
+  'Use this one-time verification code to sign in to your Masso Partners dashboard:',
+  '',
+  code,
+  '',
+  'This code expires in 10 minutes and can only be used once. Do not share this code with anyone.',
+  '',
+  'If you did not request this sign-in code, you can safely ignore this email.',
+  '',
+  `Need help? Contact Masso Partners Support: ${replyTo}`,
+  'Masso Partners · Transactional sign-in notification'
+ ].join('\n');
+ const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:24px 12px;background:#f6f7f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;line-height:1.5;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;border-collapse:separate;"><tr><td style="padding:28px 28px 20px 28px;"><p style="margin:0 0 6px 0;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#4b5563;">Masso Partners</p><h1 style="margin:0 0 14px 0;font-size:20px;font-weight:600;color:#111827;">Sign-in verification code</h1><p style="margin:0 0 18px 0;font-size:15px;color:#374151;">Use this one-time code to sign in to your Masso Partners dashboard:</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 18px 0;"><tr><td align="center" style="padding:16px 20px;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono',monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:#111827;">${safeCode}</td></tr></table><p style="margin:0 0 10px 0;font-size:14px;color:#374151;">This code expires in <strong>10 minutes</strong> and can only be used once. Do not share this code with anyone.</p><p style="margin:0;font-size:13px;color:#6b7280;">If you did not request this sign-in code, you can safely ignore this email.</p></td></tr><tr><td style="padding:16px 28px 22px 28px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;"><p style="margin:0 0 4px 0;">Need help? Contact <a href="mailto:${safeSupport}" style="color:#111827;text-decoration:underline;">${safeSupport}</a></p><p style="margin:0;">Masso Partners &middot; Transactional sign-in notification</p></td></tr></table></td></tr></table></body></html>`;
+ return {subject,text,html,reply_to:replyTo};
+}
+export function parseEmailAllowlist(raw){
+ return new Set(String(raw||'').split(/[\s,;]+/).map(v=>v.trim().toLowerCase()).filter(Boolean));
+}
+function parsePositiveInt(value,fallback=0){
+ if(value===undefined||value===null||value==='')return fallback;
+ const n=Number(value);
+ return Number.isSafeInteger(n)&&n>0?n:fallback;
+}
 async function apple(env,path,method='GET',data){
  if(!env.ASC_PRIVATE_KEY||!env.ASC_KEY_ID||!env.ASC_ISSUER)fail('apple_configuration_pending',503);
  const token=await appleToken({keyId:env.ASC_KEY_ID,issuer:env.ASC_ISSUER,privateKey:env.ASC_PRIVATE_KEY});
  const r=await fetch('https://api.appstoreconnect.apple.com/v1/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
  if(!r.ok)fail('apple_request_failed',502);return r.status===204?{}:r.json();
+}
+async function findAppleCustomCode(env,code){
+ let response=await apple(env,'subscriptionOfferCodes/'+env.APPLE_OFFER_ID+'/customCodes?limit=200');
+ for(let page=0;page<50;page++){
+  const match=(response.data||[]).find(c=>c.attributes.customCode===code);
+  if(match)return match;
+  if(!response.links?.next)return null;
+  const next=new URL(response.links.next);
+  response=await apple(env,next.pathname.replace('/v1/','')+next.search);
+ }
+ return null;
 }
 async function routes(req,env){
  const url=new URL(req.url),p=url.pathname;
@@ -52,10 +96,21 @@ async function routes(req,env){
  if(p==='/api/policy')return json({registrationOpen:env.REGISTRATION_OPEN==='true',campaignReady:env.CAMPAIGN_READY==='true',commissionBps:Number(env.COMMISSION_BPS),offer:env.OFFER_DESCRIPTION||'Offer configuration pending',maxCodes:3});
  if(p==='/api/login'&&req.method==='POST'){
   if(!env.RESEND_API_KEY||!env.MAIL_FROM)fail('registration_not_ready',503);
-  await rate(env,'login-ip:'+ip,10);await rate(env,'global-email',Number(env.EMAIL_DAILY_LIMIT||80),86400000);const b=await body(req),email=String(b.email||'').trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)fail('invalid_email');if(env.REGISTRATION_OPEN!=='true'&&email!==env.PILOT_EMAIL)fail('registration_not_ready',503);await rate(env,'email:'+email,3);
+  await rate(env,'login-ip:'+ip,10);
+  const b=await body(req),email=String(b?.email||'').trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)fail('invalid_email');
+  const pilotEmail=String(env.PILOT_EMAIL||'').trim().toLowerCase();
+  const isPilot=Boolean(pilotEmail&&email===pilotEmail);
+  const isAllowlisted=parseEmailAllowlist(env.PARTNER_ALLOWLIST_EMAILS).has(email);
+  if(env.REGISTRATION_OPEN!=='true'&&!isPilot&&!isAllowlisted)fail('registration_not_ready',503);
+  await rate(env,'email:'+email,3);
+  const batchLimit=parsePositiveInt(env.EMAIL_BATCH_LIMIT,0);
+  if(!isPilot&&batchLimit>0)await rate(env,'email-batch',batchLimit,parsePositiveInt(env.EMAIL_BATCH_WINDOW_MS,3600000));
+  await rate(env,'global-email',parsePositiveInt(env.EMAIL_DAILY_LIMIT,80),86400000);
   const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
   await env.DB.prepare('INSERT INTO partner_logins(email,hash,expires,attempts) VALUES(?,?,?,0) ON CONFLICT(email) DO UPDATE SET hash=excluded.hash,expires=excluded.expires,attempts=0').bind(email,await hash(email+otp+env.AUTH_SECRET),now()+600000).run();
-  const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],subject:'Masso Partners — sign-in code',text:`Your Masso Partners sign-in code is ${otp}. It expires in 10 minutes. Do not share this code.`})});if(!r.ok)fail('email_delivery_failed',503);return json({sent:true});
+  const mail=buildOtpEmail(otp,env);
+  const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.MAIL_FROM,to:[email],reply_to:mail.reply_to,subject:mail.subject,text:mail.text,html:mail.html})});if(!r.ok)fail('email_delivery_failed',503);return json({sent:true});
  }
  if(p==='/api/login/verify'&&req.method==='POST'){
   await rate(env,'verify:'+ip,30);const b=await body(req),email=String(b.email||'').trim().toLowerCase(),otp=String(b.otp||'');
@@ -85,7 +140,7 @@ async function routes(req,env){
   const id=await logged(req,env);await rate(env,'codes:'+id,8,86400000);const pilot=await env.DB.prepare('SELECT id FROM partner_partners WHERE id=? AND email=?').bind(id,env.PILOT_EMAIL||'').first();if((env.CAMPAIGN_READY!=='true'&&!pilot)||!env.APPLE_OFFER_ID)fail('campaign_not_ready',503);
   const b=await body(req),code=normalizeCode(b.code);const accepted=await env.DB.prepare('SELECT partner FROM partner_acceptances WHERE partner=? AND version=?').bind(id,'2026-11-12').first();if(!accepted){if(b.acceptTerms!==true)fail('terms_required');await env.DB.prepare('INSERT INTO partner_acceptances VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(id,'2026-11-12',now()).run();}
   // Single SQL statement makes the per-partner cap safe under concurrent creation.
-  const r=await env.DB.prepare("INSERT INTO partner_codes(code,partner,status,created) SELECT ?,?,'creating',? WHERE (SELECT COUNT(*) FROM partner_codes WHERE partner=? AND status IN ('active','creating','disabling'))<3 ON CONFLICT(code) DO NOTHING RETURNING code").bind(code,id,now(),id).first();if(!r){const pending=await env.DB.prepare('SELECT partner,status FROM partner_codes WHERE code=?').bind(code).first();if(pending?.partner!==id||pending.status!=='creating')fail('code_taken_or_limit',409);const found=await apple(env,'subscriptionOfferCodes/'+env.APPLE_OFFER_ID+'/customCodes?limit=200');const remote=found.data.find(c=>c.attributes.customCode===code);if(remote){await env.DB.prepare("UPDATE partner_codes SET apple_id=?,status='active' WHERE code=?").bind(remote.id,code).run();return json({code,status:'active'});}}
+  const r=await env.DB.prepare("INSERT INTO partner_codes(code,partner,status,created) SELECT ?,?,'creating',? WHERE (SELECT COUNT(*) FROM partner_codes WHERE partner=? AND status IN ('active','creating','disabling'))<3 ON CONFLICT(code) DO NOTHING RETURNING code").bind(code,id,now(),id).first();if(!r){const pending=await env.DB.prepare('SELECT partner,status FROM partner_codes WHERE code=?').bind(code).first();if(pending?.partner!==id||pending.status!=='creating')fail('code_taken_or_limit',409);const remote=await findAppleCustomCode(env,code);if(remote){await env.DB.prepare("UPDATE partner_codes SET apple_id=?,status='active' WHERE code=?").bind(remote.id,code).run();return json({code,status:'active'});}}
   try{
    const result=await apple(env,'subscriptionOfferCodeCustomCodes','POST',{data:{type:'subscriptionOfferCodeCustomCodes',attributes:{customCode:code,numberOfCodes:500},relationships:{offerCode:{data:{type:'subscriptionOfferCodes',id:env.APPLE_OFFER_ID}}}}});
    await env.DB.prepare("UPDATE partner_codes SET apple_id=?,status='active' WHERE code=?").bind(result.data.id,code).run();return json({code,status:'active'});

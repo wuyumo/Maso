@@ -394,3 +394,103 @@ test("Vercel relay path forwards to the worker with the real client token", asyn
   // 回归点：这里必须转发真实 token，曾经引用未定义变量导致每条反馈都 503
   assert.equal(calls[0].headers["X-Maso-Client-Token"], env.MASO_CLIENT_TOKEN);
 });
+
+test("HTTPS activation issues once and atomically exchanges only a valid, unexpired ticket", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const name of ["0003_rate_limits.sql", "0004_polar_activation.sql"]) {
+    db.exec(readFileSync(new URL(`../cloudflare-worker/migrations/${name}`, import.meta.url), "utf8"));
+  }
+  const binding = {
+    prepare(sql) {
+      return { bind(...parameters) { return { first: async () => db.prepare(sql).get(...parameters) }; } };
+    },
+  };
+  const org = "fixture-org";
+  const customer = "088c7f11-1201-4000-8000-9a7f19e2f111";
+  const product = "088c7f11-1201-4000-8000-9a7f19e2f222";
+  const benefit = "088c7f11-1201-4000-8000-9a7f19e2f333";
+  const checkout = "088c7f11-1201-4000-8000-9a7f19e2f444";
+  const activationEnv = { ...env, FEEDBACK_DB: binding, POLAR_ACTIVATION_TOKEN: "fixture-token", POLAR_ORG_ID: org,
+    POLAR_ACTIVATION_PRODUCTS: `${product}:${benefit}` };
+  const longLicense = "fixture_long_license";
+  let checkoutStatus = "confirmed", listStatus = 200, licenseBenefit = benefit;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const requested = new URL(url);
+    assert.equal(requested.hostname, "api.polar.sh");
+    assert.equal(options.redirect, "error");
+    if (requested.pathname.startsWith("/v1/checkouts/")) {
+      return Response.json({ id: checkout, status: checkoutStatus, customer_id: customer,
+        product_id: product, product: { id: product, organization_id: org, benefits: [{ id: benefit }] },
+        created_at: new Date(Date.now() - 1000).toISOString(), modified_at: new Date().toISOString() });
+    }
+    if (requested.pathname === "/v1/customer-sessions/") {
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), { customer_id: customer });
+      return Response.json({ customer_id: customer, token: "fixture-customer-session" }, { status: 201 });
+    }
+    assert.equal(requested.pathname, "/v1/customer-portal/license-keys/");
+    assert.equal(options.headers.Authorization, "Bearer fixture-customer-session");
+    assert.equal(requested.searchParams.get("benefit_id"), benefit);
+    return Response.json({ items: [{ organization_id: org, customer_id: customer, benefit_id: licenseBenefit,
+      key: longLicense, status: "granted", expires_at: null }], pagination: { max_page: 1 } }, { status: listStatus });
+  });
+
+  const landing = () => handleRequest(new Request(`https://maso-ai.wuyumo.workers.dev/pro/return?checkout_id=${checkout}`), activationEnv);
+  const redeem = (ticket, token = activationEnv.MASO_CLIENT_TOKEN) => handleRequest(
+    new Request("https://maso-ai.wuyumo.workers.dev/pro/redeem", { method: "POST",
+      headers: { "X-Maso-Client-Token": token }, body: JSON.stringify({ ticket }) }), activationEnv);
+  assert.doesNotMatch(await (await landing()).text(), /#ticket=/);
+  checkoutStatus = "succeeded";
+  const [first, second] = await Promise.all([landing(), landing()]);
+  const pages = await Promise.all([first.text(), second.text()]);
+  assert.ok(pages.every(page => !page.includes(longLicense) && !page.includes("maso://") && !page.includes("<script")));
+  const [ticket] = pages.flatMap(page => Array.from(page.matchAll(/#ticket=([a-f0-9]{64})/g), match => match[1]));
+  assert.equal(pages.filter(page => page.includes("#ticket=")).length, 1);
+  assert.ok(ticket);
+  const sourcePage = pages.find(page => page.includes("#ticket="));
+  assert.ok(sourcePage.includes(`href="https://masso-activation.vercel.app/pro/activate#ticket=${ticket}"`));
+  assert.doesNotMatch(sourcePage, /maso-two\.vercel\.app|\?ticket=/);
+  const row = db.prepare("SELECT * FROM polar_activation").get();
+  assert.notEqual(row.ticket_hash, ticket);
+  assert.notEqual(row.checkout_hash, checkout);
+
+  assert.equal((await redeem(ticket, "wrong")).status, 401);
+  assert.equal((await redeem("0".repeat(64))).status, 410);
+  assert.equal((await redeem("bad")).status, 400);
+  listStatus = 503;
+  assert.equal((await redeem(ticket)).status, 503);
+  listStatus = 200;
+  licenseBenefit = "wrong-benefit";
+  assert.equal((await redeem(ticket)).status, 409);
+  licenseBenefit = benefit;
+  db.prepare("UPDATE polar_activation SET expires_at = ?").run(Date.now() - 1);
+  assert.equal((await redeem(ticket)).status, 410);
+  db.prepare("UPDATE polar_activation SET expires_at = ?").run(Date.now() + 1000);
+
+  const [a, b] = await Promise.all([redeem(ticket), redeem(ticket)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 410]);
+  const granted = a.ok ? a : b;
+  assert.equal(granted.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await granted.json(), { active: true, key: longLicense, expiresAt: null });
+  assert.equal((await redeem(ticket)).status, 410);
+  assert.equal(db.prepare("SELECT customer_id FROM polar_activation").get().customer_id, null);
+  assert.doesNotMatch(await (await landing()).text(), /#ticket=/);
+});
+
+test("shared API keeps its legacy recovery path and leaves static activation routes to the new project", async () => {
+  const host = "https://maso-two.vercel.app";
+  const get = path => handleRequest(new Request(host + path), {});
+  assert.equal((await get("/.well-known/apple-app-site-association")).status, 404);
+  assert.equal((await get("/pro/activate")).status, 404);
+
+  const fallback = await get("/pro/return");
+  assert.equal(fallback.status, 200);
+  assert.equal(fallback.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(fallback.headers.get("cache-control"), "no-store");
+  const body = await fallback.text();
+  assert.match(body, /Settings → Enter activation code/);
+  assert.doesNotMatch(body, /maso:\/\/|#ticket=|<script/);
+});

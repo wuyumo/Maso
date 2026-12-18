@@ -507,7 +507,12 @@ struct AddToPlansButton: View {
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.2), value: isSaved)
+        .modifier(CoachSavePopover())
     }
+}
+
+extension EnvironmentValues {
+    @Entry var isMeasuringPlanCard = false
 }
 
 /// Shared horizontal stack for generated plans and the first-run preview.
@@ -549,6 +554,7 @@ struct PlanCardCarousel<Card: View>: View {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(Array(plans.enumerated()), id: \.element.id) { index, plan in
                             card(index, plan, nil)
+                                .environment(\.isMeasuringPlanCard, true)
                                 .frame(width: max(0, geo.size.width - horizontalInset * 2 - (plans.count > 1 ? 32 : 0)))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .background(GeometryReader { size in

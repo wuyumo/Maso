@@ -67,7 +67,8 @@ struct MuscleMapDetailScreen: View {
                         Button("Unlock per-muscle recovery with Pro", systemImage: "lock.fill") {
                             dismiss(); onUnlock()
                         }
-                        .buttonStyle(.bordered)
+                        .muscleStatusUnlockGlassButtonStyle()
+                        .accessibilityIdentifier("muscles.unlockPro")
                     }
                     primaryCTA
                         .padding(.bottom, 16)
@@ -522,6 +523,41 @@ private struct MuscleRecoveryOverlay: View {
         case .mostlyRecovered: "Rested · Ready to train"
         case .recovering: "Recovering · Keep it light"
         case .fatigued: "Fatigued · Rest recommended"
+        }
+    }
+}
+
+private extension View {
+    /// Masso green-themed Liquid Glass on iOS 26+, `.ultraThinMaterial` + soft accent tint on iOS 18.
+    func muscleStatusUnlockGlassButtonStyle() -> some View {
+        self.buttonStyle(MuscleStatusUnlockGlassButtonStyle())
+    }
+}
+
+private struct MuscleStatusUnlockGlassButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(MasoColor.accent)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+        if #available(iOS 26.0, *) {
+            label
+                .glassEffect(.regular.tint(MasoColor.accent.opacity(0.25)).interactive(), in: Capsule())
+                .contentShape(Capsule())
+        } else {
+            label
+                .background {
+                    ZStack {
+                        Capsule().fill(.ultraThinMaterial)
+                        Capsule().fill(MasoColor.accent.opacity(0.16))
+                    }
+                }
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.72 : 1)
+                .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
         }
     }
 }

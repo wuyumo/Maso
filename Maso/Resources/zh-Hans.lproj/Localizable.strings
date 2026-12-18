@@ -3190,3 +3190,39 @@
 "Weekly volume target not met" = "每周训练量未达标";
 "%@ · %d of %d weekly hard sets" = "%@ · 每周有效组数 %d / %d";
 "%d–%d reps in reserve" = "保留 %d–%d 次余力";
+
+/* Workout video and camera guidance */
+"Record video" = "开启录像";
+"Starting recording…" = "正在启动录像…";
+"Not enough space to record" = "存储空间不足，无法录像";
+"Recording unavailable" = "暂时无法录像";
+"Recording interrupted" = "录像已中断";
+"Face the camera with your shoulders visible" = "请面向镜头，露出双肩";
+"Step back to show your hips and knees" = "请后退，让髋部和膝盖入镜";
+"Show your shoulder, elbow and wrist" = "请让肩、肘和手腕同时入镜";
+"Show your shoulders and wrists" = "请让肩膀和手腕入镜";
+"Slow down" = "慢一点";
+"Close exercise list" = "关闭动作列表";
+"Resume recording" = "继续录像";
+"Recording video" = "正在录像";
+"AI Training Assist" = "AI 训练辅助";
+"AI Assist" = "AI 辅助";
+"Not recording" = "未录像";
+"Start recording" = "开始录像";
+"Cancel recording" = "取消录像";
+"Finishing recording…" = "正在结束录像…";
+"Turn off AI Assist" = "关闭 AI 训练辅助";
+"Starting AI Assist…" = "正在启动 AI 辅助…";
+"Live camera preview" = "实时相机预览";
+"Live rep counting" = "实时计次";
+"Live reps · Pace reminders" = "实时计次 · 节奏提醒";
+"AI Training Assist provides live feedback through the camera. Video is saved on this iPhone only when you tap Start recording. You can mute spoken cues in the camera view." = "AI 训练辅助通过相机提供实时反馈。只有点「开始录像」后才会录像，视频保存在本机。可在相机画面中静音语音提示。";
+
+"Activate Masso Pro?" = "激活 Masso Pro？";
+
+"Enter activation code" = "输入激活码";
+"Activation code" = "激活码";
+
+"Record" = "录像";
+"Mute coach" = "静音语音提示";
+"Unmute coach" = "开启语音提示";

@@ -48,11 +48,11 @@ struct CameraReplay {
         var policy = CoachingAutoCompletePolicy()
         var events = [[String: Any]]()
         var traces = [CoachingTraceRecord]()
-        var frames = 0, detected = 0
+        var frames = 0, detected = 0, heldFrames = 0
         var previousTime = -1.0
         var completed = false
         var previousObservation: CoachingRepObservation?
-        var previousPose: CoachingPoseFrame?
+        var wasTrackingPerson = false
         let exerciseID = clip.exerciseId ?? ""
         let intervalMs = max(1, Int((config.interval * 1000).rounded()))
         for index in 0..<Int(ceil(duration / config.interval)) {
@@ -73,11 +73,19 @@ struct CameraReplay {
                 let frame = CoachingPoseFrame(
                     personCount: pose.personCount, joints: pose.joints,
                     imageSize: CoachingImageSize(width: Double(image.width), height: Double(image.height)))
-                if !config.v2Enabled {
-                    guard frame != previousPose else { return }
-                    previousPose = frame
-                } else {
-                    previousPose = frame
+                if wasTrackingPerson, frame.personCount == 0 {
+                    counter.cancelPendingRepPreservingCount()
+                    policy.reset()
+                    form = FormCueEngine()
+                    coach.cancelPendingRepPreservingCount(currentCount: counter.count)
+                    _ = speechGate.reset(reason: .staleSet)
+                }
+                wasTrackingPerson = frame.personCount == 1
+                if pose.held {
+                    heldFrames += 1
+                    policy.reset()
+                    form.clearPending()
+                    return
                 }
                 func event(_ kind: String, _ value: String) {
                     events.append(["time": seconds, "kind": kind, "value": value])
@@ -106,7 +114,8 @@ struct CameraReplay {
                 } else {
                     observation = counter.observe(movement: movement, frame: frame, now: now)
                 }
-                if let cue = form.evaluateLive(movement: movement, facing: facing, frame: frame, signal: observation.signal, now: now, languageCode: "zh") {
+                if observation.signal != .lost,
+                   let cue = form.evaluateLive(movement: movement, facing: facing, frame: frame, signal: observation.signal, now: now, languageCode: "zh") {
                     event("form", cue.id)
                 }
                 if previousObservation?.phase != observation.phase {
@@ -153,7 +162,8 @@ struct CameraReplay {
                         event("speech", phrase)
                     }
                 }
-                if !completed && policy.evaluate(count: observation.count, signal: observation.signal, now: now, enabled: true).shouldComplete {
+                let canComplete = observation.signal != .lost || frame.personCount == 0
+                if !completed && policy.evaluate(count: observation.count, signal: observation.signal, now: now, enabled: canComplete).shouldComplete {
                     completed = true
                     event("autoEnd", String(observation.count))
                 }
@@ -171,7 +181,7 @@ struct CameraReplay {
             }
             try data.write(to: directory.appendingPathComponent("trace-" + clip.id + ".jsonl"), options: .atomic)
         }
-        return ["events": events, "frames": frames, "detected": detected, "duration": duration]
+        return ["events": events, "frames": frames, "detected": detected, "heldFrames": heldFrames, "duration": duration]
     }
 
     private func appendSpeechTrace(_ items: [CoachingSpeechItem], exerciseID: String, setID: String, to traces: inout [CoachingTraceRecord]) {

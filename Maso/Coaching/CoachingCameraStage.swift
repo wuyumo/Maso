@@ -11,6 +11,7 @@ import QuartzCore
 
 /// One processed pose frame. `sequence` advances even when the pose repeats, so V2 sees every frame.
 struct CoachingPoseSample: Equatable, Sendable {
+    var held = false
     var sequence: Int = 0
     var pts: TimeInterval = 0
     var monotonicTime: TimeInterval = 0
@@ -30,7 +31,34 @@ final class CoachingCameraController: NSObject, ObservableObject,
     @Published private(set) var cameraGeneration = 0
     @Published private(set) var bufferSize = CGSize(width: 1080, height: 1920)
     @Published private(set) var isSessionRunning = false
-    @Published private(set) var isRecording = false
+    @Published private(set) var recordingState: CoachingRecordingState = .idle
+    var isRecording: Bool { recordingState == .recording }
+    var recordingPending: Bool { recordingState == .starting }
+    var canStartRecording: Bool {
+        let allowedByFixture = !Self.usesPreviewFixture || Self.previewRecordingSeedSeconds != nil
+        return authorization == .authorized && isSessionRunning && recordingState == .idle && allowedByFixture
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    @Published private var _previewRecordingOrigin: Double?
+    @Published private var _previewRecordingStartedAt: Date?
+    #endif
+    var previewRecordingOrigin: Double? {
+        #if DEBUG && targetEnvironment(simulator)
+        _previewRecordingOrigin
+        #else
+        nil
+        #endif
+    }
+    var previewRecordingStartedAt: Date? {
+        #if DEBUG && targetEnvironment(simulator)
+        _previewRecordingStartedAt
+        #else
+        nil
+        #endif
+    }
+    @Published var recordingIssue: LocalizedStringKey?
+    private var recordingFootage: CoachingWorkoutFootage?
+    private var requestingAccess = false
     @Published private(set) var recordingStartedAt: Date?
     @Published private(set) var unavailable = false
     /// Bumps after each recording finishes so the player can attach or discard the file.
@@ -49,6 +77,10 @@ final class CoachingCameraController: NSObject, ObservableObject,
     private let movieOutput = AVCaptureMovieFileOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
     private var configured = false
+    private var runningRequested = false
+    private let runRevision = OSAllocatedUnfairLock(initialState: 0)
+    /// Accessed exclusively on `sessionQueue`: defers `session.stopRunning()` until an active movie file finishes saving.
+    nonisolated(unsafe) private var pendingStopSessionAfterRecording = false
     nonisolated(unsafe) private var lastVisionAt: CFTimeInterval = 0
     nonisolated(unsafe) private var personLock = CoachingPersonLock()
     nonisolated(unsafe) private var captureFacing: CoachingCameraFacing = .front
@@ -56,17 +88,69 @@ final class CoachingCameraController: NSObject, ObservableObject,
     nonisolated(unsafe) private var seenGeneration = 0
     private let captureGeneration = OSAllocatedUnfairLock(initialState: 0)
 
+    static var usesPreviewFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("--maso-training-assist-preview")
+        #else
+        false
+        #endif
+    }
+
+    static var previewRecordingSeedSeconds: Double? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let raw = ProcessInfo.processInfo.environment["MASO_PREVIEW_RECORDING_SECONDS"],
+           let seconds = Double(raw), seconds >= 0 {
+            return seconds
+        }
+        if ProcessInfo.processInfo.arguments.contains("--maso-training-assist-preview-recording") {
+            return 42
+        }
+        return nil
+        #else
+        nil
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func togglePreviewRecording() {
+        guard Self.usesPreviewFixture, let seed = Self.previewRecordingSeedSeconds else { return }
+        if recordingState == .recording {
+            _previewRecordingOrigin = nil
+            _previewRecordingStartedAt = nil
+            recordingStartedAt = nil
+            recordingState = .idle
+        } else if recordingState == .idle, isSessionRunning {
+            let now = Date()
+            _previewRecordingOrigin = seed
+            _previewRecordingStartedAt = now
+            recordingStartedAt = now
+            recordingState = .recording
+        }
+    }
+    #endif
+
+    func retryAvailability() {
+        unavailable = false
+    }
+
     func prepare() {
+        if Self.usesPreviewFixture {
+            if authorization != .authorized { authorization = .authorized }
+            return
+        }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             authorization = .authorized
             configureIfNeeded()
         case .notDetermined:
+            guard !requestingAccess else { return }
+            requestingAccess = true
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor in
                     guard let self else { return }
+                    self.requestingAccess = false
                     self.authorization = granted ? .authorized : .denied
-                    if granted { self.configureIfNeeded() }
                 }
             }
         default:
@@ -75,32 +159,83 @@ final class CoachingCameraController: NSObject, ObservableObject,
     }
 
     func setRunning(_ running: Bool) {
-        guard authorization == .authorized, !unavailable else { return }
-        configureIfNeeded()
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.usesPreviewFixture {
+            guard isSessionRunning != running else { return }
+            isSessionRunning = running
+            if running { publishFixtureRep() }
+            return
+        }
+        #endif
+        if running {
+            guard authorization == .authorized, !unavailable else { return }
+            configureIfNeeded()
+        }
+        guard runningRequested != running else { return }
+        runningRequested = running
+        let revision = runRevision.withLock {
+            $0 += 1
+            return $0
+        }
+        if !running {
+            captureGeneration.withLock { $0 += 1 }
+            joints = [:]
+            personCount = 0
+            isSessionRunning = false
+        }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let hasCamera = self.session.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true }
+            if running, self.runRevision.withLock({ $0 }) != revision { return }
             if running, hasCamera {
+                self.pendingStopSessionAfterRecording = false
                 if !self.session.isRunning { self.session.startRunning() }
             } else if self.session.isRunning {
-                self.session.stopRunning()
-                self.captureGeneration.withLock { $0 += 1 }
+                if self.movieOutput.isRecording {
+                    // Safely finish writing the movie file before tearing down the capture session.
+                    self.pendingStopSessionAfterRecording = true
+                    self.movieOutput.stopRecording()
+                } else {
+                    self.pendingStopSessionAfterRecording = false
+                    self.session.stopRunning()
+                }
             }
             let runningNow = self.session.isRunning
             Task { @MainActor in
-                if !hasCamera, self.configured { self.unavailable = true }
+                guard running, self.runningRequested, self.runRevision.withLock({ $0 }) == revision else { return }
+                if !runningNow { self.unavailable = true }
                 self.isSessionRunning = runningNow
             }
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private func publishFixtureRep() {
+        Task { @MainActor [weak self] in
+            // A bottom-up screen image is unnecessary: these are Vision-style normalized joints.
+            for extended in [true, false, true] {
+                try? await Task.sleep(for: .milliseconds(480))
+                guard let self, self.isSessionRunning else { return }
+                let points = extended
+                    ? [CoachingJoint.leftShoulder: (0.40, 0.55), .leftElbow: (0.38, 0.72), .leftWrist: (0.37, 0.90)]
+                    : [CoachingJoint.leftShoulder: (0.42, 0.58), .leftElbow: (0.22, 0.48), .leftWrist: (0.40, 0.70)]
+                self.joints = points.mapValues { CoachingJointPoint(x: $0.0, y: $0.1, confidence: 0.92) }
+                self.personCount = 1
+                self.poseSample = CoachingPoseSample(
+                    sequence: self.poseSample.sequence + 1, monotonicTime: CACurrentMediaTime(),
+                    frame: CoachingPoseFrame(personCount: 1, joints: self.joints))
+            }
+        }
+    }
+    #endif
+
     func stop() {
+        stopRecording()
         setRunning(false)
-        if isRecording { stopRecording() }
     }
 
     func flip() {
-        guard !isRecording else { return }
+        guard recordingState == .idle, !Self.usesPreviewFixture else { return }
         let next: CoachingCameraFacing = facing == .front ? .rear : .front
         facing = next
         captureGeneration.withLock { $0 += 1 }
@@ -117,18 +252,28 @@ final class CoachingCameraController: NSObject, ObservableObject,
     /// Last clip the recorder was asked to write, so a failed finish can drop that file.
     private(set) var activeRelativePath: String?
 
-    func startRecording(to url: URL, relativePath: String) {
+    @MainActor
+    func startRecording(to url: URL, relativePath: String, footage: CoachingWorkoutFootage) {
+        guard canStartRecording, recordingState.requestStart() else {
+            footage.cancelOpenFragment()
+            return
+        }
+        recordingFootage = footage
+        recordingIssue = nil
         activeRelativePath = relativePath
         recordingWanted.withLock { $0 = true }
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            guard self.recordingWanted.withLock({ $0 }) else {
-                Task { @MainActor in CoachingWorkoutFootage.shared.cancelOpenFragment() }
-                return
-            }
-            guard self.session.isRunning, !self.movieOutput.isRecording else {
-                self.finishClip(false)
-                Task { @MainActor in CoachingWorkoutFootage.shared.cancelOpenFragment() }
+            guard self.recordingWanted.withLock({ $0 }), self.session.isRunning,
+                  !self.session.isInterrupted, !self.movieOutput.isRecording,
+                  self.movieOutput.connection(with: .video)?.isActive == true else {
+                Task { @MainActor in
+                    if self.recordingWanted.withLock({ $0 }) { self.recordingIssue = "Recording unavailable" }
+                    self.recordingWanted.withLock { $0 = false }
+                    self.recordingState = .idle
+                    self.recordingFootage = nil
+                    footage.cancelOpenFragment()
+                }
                 return
             }
             if let connection = self.movieOutput.connection(with: .video) {
@@ -139,22 +284,34 @@ final class CoachingCameraController: NSObject, ObservableObject,
                 }
             }
             self.movieOutput.startRecording(to: url, recordingDelegate: self)
-            guard self.recordingWanted.withLock({ $0 }) else {
-                if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+        }
+    }
+
+    nonisolated func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
+                                from connections: [AVCaptureConnection]) {
+        Task { @MainActor in
+            guard self.recordingWanted.withLock({ $0 }), self.recordingFootage?.captureDesired == true,
+                  self.recordingState.confirmStart() else {
+                self.sessionQueue.async { output.stopRecording() }
                 return
             }
-            Task { @MainActor in
-                guard self.recordingWanted.withLock({ $0 }) else { return }
-                guard !CoachingWorkoutFootage.shared.userHaltedRecording else { return }
-                self.isRecording = true
-                self.recordingStartedAt = Date()
-            }
+            self.recordingFootage?.didStartFragment()
+            self.recordingStartedAt = Date()
         }
     }
 
     func stopRecording() {
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.usesPreviewFixture, recordingState == .recording {
+            _previewRecordingOrigin = nil
+            _previewRecordingStartedAt = nil
+            recordingStartedAt = nil
+            recordingState = .idle
+            return
+        }
+        #endif
+        guard recordingState.beginFinishing() else { return }
         recordingWanted.withLock { $0 = false }
-        isRecording = false
         recordingStartedAt = nil
         sessionQueue.async { [weak self] in
             guard let self, self.movieOutput.isRecording else { return }
@@ -177,6 +334,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             self.videoOutput.setSampleBufferDelegate(self, queue: self.visionQueue)
             if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
             if self.session.canAddOutput(self.movieOutput) { self.session.addOutput(self.movieOutput) }
+            self.movieOutput.minFreeDiskSpaceLimit = CoachingRecordingStore.minimumFreeBytes
             self.movieOutput.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
             self.session.commitConfiguration()
             let hasCamera = self.session.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true }
@@ -261,7 +419,7 @@ final class CoachingCameraController: NSObject, ObservableObject,
             try handler.perform([request])
             observations = request.results ?? []
         } catch {
-            return
+            observations = []
         }
         let bodies = observations.map { Self.joints(from: $0) }
         let pose = personLock.update(bodies: bodies, now: Date())
@@ -271,35 +429,41 @@ final class CoachingCameraController: NSObject, ObservableObject,
         let frame = CoachingPoseFrame(personCount: pose.personCount, joints: pose.joints, imageSize: imageSize)
         let facing = captureFacing
         Task { @MainActor in
+            guard self.isSessionRunning, self.captureGeneration.withLock({ $0 }) == generation else { return }
             self.personCount = pose.personCount
             self.joints = pose.joints
             if oriented.width > 1, oriented.height > 1 { self.bufferSize = oriented }
             self.cameraGeneration = generation
             let next = self.poseSample.sequence + 1
             self.poseSample = CoachingPoseSample(
-                sequence: next, pts: pts, monotonicTime: monotonic, generation: generation,
+                held: pose.held, sequence: next, pts: pts, monotonicTime: monotonic, generation: generation,
                 facing: facing, frame: frame)
         }
     }
 
     nonisolated func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
         let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? (error == nil)
+        sessionQueue.async { [weak self] in
+            guard let self, self.pendingStopSessionAfterRecording else { return }
+            self.pendingStopSessionAfterRecording = false
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
         Task { @MainActor in
-            if !self.recordingWanted.withLock({ $0 }) {
-                self.isRecording = false
-                self.recordingStartedAt = nil
+            let footage = self.recordingFootage
+            self.recordingFootage = nil
+            self.recordingWanted.withLock { $0 = false }
+            self.recordingState = .idle
+            self.recordingStartedAt = nil
+            footage?.endCaptureRequest()
+            if error != nil, footage === CoachingWorkoutFootage.shared {
+                self.recordingIssue = (error as? AVError)?.code == .diskFull
+                    ? "Not enough space to record" : "Recording interrupted"
             }
             self.lastClipSucceeded = finished
             self.clipFinishToken += 1
-            CoachingWorkoutFootage.shared.absorb(url: outputFileURL, succeeded: finished)
-        }
-    }
-
-    private func finishClip(_ succeeded: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.lastClipSucceeded = succeeded
-            self.clipFinishToken += 1
+            footage?.absorb(url: outputFileURL, succeeded: finished)
         }
     }
 
@@ -509,30 +673,149 @@ private struct CoachingIntroGlass: ViewModifier {
 }
 
 struct CoachingRecordButton: View {
-    var isRecording: Bool
-    var paused: Bool
+    let state: CoachingRecordingState
+    var mediaOrigin: Double = 0
+    var segmentStartedAt: Date? = nil
+    var isAvailable: Bool = true
     let action: () -> Void
+
+    private var accessibilityTitle: LocalizedStringKey {
+        switch state {
+        case .idle, .finishing: return "Start recording"
+        case .starting: return "Cancel recording"
+        case .recording: return "Stop recording"
+        }
+    }
+
+    private var accessibilityStatus: LocalizedStringKey {
+        switch state {
+        case .idle: return "Not recording"
+        case .starting: return "Starting recording…"
+        case .recording: return "Recording video"
+        case .finishing: return "Finishing recording…"
+        }
+    }
+
+    private var isInteractive: Bool {
+        switch state {
+        case .recording, .starting: return true
+        case .finishing: return false
+        case .idle: return isAvailable
+        }
+    }
+
+    private var foregroundOpacity: Double {
+        if state == .idle && !isAvailable { return 0.65 }
+        if state == .finishing { return 0.65 }
+        return 1.0
+    }
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                Circle()
-                    .stroke(Color.white, lineWidth: 2.5)
-                    .frame(width: 44, height: 44)
-                if isRecording {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.red)
-                        .frame(width: 16, height: 16)
+            Group {
+                if state == .recording {
+                    recordingContent
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: CameraSessionLayout.recordCircleSide)
+                        .modifier(CoachingRecordGlassBackground(isRecording: true, isStarting: false, interactive: isInteractive, isCircle: false))
+                        .contentShape(Capsule())
                 } else {
-                    Circle().fill(Color.red).frame(width: 34, height: 34)
+                    compactCircleContent
+                        .frame(width: CameraSessionLayout.recordCircleSide, height: CameraSessionLayout.recordCircleSide)
+                        .modifier(CoachingRecordGlassBackground(isRecording: false, isStarting: state == .starting, interactive: isInteractive, isCircle: true))
+                        .contentShape(Circle())
                 }
             }
-            .frame(width: 44, height: 44)
-            .shadow(color: isRecording ? Color.red.opacity(0.35) : .clear, radius: 8)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isRecording ? Text("Pause recording") : Text(paused ? "Resume recording" : "Record"))
+        .disabled(!isInteractive)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityValue(Text(accessibilityStatus))
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("workout.camera.record")
+    }
+
+    private var recordingContent: some View {
+        HStack(spacing: 6) {
+            TimelineView(.periodic(from: .now, by: 0.6)) { context in
+                let on = Int(context.date.timeIntervalSinceReferenceDate / 0.6) % 2 == 0
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .opacity(on ? 1 : 0.65)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let extra = segmentStartedAt.map { context.date.timeIntervalSince($0) } ?? 0
+                let seconds = max(0, Int(mediaOrigin + extra))
+                Text(Duration.seconds(seconds), format: .time(pattern: .minuteSecond))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    private var compactCircleContent: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(0.90 * foregroundOpacity), lineWidth: 1.75)
+                .frame(width: 20, height: 20)
+            Circle()
+                .fill(Color.red.opacity(state == .starting ? 1.0 : (isAvailable ? 1.0 : 0.60)))
+                .frame(width: 11, height: 11)
+        }
+    }
+}
+
+private struct CoachingRecordGlassBackground: ViewModifier {
+    let isRecording: Bool
+    let isStarting: Bool
+    let interactive: Bool
+    let isCircle: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            if isCircle {
+                if isStarting {
+                    content.glassEffect(.regular.tint(Color.red.opacity(0.32)).interactive(), in: Circle())
+                } else if interactive {
+                    content.glassEffect(.regular.interactive(), in: Circle())
+                } else {
+                    content.glassEffect(.regular, in: Circle())
+                }
+            } else {
+                content.glassEffect(.regular.tint(Color.red.opacity(0.68)).interactive(), in: Capsule())
+            }
+        } else {
+            if isCircle {
+                content
+                    .background {
+                        ZStack {
+                            Circle().fill(.ultraThinMaterial)
+                            if isStarting {
+                                Circle().fill(Color.red.opacity(0.28))
+                            }
+                        }
+                    }
+                    .overlay {
+                        Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.75)
+                    }
+            } else {
+                content
+                    .background {
+                        ZStack {
+                            Capsule().fill(.ultraThinMaterial)
+                            Capsule().fill(Color.red.opacity(0.55))
+                        }
+                    }
+                    .overlay {
+                        Capsule().stroke(Color.white.opacity(0.30), lineWidth: 0.75)
+                    }
+            }
+        }
     }
 }
 

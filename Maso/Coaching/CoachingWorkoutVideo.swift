@@ -12,10 +12,15 @@ struct CoachingFootageFragment: Equatable, Sendable {
 
 @MainActor
 final class CoachingWorkoutFootage: ObservableObject {
-    static let shared = CoachingWorkoutFootage()
+    static private(set) var shared = CoachingWorkoutFootage()
+
+    // A late file delegate must finish against the workout that opened the file.
+    static func beginWorkout() {
+        shared.captureDesired = false
+        shared = CoachingWorkoutFootage()
+    }
 
     @Published private(set) var didRecord = false
-    @Published private(set) var userPaused = false
     @Published private(set) var mediaOrigin: Double = 0
     @Published private(set) var segmentStartedAt: Date?
     private(set) var samples: [CoachingCaptureSample] = []
@@ -24,10 +29,7 @@ final class CoachingWorkoutFootage: ObservableObject {
     private var openURL: URL?
     private var openMediaStart: Double = 0
     private var absorbed: Set<URL> = []
-    var captureDesired = false
-    var sceneIsActive = true
-    /// Set by the stop tap. File-close and session resume must not start another fragment.
-    var userHaltedRecording = false
+    private(set) var captureDesired = false
     private var rejectStartUntil: Date?
     var onFragmentClosed: (() -> Void)?
 
@@ -41,55 +43,26 @@ final class CoachingWorkoutFootage: ObservableObject {
         return max(closed, mediaTime, samples.map(\.time).max() ?? 0)
     }
 
-    func resetForNewWorkout() {
-        didRecord = false
-        userPaused = false
-        captureDesired = false
-        userHaltedRecording = false
-        rejectStartUntil = nil
-        mediaOrigin = 0
-        segmentStartedAt = nil
-        samples = []
-        timeline = []
-        fragments = []
-        openURL = nil
-        absorbed = []
-    }
-
     func openFragment(url: URL) {
-        didRecord = true
         openURL = url
         openMediaStart = mediaOrigin
+    }
+
+    func didStartFragment() {
+        didRecord = true
         segmentStartedAt = Date()
-        userPaused = false
     }
 
-    func setUserPaused(_ paused: Bool) {
-        if paused { freezeRecordingClock() }
-        userPaused = paused
+    func endCaptureRequest() {
+        captureDesired = false
     }
 
-    /// Stop the recording clock now. A later file-close must not start it again.
-    func freezeRecordingClock() {
+    /// Stop the clock on user stop, background, or exiting the player.
+    func stopCapture(userInitiated: Bool = false) {
+        endCaptureRequest()
         mediaOrigin = mediaTime
         segmentStartedAt = nil
-    }
-
-    /// User tapped the stop square. Blocks an immediate restart from the same tap or a file callback.
-    func haltRecordingFromUser() {
-        userHaltedRecording = true
-        captureDesired = false
-        setUserPaused(true)
-        rejectStartUntil = Date().addingTimeInterval(0.6)
-    }
-
-    /// User tapped the idle shutter to record again. Ignores a second delivery of the stop tap.
-    func allowRecordingFromUser() -> Bool {
-        if let rejectStartUntil, Date() < rejectStartUntil { return false }
-        userHaltedRecording = false
-        self.rejectStartUntil = nil
-        setUserPaused(false)
-        return true
+        if userInitiated { rejectStartUntil = Date().addingTimeInterval(0.6) }
     }
 
     func noteGap() {
@@ -111,12 +84,14 @@ final class CoachingWorkoutFootage: ObservableObject {
     }
 
     func cancelOpenFragment() {
+        captureDesired = false
+        didRecord = !fragments.isEmpty
         openURL = nil
         segmentStartedAt = nil
     }
 
     func absorb(url: URL, succeeded: Bool) {
-        guard absorbed.insert(url).inserted else { return }
+        guard openURL == url, absorbed.insert(url).inserted else { return }
         let started = openMediaStart
         let elapsed = openURL == url ? max(0, mediaTime - openMediaStart) : 0
         if openURL == url {
@@ -125,24 +100,36 @@ final class CoachingWorkoutFootage: ObservableObject {
             openURL = nil
         }
         guard succeeded, elapsed > 0.05 else {
+            didRecord = !fragments.isEmpty
             try? FileManager.default.removeItem(at: url)
             onFragmentClosed?()
             return
         }
         CoachingRecordingStore.excludeFromBackup(url)
+        didRecord = true
         fragments.append(CoachingFootageFragment(url: url, mediaStart: started, duration: elapsed))
         onFragmentClosed?()
     }
 
-    func startNextFragment(camera: CoachingCameraController) {
-        guard !userHaltedRecording else { return }
-        guard captureDesired, !userPaused, sceneIsActive, camera.isSessionRunning, !camera.isRecording, openURL == nil else { return }
-        guard CoachingRecordingStore.hasRoomToRecord() else { return }
+    func startRecordingFromUser(camera: CoachingCameraController) {
+        guard camera.canStartRecording, openURL == nil,
+              rejectStartUntil.map({ Date() >= $0 }) ?? true else { return }
+        camera.recordingIssue = nil
+        guard CoachingRecordingStore.hasRoomToRecord() else {
+            captureDesired = false
+            camera.recordingIssue = "Not enough space to record"
+            return
+        }
         CoachingRecordingStore.deleteExpiredRawFiles()
         let relative = CoachingRecordingStore.relativePath(setKey: "session-\(UUID().uuidString)")
-        guard let url = try? CoachingRecordingStore.prepareFile(relativePath: relative) else { return }
+        guard let url = try? CoachingRecordingStore.prepareFile(relativePath: relative) else {
+            captureDesired = false
+            camera.recordingIssue = "Recording unavailable"
+            return
+        }
+        captureDesired = true
         openFragment(url: url)
-        camera.startRecording(to: url, relativePath: relative)
+        camera.startRecording(to: url, relativePath: relative, footage: self)
     }
 
     /// Export keeps the camera files so history can open them later. A later recording still drops files older than a week.
@@ -154,6 +141,13 @@ final class CoachingWorkoutFootage: ObservableObject {
         }
         fragments = []
         openURL = nil
+    }
+
+    func attach(to data: DataStore, sessionID: String) {
+        let paths = fragments.compactMap { CoachingRecordingStore.relativePath(forFile: $0.url) }
+        guard !paths.isEmpty else { return }
+        let cut = CoachingSessionCut.clips(samples: samples, timeline: timeline, duration: recordingDuration)
+        data.attachCoachingSessionVideos(sessionID: sessionID, paths: paths, cut: cut)
     }
 
     func makePlan() -> CoachingCutPlan {

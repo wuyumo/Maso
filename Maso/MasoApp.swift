@@ -76,7 +76,9 @@ struct MasoApp: App {
         WindowGroup {
             Group {
             #if DEBUG
-            if ProcessInfo.processInfo.environment["MASO_COACH_CHAT_UI_TEST"] == "1" {
+            if CoachingCameraController.usesPreviewFixture {
+                ExerciseLibraryUITestHost(scene: "stable-player")
+            } else if ProcessInfo.processInfo.environment["MASO_COACH_CHAT_UI_TEST"] == "1" {
                 CoachChatUITestHost()
             } else if ProcessInfo.processInfo.environment["MASO_COACH_SWAP_TEST"] == "1" {
                 // Do not build RootView. Its startup reads HealthKit and refreshes AI.
@@ -97,6 +99,20 @@ struct MasoApp: App {
         }
     }
 
+    private func receivePolarActivation(_ url: URL) {
+        guard AppRouter.shared.pendingPolarActivation == nil,
+              let activation = PolarEntitlement.activation(from: url) else { return }
+        AppRouter.shared.pendingPolarActivation = activation
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func deliverActivationFixture(_ character: String) {
+        guard ProcessInfo.processInfo.arguments.contains("--activation-link-fixture"),
+              let url = URL(string: "https://\(PolarEntitlement.activationHost)/pro/activate#ticket=" + String(repeating: character, count: 64)) else { return }
+        receivePolarActivation(url)
+    }
+    #endif
+
     private var applicationRoot: some View {
             ZStack {
                 if splashDone || splashHomePrepared {
@@ -116,6 +132,9 @@ struct MasoApp: App {
                 }
             }
             .onOpenURL { url in
+                #if DEBUG && targetEnvironment(simulator)
+                if url.absoluteString == "maso://activation-fixture" { deliverActivationFixture("b"); return }
+                #endif
                 // Capture cold-launch links while the splash screen is still visible.
                 if let destination = MassoWidgetDestination(url: url) {
                     AppRouter.shared.pendingHomeQuickAction = nil
@@ -125,8 +144,16 @@ struct MasoApp: App {
                     AppRouter.shared.pendingHomeQuickAction = nil
                     AppRouter.shared.pendingWidgetDestination = nil
                     AppRouter.shared.pendingWidgetDay = day
+                } else {
+                    receivePolarActivation(url)
                 }
             }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL { receivePolarActivation(url) }
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            .onAppear { deliverActivationFixture("a") }
+            #endif
             .preferredColorScheme(.dark)
             // 全局 tint 改成白色 — 让 alert Cancel / contextMenu icon / NavigationLink chevron 等
             // system 默认走 control 颜色都白. accent 绿留给 explicit 强调位 (Pro banner / 选中 chip /

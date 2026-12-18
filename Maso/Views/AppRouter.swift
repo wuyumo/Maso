@@ -12,6 +12,7 @@ final class AppRouter {
     var requestedDestination: AppDestination? = nil
     var pendingWidgetDestination: MassoWidgetDestination? = nil
     var pendingWidgetDay: Date? = nil
+    var pendingPolarActivation: PolarEntitlement.Activation?
     var pendingHomeQuickAction: HomeQuickAction.Request? = nil
     var homeQuickActionsReady = false
     /// Update confirmed from Training Preferences outside the Coach page.
