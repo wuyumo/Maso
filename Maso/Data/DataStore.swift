@@ -1209,7 +1209,8 @@ final class DataStore {
             step.confirmParameter(field)
         }
         let history = sets.filter { record in
-            record.exerciseId == exercise.id && record.performedAt <= Date()
+            ExerciseFamilyIndex.recordMatches(record, exercise: exercise, override: original.equipmentOverride, library: exById)
+                && record.performedAt <= Date()
                 && (record.reps.map { $0 > 0 && $0 <= 999 } ?? false)
                 && (record.weight.map { $0.isFinite && $0 >= 0 && $0 <= 500 } ?? true)
         }.max { $0.performedAt < $1.performedAt }
@@ -1239,8 +1240,10 @@ final class DataStore {
         } else if step.repRange == nil,
                   step.duration == nil || (step.isSuggested("duration") && step.parameterSuggestions?["duration"]?.source != .shared),
                   step.setDurations?.contains(where: { $0 != nil }) != true {
-            let last = sets.filter { $0.exerciseId == exercise.id && $0.performedAt <= Date()
-                && ($0.duration ?? 0) > 0 }.max { $0.performedAt < $1.performedAt }
+            let last = sets.filter {
+                ExerciseFamilyIndex.recordMatches($0, exercise: exercise, override: original.equipmentOverride, library: exById)
+                    && $0.performedAt <= Date() && ($0.duration ?? 0) > 0
+            }.max { $0.performedAt < $1.performedAt }
             step.duration = last?.duration ?? 30
             step.markSuggested("duration", value: Double(step.duration!), source: last == nil ? .preference : .history,
                                exerciseID: last?.exerciseId, recordID: last?.id, recordedAt: last?.performedAt)
@@ -1451,12 +1454,14 @@ final class DataStore {
               ExerciseWeightReference.expectsLoad(exercise) else { return }
         var inputs = settings.exerciseWeightInputs ?? [:]
         var order = settings.exerciseWeightInputOrder ?? []
-        if inputs[exercise.id] == nil { order.append(exercise.id) }
+        let key = ExerciseFamilyIndex.loadKey(for: exercise)
+        for id in [exercise.id, key] where inputs[id] == nil { order.append(id) }
         inputs[exercise.id] = kilograms
+        inputs[key] = kilograms
         settings.exerciseWeightInputs = inputs
         settings.exerciseWeightInputOrder = order
         var confirmed = settings.confirmedExerciseWeightInputIDs ?? []
-        if !confirmed.contains(exercise.id) { confirmed.append(exercise.id) }
+        for id in [exercise.id, key] where !confirmed.contains(id) { confirmed.append(id) }
         settings.confirmedExerciseWeightInputIDs = confirmed
         // Remember only this explicit input. Suggestions are resolved on new targets,
         // never propagated over saved plans or used as another exercise's evidence.
@@ -1469,15 +1474,13 @@ final class DataStore {
         if let own, let date = own.recordedAt, Date().timeIntervalSince(date) <= 14 * 86400 { return own }
         // A cache matching the old completed load is history, not a new target.
         // A distinct explicit input still blocks personal inference; neither cache is mutated.
-        let remembered = settings.confirmedExerciseWeightInputIDs?.contains(exercise.id) == true
-            ? settings.exerciseWeightInputs?[exercise.id] : nil
+        let remembered = confirmedWeightInput(for: exercise)
         if remembered == nil || remembered == own?.kilograms,
            let personal = PersonalExerciseLoadReference.reference(for: exercise, targetReps: targetReps, records: sets, library: exById) {
             return personal
         }
         if let own { return own }
-        if settings.confirmedExerciseWeightInputIDs?.contains(exercise.id) == true,
-           let value = settings.exerciseWeightInputs?[exercise.id], value.isFinite, value >= 0, value <= 500 {
+        if let value = confirmedWeightInput(for: exercise) {
             return .init(kilograms: value, sourceExerciseID: exercise.id, source: .userInput)
         }
         return FullBodyLoadEstimate.reference(for: exercise, anchor: settings.fullBodyLoadAnchor,
@@ -1525,7 +1528,28 @@ final class DataStore {
     }
 
     func lastSet(forExerciseId id: String) -> SetRecord? {
-        sets.first(where: { $0.exerciseId == id })
+        guard let exercise = exById[id] else { return sets.first(where: { $0.exerciseId == id }) }
+        return sets.first {
+            ExerciseFamilyIndex.recordMatches($0, exercise: exercise, override: nil, library: exById)
+        }
+    }
+
+    /// Confirmed manual load for this family + implement. Concrete ids and the shared key both count.
+    private func confirmedWeightInput(for exercise: Exercise) -> Double? {
+        let confirmed = settings.confirmedExerciseWeightInputIDs ?? []
+        let inputs = settings.exerciseWeightInputs ?? [:]
+        let key = ExerciseFamilyIndex.loadKey(for: exercise)
+        func value(_ id: String) -> Double? {
+            guard confirmed.contains(id), let value = inputs[id], value.isFinite, value >= 0, value <= 500 else { return nil }
+            return value
+        }
+        if let own = value(exercise.id) { return own }
+        if let shared = value(key) { return shared }
+        for id in confirmed {
+            guard let other = exById[id], ExerciseFamilyIndex.loadKey(for: other) == key else { continue }
+            if let sibling = value(id) { return sibling }
+        }
+        return nil
     }
 
     /// 找历史最高 (weight × reps 的 1RM 估算最大) — 用来 PR 检测.
@@ -1533,7 +1557,12 @@ final class DataStore {
     /// 1RM 估算用 Epley 公式: 1RM = weight * (1 + reps / 30)
     /// 不在乎绝对精度, 只用来比较"这次 vs 历史最高"分胜负.
     func estimatedMaxLoad(forExerciseId id: String, excluding recordId: String? = nil) -> Double {
-        sets.filter { $0.exerciseId == id && $0.id != recordId }
+        let exercise = exById[id]
+        return sets.filter { record in
+            record.id != recordId && (exercise.map {
+                ExerciseFamilyIndex.recordMatches(record, exercise: $0, override: nil, library: exById)
+            } ?? (record.exerciseId == id))
+        }
             .compactMap { rec -> Double? in
                 guard let w = rec.weight, w > 0, let r = rec.reps, r > 0 else { return nil }
                 return w * (1 + Double(r) / 30.0)
@@ -1955,8 +1984,7 @@ final class DataStore {
             return suggestingMissingParameters(for: step)
         }
         let ownHistory = ExerciseWeightReference.latest(for: exercise, records: sets, library: exById)?.kilograms
-        let remembered = settings.confirmedExerciseWeightInputIDs?.contains(exercise.id) == true
-            ? settings.exerciseWeightInputs?[exercise.id] : nil
+        let remembered = confirmedWeightInput(for: exercise)
         let personalAnchor = ownHistory ?? remembered
         if let anchorKg = personalAnchor {
             if let proposed = step.weight {

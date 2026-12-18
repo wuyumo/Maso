@@ -493,6 +493,10 @@
 "Detail" = "Einzelheiten";
 "Muscle" = "Muskel";
 "Equipment" = "Ausrüstung";
+"Default" = "Standard";
+"Default (%@)" = "Standard (%@)";
+"Available for this exercise" = "Für diese Übung";
+"Other equipment" = "Weitere Geräte";
 "Variation" = "Variation";
 "None" = "Keine";
 "Optional" = "Fakultativ";

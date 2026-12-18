@@ -37,6 +37,10 @@ struct PlanStep: Identifiable, Hashable, Codable, Sendable {
     /// 步骤之间额外的休息 (秒); 默认 0
     var rest: Int = 0
 
+    /// Set when the user picks an implement this family has no concrete member for.
+    /// Nil uses the member selected by `exerciseId`. Old plans omit the key.
+    var equipmentOverride: String? = nil
+
     /// Optional provenance: legacy values stay explicit/unknown; never infer their origin.
     var parameterSuggestions: [String: ExerciseParameterSuggestion]? = nil
     var prescribedRepRange: ClosedRange<Int>? = nil
@@ -245,6 +249,9 @@ struct SetRecord: Identifiable, Hashable, Codable, Sendable {
     var activeIntervals: [WorkoutActiveInterval]? = nil
     var restBeforeSeconds: Double? = nil
     var sixRMReference: SixRMReference? = nil
+    /// Implement the user picked when it is not the concrete member's own equipment.
+    /// Nil on older records, which stay on that member's family + equipment series.
+    var equipmentOverride: String? = nil
     /// True only when this completed load was a real entry, not an unconfirmed estimate.
     var manualLoad: Bool? = nil
     /// Camera-coaching clip for this set, relative to Documents. Nil when the set was not recorded.

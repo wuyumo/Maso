@@ -493,6 +493,10 @@
 "Detail" = "제품 정보";
 "Muscle" = "뚱 베어";
 "Equipment" = "제품정보";
+"Default" = "기본";
+"Default (%@)" = "기본(%@)";
+"Available for this exercise" = "이 동작에서 지원하는 기구";
+"Other equipment" = "기타 기구";
 "Variation" = "관련 기사";
 "None" = "이름 *";
 "Optional" = "옵션 정보";

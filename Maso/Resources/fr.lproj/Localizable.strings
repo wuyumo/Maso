@@ -493,6 +493,10 @@
 "Detail" = "Détail";
 "Muscle" = "Muscle";
 "Equipment" = "Matériel";
+"Default" = "Par défaut";
+"Default (%@)" = "Par défaut (%@)";
+"Available for this exercise" = "Pour cet exercice";
+"Other equipment" = "Autre matériel";
 "Variation" = "Variation";
 "None" = "Aucune";
 "Optional" = "Facultatif";

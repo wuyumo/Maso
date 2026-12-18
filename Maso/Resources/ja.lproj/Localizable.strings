@@ -493,6 +493,10 @@
 "Detail" = "詳細を見る";
 "Muscle" = "筋肉";
 "Equipment" = "ソリューション";
+"Default" = "デフォルト";
+"Default (%@)" = "デフォルト（%@）";
+"Available for this exercise" = "この種目で使える器具";
+"Other equipment" = "その他の器具";
 "Variation" = "バリエーション";
 "None" = "なし";
 "Optional" = "オプション";

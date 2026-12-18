@@ -520,7 +520,8 @@ struct PlanPlayerScreen: View {
                 onConfirmParameters: { store.confirmParameters(stepId: step.id, fields: $0) },
                 onSave: { newSets, newReps, newWeight, newDuration, newSetReps, newSetWeights in
                     if newWeight != step.weight || newSetWeights != step.setWeights {
-                        data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: ex)
+                        let target = store.plan?.steps.first { $0.id == idWrapper.id }.flatMap { data.exById[$0.exerciseId] } ?? ex
+                        data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: target)
                     }
                     store.updateStep(
                         idWrapper.id,
@@ -539,7 +540,13 @@ struct PlanPlayerScreen: View {
                         propagateParamsIfSyncing(stepId: idWrapper.id)
                     },
                     onReplace: { replacementAfterEdit = idWrapper.id },
-                    syncsGlobally: data.settings.globalExerciseParamSyncEnabled
+                    syncsGlobally: data.settings.globalExerciseParamSyncEnabled,
+                    onApplySetup: { chosen, override in
+                        applyParameterSetup(stepId: idWrapper.id, from: ex, currentOverride: step.equipmentOverride, chosen: chosen, override: override)
+                    },
+                    weightForSetup: { chosen, override in
+                        weightForParameterSetup(stepId: step.id, chosen: chosen, override: override)
+                    }
                 )
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
@@ -2627,6 +2634,7 @@ struct PlanPlayerScreen: View {
             PlayerExerciseHeading(
                 exercise: exercise,
                 compact: true,
+                equipmentOverride: store.plan?.steps.first { $0.id == stepId }?.equipmentOverride,
                 onDetail: { detailExercise = exercise },
                 onSelectVariant: { selectVariant($0, stepId: stepId) },
                 onRequestReplace: {
@@ -2887,6 +2895,23 @@ struct PlanPlayerScreen: View {
         }
     }
 
+    private func applyParameterSetup(stepId: String, from current: Exercise, currentOverride: String?, chosen: Exercise, override: String?) {
+        let sameLoad = ExerciseFamilyIndex.loadKey(for: current, override: currentOverride)
+            == ExerciseFamilyIndex.loadKey(for: chosen, override: override)
+        var probe = PlanStep(id: stepId, exerciseId: chosen.id, sets: 1)
+        probe.equipmentOverride = override
+        let seeded = sameLoad ? nil : data.suggestingMissingParameters(for: probe)
+        store.replaceStepExercise(stepId, newExerciseId: chosen.id, suggestedStep: seeded, equipmentOverride: override,
+                                  exById: data.exById, defaultRest: data.settings.defaultRestSeconds,
+                                  defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds)
+    }
+
+    private func weightForParameterSetup(stepId: String, chosen: Exercise, override: String?) -> Double? {
+        var probe = PlanStep(id: stepId, exerciseId: chosen.id, sets: 1)
+        probe.equipmentOverride = override
+        return data.suggestingMissingParameters(for: probe).weight
+    }
+
     private func selectVariant(_ exercise: Exercise, stepId: String) {
         Haptics.selection()
         if let currentID = store.plan?.steps.first(where: { $0.id == stepId })?.exerciseId {
@@ -2984,6 +3009,7 @@ struct PlanPlayerScreen: View {
             let targets = nextExerciseTargets()
             RestNextHint(
                 next: next,
+                equipmentOverride: nextStepId.flatMap { id in store.plan?.steps.first { $0.id == id }?.equipmentOverride },
                 compact: false,
                 usesCameraParameterChip: cameraStageEnabled && CameraSessionLayout.cameraRestUsesExerciseParameterChip,
                 nextReps: targets.reps,
@@ -3427,7 +3453,7 @@ private struct ExerciseInfo: View {
 
     private var metricsRow: some View {
         HStack(alignment: .center, spacing: 0) {
-            let showsWeight = weight != nil || ExerciseWeightReference.expectsLoad(exercise)
+            let showsWeight = weight != nil || ExerciseWeightReference.expectsLoad(exercise, override: prescribedStep?.equipmentOverride)
             if showsWeight {
                 metric(value: weight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight)
             }
@@ -3465,7 +3491,8 @@ private struct ExerciseInfo: View {
                     if hideHeading {
                         EmptyView()
                     } else {
-                        PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                        PlayerExerciseHeading(exercise: exercise, compact: compact, equipmentOverride: prescribedStep?.equipmentOverride,
+                                              onDetail: { detailOpen = true },
                                               onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise,
                                               onOpenPlaylist: openCameraPlaylist)
                     }
@@ -3479,7 +3506,8 @@ private struct ExerciseInfo: View {
                     if hideHeading {
                         EmptyView()
                     } else {
-                        PlayerExerciseHeading(exercise: exercise, compact: compact, onDetail: { detailOpen = true },
+                        PlayerExerciseHeading(exercise: exercise, compact: compact, equipmentOverride: prescribedStep?.equipmentOverride,
+                                              onDetail: { detailOpen = true },
                                               onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise)
                     }
                 } status: {
@@ -3534,7 +3562,9 @@ private struct ExerciseInfo: View {
                 onSave: { newSets, newReps, newWeight, newDuration, newSetReps, newSetWeights in
                     let editedStepId = store.currentSegment?.stepId
                     if newWeight != step?.weight || newSetWeights != step?.setWeights {
-                        data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: exercise)
+                        let targetID = store.currentSegment.flatMap { seg in store.plan?.steps.first { $0.id == seg.stepId }?.exerciseId }
+                        let target = targetID.flatMap { data.exById[$0] } ?? exercise
+                        data.rememberWeight(newWeight ?? newSetWeights?.compactMap { $0 }.first, for: target)
                     }
                     store.updateCurrentStep(
                         sets: newSets,
@@ -3556,11 +3586,35 @@ private struct ExerciseInfo: View {
                     }
                 },
                 onReplace: onRequestReplace == nil ? nil : { replacementRequested = true },
-                syncsGlobally: data.settings.globalExerciseParamSyncEnabled
+                syncsGlobally: data.settings.globalExerciseParamSyncEnabled,
+                onApplySetup: { chosen, override in
+                    guard let stepId = step?.id ?? store.currentSegment?.stepId else { return }
+                    applyParameterSetup(stepId: stepId, from: exercise, currentOverride: step?.equipmentOverride, chosen: chosen, override: override)
+                },
+                weightForSetup: { chosen, override in
+                    weightForParameterSetup(stepId: step?.id ?? "setup", chosen: chosen, override: override)
+                }
             )
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private func applyParameterSetup(stepId: String, from current: Exercise, currentOverride: String?, chosen: Exercise, override: String?) {
+        let sameLoad = ExerciseFamilyIndex.loadKey(for: current, override: currentOverride)
+            == ExerciseFamilyIndex.loadKey(for: chosen, override: override)
+        var probe = PlanStep(id: stepId, exerciseId: chosen.id, sets: 1)
+        probe.equipmentOverride = override
+        let seeded = sameLoad ? nil : data.suggestingMissingParameters(for: probe)
+        store.replaceStepExercise(stepId, newExerciseId: chosen.id, suggestedStep: seeded, equipmentOverride: override,
+                                  exById: data.exById, defaultRest: data.settings.defaultRestSeconds,
+                                  defaultBetweenExerciseRest: data.settings.defaultBetweenExerciseRestSeconds)
+    }
+
+    private func weightForParameterSetup(stepId: String, chosen: Exercise, override: String?) -> Double? {
+        var probe = PlanStep(id: stepId, exerciseId: chosen.id, sets: 1)
+        probe.equipmentOverride = override
+        return data.suggestingMissingParameters(for: probe).weight
     }
 
 }
@@ -3694,6 +3748,7 @@ private struct RestNextHint: View {
     @Environment(TrainingSessionStore.self) private var store
     @Environment(\.openCameraPlaylist) private var openCameraPlaylist
     let next: Exercise
+    var equipmentOverride: String? = nil
     @State private var detailOpen = false
     var compact = false
     /// Camera-on rest uses the in-set summary chip. Camera-off rest keeps the metric panel.
@@ -3751,7 +3806,7 @@ private struct RestNextHint: View {
 
     var body: some View {
         PlayerExerciseInfoLayout(compact: compact, expandsParameters: usesCameraParameterChip) {
-            PlayerExerciseHeading(exercise: next, compact: compact, onDetail: { detailOpen = true },
+            PlayerExerciseHeading(exercise: next, compact: compact, equipmentOverride: equipmentOverride, onDetail: { detailOpen = true },
                                   onSelectVariant: onSelectVariant, onRequestReplace: onRequestOtherExercise,
                                   onOpenPlaylist: usesCameraParameterChip ? openCameraPlaylist : nil)
         } status: {
@@ -3764,17 +3819,17 @@ private struct RestNextHint: View {
             } else if let onEdit {
                 PlayerParameterPanel(title: "Edit next exercise", onEdit: { Haptics.tap(); onEdit() }) {
                     HStack(alignment: .center, spacing: 0) {
-                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
-                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next))
+                        if nextWeight != nil || ExerciseWeightReference.expectsLoad(next, override: equipmentOverride) {
+                            PlayerParameterValue(value: nextWeight.map(weightLabel) ?? "", label: NSLocalizedString("Weight", comment: ""), parameter: .weight, onAdjust: onAdjustParameter, isSuggested: suggested("weight"), needsCalibration: nextWeight == nil && ExerciseWeightReference.expectsLoad(next, override: equipmentOverride))
                         }
                         if let reps = nextReps {
-                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) {
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next, override: equipmentOverride) {
                                 PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.reps")
                             }
                             PlayerParameterValue(value: "\(reps)", label: NSLocalizedString("Reps", comment: ""), parameter: .reps, onAdjust: onAdjustParameter, isSuggested: suggested("reps"))
                         }
                         if let number = nextSetNumber, let total = nextTotalSets {
-                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next) || nextReps != nil {
+                            if nextWeight != nil || ExerciseWeightReference.expectsLoad(next, override: equipmentOverride) || nextReps != nil {
                                 PlayerParameterDivider().accessibilityIdentifier("workout.parameter.divider.sets")
                             }
                             PlayerParameterValue(value: "\(number)/\(total)", label: NSLocalizedString("Sets", comment: ""), parameter: .sets, onAdjust: onAdjustParameter, isSuggested: suggested("sets"))
@@ -5331,6 +5386,120 @@ private struct CompletedView: View {
     }
 }
 
+/// Equipment and variation rows for the training-parameter editor.
+struct ExerciseFamilySetupSection: View {
+    let exercise: Exercise
+    let library: [Exercise]
+    var equipmentOverride: String?
+    @Binding var equipmentListOpen: Bool
+    @Binding var variantListOpen: Bool
+    let onEquipment: (Exercise, String?) -> Void
+    let onVariant: (Exercise) -> Void
+
+    private var options: (supported: [ExerciseFamilyIndex.EquipmentOption], other: [ExerciseFamilyIndex.EquipmentOption]) {
+        ExerciseFamilyIndex.equipmentOptions(for: exercise, in: library)
+    }
+    private var variations: [Exercise] { ExerciseFamilyIndex.variationChoices(for: exercise, in: library) }
+
+    var body: some View {
+        Section {
+            Button { equipmentListOpen = true } label: { row("Equipment", ExerciseFamilyIndex.valueLabel(for: exercise, override: equipmentOverride, in: library)) }
+                .accessibilityIdentifier("workout.parameters.equipment")
+            if variations.count > 1 {
+                Button { variantListOpen = true } label: { row("Variant", ExerciseFamilyIndex.variationLabel(exercise)) }
+                    .accessibilityIdentifier("workout.parameters.variant")
+            }
+        }
+        .listRowBackground(MasoColor.surface)
+        .sheet(isPresented: $equipmentListOpen) { equipmentSheet }
+        .sheet(isPresented: $variantListOpen) { variantSheet }
+    }
+
+    private func row(_ title: LocalizedStringKey, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(MasoColor.text)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+    }
+
+    private var equipmentSheet: some View {
+        let lists = options
+        return AppNavigationStack {
+            List {
+                Section("Available for this exercise") {
+                    ForEach(lists.supported) { option in
+                        Button {
+                            if let id = option.sampleID, let chosen = library.first(where: { $0.id == id })
+                                ?? ExerciseFamilyIndex.resolve(keepingVariationOf: exercise, equipmentKey: option.key, in: library) {
+                                let match = ExerciseFamilyIndex.resolve(keepingVariationOf: exercise, equipmentKey: option.key, in: library) ?? chosen
+                                onEquipment(match, nil)
+                            }
+                            equipmentListOpen = false
+                        } label: {
+                            HStack {
+                                Text(option.isDefault
+                                     ? String(format: NSLocalizedString("Default (%@)", comment: "Default implement"), option.label)
+                                     : option.label)
+                                Spacer()
+                                if equipmentOverride == nil && ExerciseFamilyIndex.equipmentKey(for: exercise) == option.key {
+                                    Image(systemName: "checkmark").foregroundStyle(MasoColor.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !lists.other.isEmpty {
+                    Section("Other equipment") {
+                        ForEach(lists.other) { option in
+                            Button {
+                                onEquipment(exercise, option.key)
+                                equipmentListOpen = false
+                            } label: {
+                                HStack {
+                                    Text(option.label)
+                                    Spacer()
+                                    if equipmentOverride == option.key {
+                                        Image(systemName: "checkmark").foregroundStyle(MasoColor.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Equipment").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { equipmentListOpen = false }.labelStyle(.iconOnly) } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var variantSheet: some View {
+        AppNavigationStack {
+            List {
+                Section("Variants") {
+                    ForEach(variations) { variant in
+                        Button {
+                            onVariant(variant)
+                            variantListOpen = false
+                        } label: {
+                            HStack {
+                                Text(ExerciseFamilyIndex.variationLabel(variant))
+                                Spacer()
+                                if variant.id == exercise.id { Image(systemName: "checkmark").foregroundStyle(MasoColor.accent) }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Variant").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { variantListOpen = false }.labelStyle(.iconOnly) } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 // MARK: - 训练中编辑当前 step 参数
 
 /// 训练中编辑当前动作 — sets / reps / weight / duration.
@@ -5363,6 +5532,11 @@ struct EditCurrentStepSheet: View {
     var onReplace: (() -> Void)? = nil
     /// R3: 全局同步开时, 改动会写进所有含该动作的计划 — 底部提示据此说真话 (否则文案与行为矛盾).
     var syncsGlobally: Bool = false
+    var library: [Exercise] = ExerciseLibrary.all
+    /// Called on Save when the family member or an unsupported implement changed.
+    var onApplySetup: ((Exercise, String?) -> Void)? = nil
+    /// History for the newly selected implement. Nil leaves the load blank.
+    var weightForSetup: ((Exercise, String?) -> Double?)? = nil
 
     // Initial optionals retain unknown values on an untouched Save. Zero load is valid.
     // Numeric state backs native fields; the edited set controls explicit confirmation.
@@ -5378,6 +5552,12 @@ struct EditCurrentStepSheet: View {
     /// onReplace 让 parent 弹 picker. 一次性 flag 防双击.
     @State private var replaceRequested: Bool = false
     @State private var progressionPresented = false
+    @State private var setupExercise: Exercise
+    @State private var setupOverride: String?
+    @State private var setupKeyChanged = false
+    @State private var seededWeight: Double?
+    @State private var equipmentListOpen = false
+    @State private var variantListOpen = false
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -5394,9 +5574,17 @@ struct EditCurrentStepSheet: View {
         onConfirmParameters: ((Set<String>) -> Void)? = nil,
         onSave: @escaping (Int, Int?, Double?, Int?, [Int?]?, [Double?]?) -> Void,
         onReplace: (() -> Void)? = nil,
-        syncsGlobally: Bool = false
+        syncsGlobally: Bool = false,
+        library: [Exercise] = ExerciseLibrary.all,
+        onApplySetup: ((Exercise, String?) -> Void)? = nil,
+        weightForSetup: ((Exercise, String?) -> Double?)? = nil
     ) {
         self.exercise = exercise
+        self.library = library
+        self.onApplySetup = onApplySetup
+        self.weightForSetup = weightForSetup
+        self._setupExercise = State(initialValue: exercise)
+        self._setupOverride = State(initialValue: initialParameterStep?.equipmentOverride)
         self.initialParameterStep = initialParameterStep
         self.onConfirmParameters = onConfirmParameters
         self.syncsGlobally = syncsGlobally
@@ -5464,7 +5652,8 @@ struct EditCurrentStepSheet: View {
 
     /// 是否显示 Reps + Weight 字段. 力量类总显示; 非力量类只有 step 已存在这俩字段时显示.
     private var showsRepsWeight: Bool {
-        exercise.category == .strength || initialReps != nil || initialWeight != nil
+        ExerciseWeightReference.expectsLoad(setupExercise, override: setupOverride)
+            || setupExercise.category == .strength || initialReps != nil || initialWeight != nil
     }
 
     /// 是否显示 Duration. #3: duration 仅给"没有 reps/weight"的动作 (stretch / 计时类),
@@ -5499,6 +5688,16 @@ struct EditCurrentStepSheet: View {
                         .listRowBackground(MasoColor.surface)
                     }
 
+                    ExerciseFamilySetupSection(
+                        exercise: setupExercise,
+                        library: library,
+                        equipmentOverride: setupOverride,
+                        equipmentListOpen: $equipmentListOpen,
+                        variantListOpen: $variantListOpen,
+                        onEquipment: { chosen, override in applySetup(chosen, override: override) },
+                        onVariant: { chosen in applySetup(chosen, override: nil) }
+                    )
+
                     if showsRepsWeight {
                         if !uniformParameters {
                             Section {
@@ -5516,7 +5715,7 @@ struct EditCurrentStepSheet: View {
                                 ForEach(perSetReps.indices, id: \.self) { i in
                                     VStack(alignment: .leading, spacing: 12) {
                                         Text("Set \(i + 1)").font(.subheadline).foregroundStyle(.secondary)
-                                        weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: Binding(
+                                        weightStepperRow(label: ExerciseWeightReference.perDumbbell(setupExercise, override: setupOverride) ? "Weight per dumbbell" : "Weight", value: Binding(
                                             get: { perSetWeights.indices.contains(i) ? perSetWeights[i] : weight },
                                             set: { if perSetWeights.indices.contains(i) { editedParameters.insert("weight"); perSetWeights[i] = $0 } }
                                         ))
@@ -5532,7 +5731,7 @@ struct EditCurrentStepSheet: View {
                             .listRowBackground(MasoColor.surface)
                         } else {
                             Section {
-                                weightStepperRow(label: ExerciseWeightReference.perDumbbell(exercise) ? "Weight per dumbbell" : "Weight", value: input("weight", $weight))
+                                weightStepperRow(label: ExerciseWeightReference.perDumbbell(setupExercise, override: setupOverride) ? "Weight per dumbbell" : "Weight", value: input("weight", $weight))
                                 intStepperRow(field: "reps", label: "Reps", value: input("reps", $reps), range: 1...50)
                             }
                             .listRowBackground(MasoColor.surface)
@@ -5551,7 +5750,7 @@ struct EditCurrentStepSheet: View {
                     }
                     .listRowBackground(MasoColor.surface)
 
-                    if ExerciseWeightReference.expectsLoad(exercise) {
+                    if ExerciseWeightReference.expectsLoad(setupExercise, override: setupOverride) {
                         Section {
                             Button("Weight progression") { progressionPresented = true }
                                 .accessibilityIdentifier("workout.progression.open")
@@ -5577,13 +5776,13 @@ struct EditCurrentStepSheet: View {
                 .onChange(of: perSetEnabled) { _, _ in editedParameters.formUnion(["weight", "reps"]) }
             }
             .sheet(isPresented: $progressionPresented) {
-                ExerciseLoadProgressionSheet(exercise: exercise, currentWeight: editedParameters.contains("weight") ? weight : initialWeight,
+                ExerciseLoadProgressionSheet(exercise: setupExercise, currentWeight: editedParameters.contains("weight") ? weight : initialWeight,
                     targetReps: reps, targetRepRange: editedParameters.contains("reps") ? nil : initialParameterStep?.repRange,
                     requiredSets: sets, allowsSuggestions: !perSetEnabled) { value in
                         weight = value; editedParameters.insert("weight")
                     }
             }
-            .navigationTitle(exercise.displayName)
+            .navigationTitle(ExerciseFamilyIndex.cardTitle(for: setupExercise))
             .navigationBarTitleDisplayMode(.inline)
             // 顶部 nav bar 同色, 否则会有一道 system tint 横条
             .tint(MasoColor.text)
@@ -5597,8 +5796,13 @@ struct EditCurrentStepSheet: View {
                         // Untouched missing fields stay unknown; explicit zero load stays zero.
                         // Only edited fields become user-confirmed targets.
                         onConfirmParameters?(editedParameters)
+                        let setupChanged = setupExercise.id != exercise.id || setupOverride != initialParameterStep?.equipmentOverride
+                        if setupChanged { onApplySetup?(setupExercise, setupOverride) }
                         let d: Int? = showsDuration ? (editedParameters.contains("duration") ? duration : initialDuration) : nil
-                        if perSetEnabled && showsRepsWeight {
+                        if setupKeyChanged && !editedParameters.contains("weight") {
+                            let r: Int? = editedParameters.contains("reps") ? reps : initialReps
+                            onSave(sets, r, seededWeight, d, nil, nil)
+                        } else if perSetEnabled && showsRepsWeight {
                             let n = max(1, sets)
                             let setR: [Int?] = (0..<n).map { i in
                                 (i < perSetReps.count && perSetReps[i] > 0) ? perSetReps[i] : nil
@@ -5630,6 +5834,19 @@ struct EditCurrentStepSheet: View {
         .presentationBackground(MasoColor.background)
     }
 
+    private func applySetup(_ chosen: Exercise, override: String?) {
+        let previous = ExerciseFamilyIndex.loadKey(for: setupExercise, override: setupOverride)
+        let next = ExerciseFamilyIndex.loadKey(for: chosen, override: override)
+        setupExercise = chosen
+        setupOverride = override
+        guard previous != next else { return }
+        setupKeyChanged = true
+        seededWeight = weightForSetup?(chosen, override)
+        if let seededWeight { weight = seededWeight }
+        else { weight = 0 }
+        editedParameters.remove("weight")
+    }
+
     /// 把逐组数组补/裁到 n 组 — 补的项继承末组(或统一)值, 多的截掉. sets 变化时调.
     private func resizePerSet(to n: Int) {
         while perSetReps.count < n { perSetReps.append(perSetReps.last ?? reps) }
@@ -5647,7 +5864,7 @@ struct EditCurrentStepSheet: View {
     /// 重量字段行 — 按用户单位 (kg/lb) 展示+编辑, 存储 canonical kg.
     @ViewBuilder
     private func weightStepperRow(label: LocalizedStringKey, value: Binding<Double>) -> some View {
-        NativeWeightParameterRow(title: label, kilograms: value, isSuggested: suggested("weight"), isUnknown: !editedParameters.contains("weight") && (initialWeight == nil || unsupportedCrossWeight) && !perSetEnabled, allowsCalibration: ExerciseWeightReference.expectsLoad(exercise))
+        NativeWeightParameterRow(title: label, kilograms: value, isSuggested: suggested("weight"), isUnknown: !editedParameters.contains("weight") && (initialWeight == nil || unsupportedCrossWeight || (setupKeyChanged && seededWeight == nil)) && !perSetEnabled, allowsCalibration: ExerciseWeightReference.expectsLoad(setupExercise, override: setupOverride))
         if suggested("weight"), !perSetEnabled {
             CrossExerciseSuggestionBasis(suggestion: initialParameterStep?.parameterSuggestions?["weight"])
         }
@@ -5697,7 +5914,7 @@ struct AdjustLastSetSheet: View {
                     Section {
                         if showsReps { NativeIntegerParameterRow(title: "Reps", value: $reps, range: 0...50) }
                         if showsWeight {
-                            NativeWeightParameterRow(title: data.exById[record.exerciseId].map(ExerciseWeightReference.perDumbbell) == true ? "Weight per dumbbell" : "Weight", kilograms: $weight)
+                            NativeWeightParameterRow(title: data.exById[record.exerciseId].map { ExerciseWeightReference.perDumbbell($0) } == true ? "Weight per dumbbell" : "Weight", kilograms: $weight)
                         }
                         if showsDuration { NativeIntegerParameterRow(title: "Duration", value: $duration, range: 0...600, step: 5, suffix: "s") }
                     }
@@ -5926,9 +6143,9 @@ private struct PlayerVariantPickerSnapshot: Identifiable {
     let selectedID: String
     let sameTarget: [Exercise]
 
-    init(current: Exercise, base: Exercise, candidates: [Exercise], library: [Exercise]) {
+    init(current: Exercise, rows: [Exercise], library: [Exercise]) {
         selectedID = current.id
-        rows = ExerciseGrouping.variantMenuRows(defaultVersion: base, candidates: candidates, current: current)
+        self.rows = rows
         sameTarget = ExerciseGrouping.sameAreaAlternatives(for: current, in: library, excluding: Set(rows.map(\.id)))
     }
 }
@@ -5942,20 +6159,19 @@ private struct PlayerExerciseHeading: View {
     @Environment(DataStore.self) private var data
     let exercise: Exercise
     var compact = false
+    var equipmentOverride: String? = nil
     let onDetail: () -> Void
     var onSelectVariant: ((Exercise) -> Void)? = nil
     var onRequestReplace: (() -> Void)? = nil
     var onOpenPlaylist: (() -> Void)? = nil
 
     private var versions: [Exercise] {
-        ExerciseSelectionPolicy.shared.variants(for: exercise, in: data.userLibrary, settings: data.settings)
-    }
-    private var base: Exercise {
-        ExerciseSelectionPolicy.shared.defaultVersion(for: exercise, in: data.userLibrary, settings: data.settings)
+        ExerciseFamilyIndex.variationChoices(for: exercise, in: data.userLibrary)
     }
 
     var body: some View {
-        let parts = PlayerExerciseTitleParts(exercise.displayName)
+        let title = ExerciseFamilyIndex.cardTitle(for: exercise)
+        let subtitle = ExerciseFamilyIndex.cardSubtitle(for: exercise, override: equipmentOverride, in: data.userLibrary)
         HStack(spacing: 12) {
             BodyHint(muscles: exercise.muscleGroups, height: compact ? 36 : 40,
                      region: detectBodyRegion(exercise.muscleGroups), panelSpacing: 2)
@@ -5963,11 +6179,11 @@ private struct PlayerExerciseHeading: View {
                 .accessibilityIdentifier("workout.muscles")
             Button(action: onDetail) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(parts.title)
+                    Text(title)
                         .font(compact ? .headline : .title2.weight(.bold))
                         .lineLimit(1).truncationMode(.tail)
                         .accessibilityIdentifier("workout.exercise.title")
-                    if let subtitle = parts.subtitle {
+                    if let subtitle {
                         Text(subtitle)
                             .font(.caption).foregroundStyle(MasoColor.textDim)
                             .lineLimit(1).truncationMode(.tail)
@@ -6069,7 +6285,7 @@ private struct PlayerExerciseHeading: View {
 
     private var variantSwitchButton: some View {
         Button {
-            variantPicker = PlayerVariantPickerSnapshot(current: exercise, base: base, candidates: versions, library: data.userLibrary)
+            variantPicker = PlayerVariantPickerSnapshot(current: exercise, rows: versions, library: data.userLibrary)
         } label: {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 11, weight: .semibold))
@@ -6104,7 +6320,7 @@ private struct PlayerExerciseHeading: View {
                               imageFolder: variant.imageFolder, photoURL: variant.photoURL,
                               customImageData: variant.customImageData, cornerRadius: 8, size: 48, animated: false)
                     .accessibilityHidden(true)
-                Text(variant.displayName).foregroundStyle(MasoColor.text)
+                Text(ExerciseFamilyIndex.variationLabel(variant)).foregroundStyle(MasoColor.text)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if variant.id == selectedID {

@@ -659,6 +659,7 @@ final class TrainingSessionStore {
                 setNumber: setN,
                 activeIntervals: observedTiming?.completeCoverage == true ? observedTiming?.measuredIntervals(at: observedAt) : nil,
                 restBeforeSeconds: s.priorRestSeconds,
+                equipmentOverride: sourceStep?.equipmentOverride,
                 manualLoad: FullBodyLoadEstimate.recordedLoadIsManual(step: sourceStep, weight: weight)
             )
             undo?.recordID = rec.id
@@ -1398,14 +1399,20 @@ final class TrainingSessionStore {
         newExerciseId: String,
         initialWeightKg: Double? = nil,
         suggestedStep: PlanStep? = nil,
+        equipmentOverride: String? = nil,
         exById: [String: Exercise],
         defaultRest: Int,
         defaultBetweenExerciseRest: Int
     ) {
         guard var s = session, var p = plan else { return }
         guard let stepIdx = p.steps.firstIndex(where: { $0.id == stepId }),
-              let replacement = exById[newExerciseId],
-              exById[p.steps[stepIdx].exerciseId]?.id != replacement.id else { return }
+              let replacement = exById[newExerciseId] else { return }
+        let previous = p.steps[stepIdx]
+        let sameExercise = exById[previous.exerciseId]?.id == replacement.id
+        if sameExercise && previous.equipmentOverride == equipmentOverride { return }
+        let previousExercise = exById[previous.exerciseId] ?? replacement
+        let sameLoad = ExerciseFamilyIndex.loadKey(for: previousExercise, override: previous.equipmentOverride)
+            == ExerciseFamilyIndex.loadKey(for: replacement, override: equipmentOverride)
         var snapshots = s.completedExerciseSnapshots ?? []
         var snapshotted = Set(snapshots.map { CompletedSet(stepId: $0.stepId, setN: $0.setN) })
         for segment in segments where segment.stepId == stepId {
@@ -1430,18 +1437,21 @@ final class TrainingSessionStore {
 
         // 替 exerciseId — PlanStep.exerciseId 是 let, 用整 step 重建保留其它字段.
         let old = p.steps[stepIdx]
+        let keptWeight = suggestedStep?.weight ?? (sameLoad ? old.weight : initialWeightKg)
+        let keptSetWeights: [Double?]? = suggestedStep == nil && sameLoad ? old.setWeights : nil
         p.steps[stepIdx] = PlanStep(
             id: old.id,
             exerciseId: replacement.id,
             sets: old.sets,
             reps: old.reps,
-            weight: suggestedStep?.weight ?? initialWeightKg,
+            weight: keptWeight,
             setReps: old.setReps,
-            setWeights: nil,
+            setWeights: keptSetWeights,
             setDurations: old.setDurations,
             duration: old.duration,
             restBetweenSets: old.restBetweenSets,
             rest: old.rest,
+            equipmentOverride: equipmentOverride,
             parameterSuggestions: old.parameterSuggestions?.filter { $0.key != "weight" }
         )
         if let suggestion = suggestedStep?.parameterSuggestions?["weight"] {

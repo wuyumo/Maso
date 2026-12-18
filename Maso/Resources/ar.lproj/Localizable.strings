@@ -493,6 +493,10 @@
 "Detail" = "التجزئة";
 "Muscle" = "Muscle";
 "Equipment" = "المعدات";
+"Default" = "الافتراضي";
+"Default (%@)" = "الافتراضي (%@)";
+"Available for this exercise" = "المتاح لهذا التمرين";
+"Other equipment" = "معدات أخرى";
 "Variation" = "الفرق";
 "None" = "لا شيء";
 "Optional" = "الاختياري";

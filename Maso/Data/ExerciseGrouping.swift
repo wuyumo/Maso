@@ -347,10 +347,13 @@ enum ExerciseGrouping {
                 let raw = exercise.name.split(separator: "(", maxSplits: 1).first.map(String.init) ?? exercise.name
                 return "name." + raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }
-            let family = policy.displayFamilyID(for: exercise)
-            if family == "pull_up" || family == "push_up" { return "browse." + family }
-            if exercise.id == "handstand_push_up" { return "browse.push_up" }
-            return policy.programmingGroupID(for: exercise)
+            // Catalog rows are one per nameParts.base. Programming groups stay separate
+            // for plan generation; this key is browsing and the parameter pickers only.
+            if let base = exercise.nameParts?.base, !base.isEmpty {
+                return "family." + ExerciseFamilyIndex.slug(base)
+            }
+            let raw = exercise.name.split(separator: "(", maxSplits: 1).first.map(String.init) ?? exercise.name
+            return "family." + ExerciseFamilyIndex.slug(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         let previewBuckets = Dictionary(grouping: previewLibrary, by: browsingKey)
         var orderedKeys: [String] = []
@@ -475,6 +478,182 @@ enum ExerciseGrouping {
         // compound 比 isolation 略优先 (基础动作通常是复合)
         let mech = ex.mechanic == .compound ? 0 : 1
         return base * 2 + mech
+    }
+}
+
+/// One catalog row per `nameParts.base`. Concrete exercises stay the media, muscle and camera source.
+/// Load history is family + equipment, so a variation change keeps the curve and a different implement does not.
+enum ExerciseFamilyIndex {
+    struct EquipmentOption: Identifiable, Hashable {
+        var id: String { key }
+        let key: String
+        let label: String
+        let isDefault: Bool
+        /// Nil when this implement has no concrete member. The current exercise stays for media.
+        let sampleID: String?
+    }
+
+    static func slug(_ text: String) -> String {
+        var out = ""
+        var gap = false
+        for scalar in text.lowercased().unicodeScalars {
+            if scalar == "'" || scalar == "’" { continue }
+            if CharacterSet.alphanumerics.contains(scalar) {
+                if gap, !out.isEmpty { out.append("_") }
+                gap = false
+                out.unicodeScalars.append(scalar)
+            } else {
+                gap = true
+            }
+        }
+        return out.isEmpty ? "body_only" : out
+    }
+
+    static func familyID(for exercise: Exercise) -> String {
+        if let base = exercise.nameParts?.base, !base.isEmpty { return slug(base) }
+        return slug(ExerciseGrouping.baseName(of: exercise))
+    }
+
+    /// Attachment-aware. "Cable / Rope Attachment" and "Cable / V-Bar" stay distinct from plain Cable.
+    static func equipmentKey(for exercise: Exercise) -> String {
+        let label = exercise.nameParts?.equipment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? "body_only" : slug(label)
+    }
+
+    static func loadKey(for exercise: Exercise, override: String? = nil) -> String {
+        let equipment = (override?.isEmpty == false) ? slug(override!) : equipmentKey(for: exercise)
+        return familyID(for: exercise) + "|" + equipment
+    }
+
+    static func recordMatches(_ record: SetRecord, exercise: Exercise, override: String?, library: [String: Exercise]) -> Bool {
+        let target = loadKey(for: exercise, override: override)
+        if let recorded = library[record.exerciseId] {
+            return loadKey(for: recorded, override: record.equipmentOverride) == target
+        }
+        return record.exerciseId == exercise.id && record.equipmentOverride == override
+    }
+
+    static func members(of exercise: Exercise, in library: [Exercise]) -> [Exercise] {
+        let id = familyID(for: exercise)
+        let found = library.filter { familyID(for: $0) == id }
+        return found.isEmpty ? [exercise] : found
+    }
+
+    static func canonical(in members: [Exercise]) -> Exercise? {
+        ExerciseSelectionPolicy.shared.sorted(members).first
+    }
+
+    static func resolve(keepingVariationOf current: Exercise, equipmentKey key: String, in library: [Exercise]) -> Exercise? {
+        let family = members(of: current, in: library).filter { equipmentKey(for: $0) == key }
+        guard !family.isEmpty else { return nil }
+        let variation = current.nameParts?.variation
+        if let match = family.first(where: { $0.nameParts?.variation == variation }) { return match }
+        if let plain = family.first(where: { $0.nameParts?.variation == nil }) { return plain }
+        return ExerciseSelectionPolicy.shared.sorted(family).first
+    }
+
+    /// One row per movement variation. Prefer the current implement so the header switch does not change equipment.
+    static func variationChoices(for exercise: Exercise, in library: [Exercise]) -> [Exercise] {
+        let equip = equipmentKey(for: exercise)
+        let grouped = Dictionary(grouping: members(of: exercise, in: library)) { $0.nameParts?.variation ?? "" }
+        return grouped.keys.sorted { lhs, rhs in
+            if lhs.isEmpty != rhs.isEmpty { return lhs.isEmpty }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }.compactMap { key in
+            let items = grouped[key] ?? []
+            return items.first { equipmentKey(for: $0) == equip }
+                ?? ExerciseSelectionPolicy.shared.sorted(items).first
+        }
+    }
+
+    static func equipmentOptions(for exercise: Exercise, in library: [Exercise]) -> (supported: [EquipmentOption], other: [EquipmentOption]) {
+        let family = members(of: exercise, in: library)
+        let defaultKey = canonical(in: family).map { equipmentKey(for: $0) }
+        var supported: [EquipmentOption] = []
+        var seen = Set<String>()
+        for member in ExerciseSelectionPolicy.shared.sorted(family) {
+            let key = equipmentKey(for: member)
+            guard seen.insert(key).inserted else { continue }
+            supported.append(.init(key: key, label: localizedEquipmentLabel(member), isDefault: key == defaultKey, sampleID: member.id))
+        }
+        if let index = supported.firstIndex(where: \.isDefault), index != 0 {
+            supported.insert(supported.remove(at: index), at: 0)
+        }
+        let taken = Set(supported.map { coarse($0.key) })
+        let other = otherCandidates.compactMap { raw -> EquipmentOption? in
+            let key = slug(raw)
+            guard !taken.contains(coarse(key)) else { return nil }
+            return .init(key: key, label: Exercise.equipmentDisplayName(for: raw), isDefault: false, sampleID: nil)
+        }
+        return (supported, other)
+    }
+
+    static func localizedEquipmentLabel(_ exercise: Exercise) -> String {
+        let raw = exercise.nameParts?.equipment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.isEmpty { return Exercise.equipmentDisplayName(for: "body_only") }
+        let parts = raw.split(separator: "/", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        if parts.count == 2 {
+            let tail = slug(parts[1]).replacingOccurrences(of: "_attachment", with: "")
+            return Exercise.equipmentDisplayName(for: slug(parts[0])) + " / " + Exercise.equipmentDisplayName(for: tail)
+        }
+        return Exercise.equipmentDisplayName(for: slug(raw))
+    }
+
+    static func variationLabel(_ exercise: Exercise) -> String {
+        guard let variation = exercise.nameParts?.variation, !variation.isEmpty else {
+            return NSLocalizedString("Default", comment: "Exercise variation matching the family's plain version")
+        }
+        let name = exercise.displayName
+        let code = LanguageManager.currentLanguageCode
+        let base = exercise.nameParts?.localizedBase?[code] ?? exercise.nameParts?.localizedBase?["en"] ?? ""
+        if !base.isEmpty, let range = name.range(of: base) {
+            let rest = name.replacingCharacters(in: range, with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ()（）·,，"))
+            if !rest.isEmpty { return rest }
+        }
+        return variation
+    }
+
+    static func valueLabel(for exercise: Exercise, override: String?, in library: [Exercise]) -> String {
+        if let override, !override.isEmpty { return Exercise.equipmentDisplayName(for: override) }
+        let label = localizedEquipmentLabel(exercise)
+        let canon = canonical(in: members(of: exercise, in: library))
+        if let canon, equipmentKey(for: canon) == equipmentKey(for: exercise) {
+            return String(format: NSLocalizedString("Default (%@)", comment: "Unchanged equipment, with the implement name"), label)
+        }
+        return label
+    }
+
+    static func cardTitle(for exercise: Exercise) -> String {
+        guard let parts = exercise.nameParts else { return PlayerExerciseTitleParts(exercise.displayName).title }
+        let code = LanguageManager.currentLanguageCode
+        let raw = parts.localizedBase?[code] ?? parts.localizedBase?["en"] ?? parts.base
+        let prefix = raw.prefix { $0 != "(" && $0 != "（" }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix.isEmpty ? raw : prefix
+    }
+
+    static func cardSubtitle(for exercise: Exercise, override: String?, in library: [Exercise]) -> String? {
+        guard exercise.nameParts != nil else { return PlayerExerciseTitleParts(exercise.displayName).subtitle }
+        var parts: [String] = []
+        if exercise.nameParts?.variation?.isEmpty == false { parts.append(variationLabel(exercise)) }
+        parts.append(valueLabel(for: exercise, override: override, in: library))
+        return parts.joined(separator: " · ")
+    }
+
+    private static let otherCandidates = [
+        "barbell", "dumbbell", "kettlebell", "cable", "machine", "smith_machine",
+        "ez_curl_bar", "trap_bar", "resistance_band", "pull_up_bar", "rings", "trx",
+        "medicine_ball", "body_only", "other",
+    ]
+
+    private static func coarse(_ key: String) -> String {
+        switch key {
+        case "band", "resistance_band": return "band"
+        case "ez_bar", "ez_curl_bar": return "ez_bar"
+        case "rings", "gymnastic_rings": return "rings"
+        case "body_only", "bodyweight": return "body_only"
+        default: return key
+        }
     }
 }
 

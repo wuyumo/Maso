@@ -112,7 +112,17 @@ enum ExerciseWeightReference {
         ([ex.equipment].compactMap { $0 } + (ex.equipmentAll ?? [])).compactMap(EquipmentCategory.category).first
     }
 
-    static func perDumbbell(_ ex: Exercise) -> Bool { equipment(ex) == .dumbbell }
+    static func perDumbbell(_ ex: Exercise, override: String? = nil) -> Bool {
+        if let override, !override.isEmpty { return EquipmentCategory.category(for: override) == .dumbbell }
+        return equipment(ex) == .dumbbell
+    }
+
+    /// An unsupported implement still needs a load field when the user picked a loaded tool.
+    static func expectsLoad(_ ex: Exercise, override: String?) -> Bool {
+        guard let override, !override.isEmpty, override != "body_only", override != "other" else { return expectsLoad(ex) }
+        guard ex.category == .strength, let category = EquipmentCategory.category(for: override) else { return expectsLoad(ex) }
+        return [.barbell, .dumbbell, .cable, .machine, .smith, .kettlebell].contains(category)
+    }
 
     /// A missing target remains unknown; equipment only controls field visibility.
     static func expectsLoad(_ ex: Exercise) -> Bool {
@@ -134,10 +144,14 @@ enum ExerciseWeightReference {
     static func latest(for target: Exercise, records: [SetRecord], library: [String: Exercise]) -> Reference? {
         let valid = records.filter { $0.performedAt <= Date() && ($0.reps ?? 0) > 0 && ($0.reps ?? 0) <= 999
             && ($0.weight.map { $0.isFinite && $0 >= 0 && $0 <= 500 } ?? false) }
-        let exact = valid.filter { $0.exerciseId == target.id }.max { $0.performedAt < $1.performedAt }
-        if let exact, let weight = exact.weight { return .init(kilograms: weight, sourceExerciseID: target.id, recordID: exact.id, recordedAt: exact.performedAt) }
-        // Recording-unit conversion does not establish equivalent working strength.
-        // Cross-exercise load prediction needs separately validated personal evidence.
+        let exact = valid.filter {
+            ExerciseFamilyIndex.recordMatches($0, exercise: target, override: nil, library: library)
+        }.max { $0.performedAt < $1.performedAt }
+        if let exact, let weight = exact.weight {
+            return .init(kilograms: weight, sourceExerciseID: exact.exerciseId, recordID: exact.id, recordedAt: exact.performedAt)
+        }
+        // Same family and implement share one curve, including older concrete ids.
+        // A different implement is not evidence. Variation is not part of the key.
         return nil
     }
 
